@@ -5169,9 +5169,14 @@ prompt starts and nothing is approved. Only a person gets a link
 (`403` for an agent or service login, a Reader, or a person the approve
 rule refuses: `may_not_approve`). A request of another tenant, or no
 request, is `404`. A request that no longer waits is `409`
-`approval_request_already_<status>`. A `safe` or `caution` request, or a
-setting other than `required`, is `409` `touch_not_required`. The call
-has its own audit row (`approval.touch_link`).
+`approval_request_already_<status>`, and one whose deadline has passed
+is `409` `approval_request_expired`, also before the expiry job has run.
+A `safe` or `caution` request, or a setting other than `required`, is
+`409` `touch_not_required`. Each new link counts as a started passkey
+touch for the person in the tenant (`APPROVAL_TOUCH_START_LIMIT`, see
+the limits below): over the limit the answer is `429` with
+`Retry-After`, and when MEHO cannot count it is `503`. In both cases no
+row is made. The call has its own audit row (`approval.touch_link`).
 
 `touch_url` is `/ui/approvals/{id}/touch?challenge=<id>`
 (`touch_link_page` in `operations/approval_presence.py`). That console
@@ -5189,10 +5194,17 @@ or 405 of an older MEHO without the route, keeps the sign-in. A `401`
 in again for it. The CLI prints the card, the match code, the link and
 a QR code (`github.com/skip2/go-qrcode`), opens the browser when it
 can, and reads the request every 3 seconds until it is decided or the
-link has ended plus 60 seconds. `--no-wait` (one id) prints the link and
-exits. With several ids and `--in-order` each such request gets its own
-link. A link of another site, with no match code or no lifetime, stops
-the command, as does every other refusal.
+link has ended plus 60 seconds. That deadline also stops a read that
+hangs; when the last read did not work, the CLI says it does not know how
+the request ended and exits non-zero. `--no-wait` (one id) prints the
+link and exits; `--no-wait` with several ids, with `--in-order` or with
+`--wait` stops before any call. With several ids and `--in-order` each
+such request gets its own link. With several ids, a request that was
+rejected, expired or whose link ended is `not_approved`, and the run
+exits non-zero after the summary. A link that is not a console page
+(`/ui/...`) on the same server, also after `..` steps, with no match
+code, or with no lifetime or one over a day, stops the command, as does
+every other refusal.
 
 Tests: `tests/test_api_v1_approvals_touch_link.py` (the route),
 `tests/test_ui_approvals_touch_link.py` (the console page) and
@@ -5206,7 +5218,7 @@ A step over its limit changes nothing and gets one plain sentence:
 
 | What is counted | Setting | Default | Window |
 |---|---|---|---|
-| Started passkey touches (`POST /ui/approvals/{id}/touch/start`) | `APPROVAL_TOUCH_START_LIMIT` (chart `config.approvalTouchStartLimit`) | 10 | `APPROVAL_TOUCH_WINDOW_SECONDS`, default 60 (from 10 to 3600) |
+| Started passkey touches (`POST /ui/approvals/{id}/touch/start`) and touch links (`POST /api/v1/approvals/{id}/touch-link`) | `APPROVAL_TOUCH_START_LIMIT` (chart `config.approvalTouchStartLimit`) | 10 | `APPROVAL_TOUCH_WINDOW_SECONDS`, default 60 (from 10 to 3600) |
 | Decision calls: approve, reject and decide over REST; Approve, Deny and "Approve group in order" in the console | `APPROVAL_DECIDE_LIMIT` (chart `config.approvalDecideLimit`) | 60 | 60 seconds, fixed |
 
 A started touch sends a prompt to the person's phone or laptop. The

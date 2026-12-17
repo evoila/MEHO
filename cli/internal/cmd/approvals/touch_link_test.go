@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,19 +41,32 @@ type touchServer struct {
 	decides   []string
 	linkCalls int
 	opened    []string
+	// stallFrom makes every read from this one on (counted from 1) hang
+	// until the CLI gives up on it. 0: no read hangs.
+	stallFrom int
+	// poll is the wait between two reads; 0 means 5 ms.
+	poll time.Duration
 }
 
 func (s *touchServer) routes(t *testing.T, id string) map[string]mockHandler {
 	return map[string]mockHandler{
-		"GET /api/v1/approvals/" + id: func(w http.ResponseWriter, _ *http.Request) {
+		"GET /api/v1/approvals/" + id: func(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			n := s.nReads
 			if n >= len(s.reads) {
 				n = len(s.reads) - 1
 			}
 			s.nReads++
+			stall := s.stallFrom > 0 && s.nReads >= s.stallFrom
 			view := s.reads[n]
 			s.mu.Unlock()
+			if stall {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(10 * time.Second):
+				}
+				return
+			}
 			writeJSON(t, w, http.StatusOK, view)
 		},
 		"POST /api/v1/approvals/" + id + "/touch-link": func(w http.ResponseWriter, _ *http.Request) {
@@ -107,6 +121,9 @@ func fastTouch(t *testing.T, s *touchServer) {
 	t.Helper()
 	oldPoll, oldExtra, oldOpen := touchPollInterval, touchWaitExtra, openTouchBrowser
 	touchPollInterval, touchWaitExtra = 5*time.Millisecond, 0
+	if s.poll > 0 {
+		touchPollInterval = s.poll
+	}
 	openTouchBrowser = func(u string) error {
 		s.mu.Lock()
 		s.opened = append(s.opened, u)
@@ -310,6 +327,13 @@ func TestTouchLinkRefusalsApproveNothing(t *testing.T) {
 	noCode.MatchCode = ""
 	noTime := goodLink()
 	noTime.ExpiresInSeconds = 0
+	tooLong := goodLink()
+	tooLong.ExpiresInSeconds = 86401
+	withPath := func(p string) api.TouchLinkView {
+		v := goodLink()
+		v.TouchUrl = p
+		return v
+	}
 	for _, tc := range []struct {
 		name string
 		ht   int
@@ -323,6 +347,12 @@ func TestTouchLinkRefusalsApproveNothing(t *testing.T) {
 		{"link to another site", http.StatusOK, bad, "cannot use"},
 		{"no match code", http.StatusOK, noCode, "cannot use"},
 		{"no lifetime", http.StatusOK, noTime, "cannot use"},
+		{"lifetime over a day", http.StatusOK, tooLong, "cannot use"},
+		{"path out of /ui/", http.StatusOK, withPath("/ui/../../evil"), "cannot use"},
+		{"encoded path out of /ui/", http.StatusOK, withPath("/ui/%2e%2e/evil"), "cannot use"},
+		{"host-relative link", http.StatusOK, withPath("//elsewhere.example/ui/x"), "cannot use"},
+		{"link with a user", http.StatusOK, withPath("http://me@elsewhere.example/ui/x"), "cannot use"},
+		{"not a console page", http.StatusOK, withPath("/api/v1/approvals"), "cannot use"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &touchServer{linkHT: tc.ht, linkBody: tc.body,
@@ -490,5 +520,211 @@ func TestInOrderStopsWhenTheTouchLinkEnds(t *testing.T) {
 	}
 	if len(s.decides) != 0 {
 		t.Errorf("decides %d, want none", len(s.decides))
+	}
+}
+
+// TestApproveFlagMixesSendNothing runs the whole command: a wrong mix of
+// flags fails before any call to MEHO.
+func TestApproveFlagMixesSendNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"in order without waiting", []string{"--filter-work-ref", "CHG-1", "--in-order", "--no-wait"}, "one id only"},
+		{"several ids without waiting", []string{stubID, touchID2, "--no-wait"}, "one id only"},
+		{"wait and no wait", []string{stubID, "--wait", "--no-wait"}, "cannot be used together"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := mockBackplane(t, map[string]mockHandler{"": func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}})
+			t.Cleanup(srv.Close)
+			signIns := stubSignIn(t)
+			storeToken(t, srv.URL)
+			opened := 0
+			oldOpen := openTouchBrowser
+			openTouchBrowser = func(string) error { opened++; return nil }
+			t.Cleanup(func() { openTouchBrowser = oldOpen })
+			cmd := newApproveCmd()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetIn(strings.NewReader("yes\nyes\n"))
+			cmd.SetArgs(append(tc.args, "--backplane", srv.URL))
+
+			err := cmd.ExecuteContext(context.Background())
+
+			if err == nil {
+				t.Fatalf("want an error; stdout:\n%s", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), tc.want) || !strings.Contains(stderr.String(), "Nothing was approved") {
+				t.Errorf("stderr misses %q:\n%s", tc.want, stderr.String())
+			}
+			if calls.Load() != 0 || *signIns != 0 || opened != 0 {
+				t.Errorf("calls %d, sign-ins %d, opened %d; want none", calls.Load(), *signIns, opened)
+			}
+		})
+	}
+}
+
+// runTwoIDs approves stubID (a request that needs a touch, served by
+// touch) and touchID2 (a caution request, approved with the sign-in).
+func runTwoIDs(t *testing.T, touch *touchServer, jsonOut bool) (string, string, error, *touchServer) {
+	t.Helper()
+	other := view(t, "caution", "pending", "")
+	other.Id = mustUUID(t, touchID2)
+	approvedOther := view(t, "caution", "approved", "alice@example.com")
+	approvedOther.Id = other.Id
+	sign := &touchServer{linkHT: http.StatusConflict, linkBody: map[string]string{"detail": "touch_not_required"},
+		reads: []api.ApprovalRequestView{other, approvedOther}}
+	routes := touch.routes(t, stubID)
+	for k, h := range sign.routes(t, touchID2) {
+		routes[k] = h
+	}
+	srv := mockBackplane(t, routes)
+	t.Cleanup(srv.Close)
+	stubSignIn(t)
+	fastTouch(t, touch)
+	storeToken(t, srv.URL)
+	oldTerm := inputIsTerminal
+	inputIsTerminal = func(io.Reader) bool { return true }
+	t.Cleanup(func() { inputIsTerminal = oldTerm })
+	cmd := &cobra.Command{Use: "approve"}
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetIn(strings.NewReader("yes\nyes\n"))
+	cmd.SetContext(context.Background())
+	err := runApproveMany(cmd, []string{stubID, touchID2}, "", jsonOut, srv.URL)
+	return stdout.String(), stderr.String(), err, sign
+}
+
+func TestSeveralIDsATouchRequestNotApprovedFailsTheRun(t *testing.T) {
+	ended := goodLink()
+	ended.ExpiresInSeconds = 1
+	for _, tc := range []struct {
+		name  string
+		link  api.TouchLinkView
+		reads []api.ApprovalRequestView
+		want  string
+	}{
+		{"rejected", goodLink(), []api.ApprovalRequestView{
+			view(t, "destructive", "pending", ""), view(t, "destructive", "rejected", "bob@example.com"),
+		}, "is rejected, not approved"},
+		{"expired", goodLink(), []api.ApprovalRequestView{
+			view(t, "destructive", "pending", ""), view(t, "destructive", "expired", ""),
+		}, "is expired, not approved"},
+		{"link ended", ended, []api.ApprovalRequestView{view(t, "destructive", "pending", "")}, "touch link ended"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			touch := &touchServer{linkHT: http.StatusOK, linkBody: tc.link, reads: tc.reads}
+
+			stdout, stderr, err, sign := runTwoIDs(t, touch, false)
+
+			if err == nil {
+				t.Fatalf("want a non-zero exit; stdout:\n%s", stdout)
+			}
+			if !strings.Contains(stdout, "not approved: ") || !strings.Contains(stdout, tc.want) {
+				t.Errorf("stdout does not say why:\n%s", stdout)
+			}
+			if !strings.Contains(stdout, "Approved 1 of 2 request(s). 1 not approved.") {
+				t.Errorf("the summary is missing or wrong:\n%s", stdout)
+			}
+			if !strings.Contains(stderr, "1 request(s) were not approved") {
+				t.Errorf("stderr:\n%s", stderr)
+			}
+			if len(touch.decides) != 0 || len(sign.decides) != 1 {
+				t.Errorf("touch decides %d, sign-in decides %d; want 0, 1", len(touch.decides), len(sign.decides))
+			}
+		})
+	}
+}
+
+func TestSeveralIDsNotApprovedInJSON(t *testing.T) {
+	touch := &touchServer{linkHT: http.StatusOK, linkBody: goodLink(), reads: []api.ApprovalRequestView{
+		view(t, "destructive", "pending", ""), view(t, "destructive", "rejected", "bob@example.com"),
+	}}
+
+	stdout, _, err, _ := runTwoIDs(t, touch, true)
+
+	if err == nil {
+		t.Fatalf("want a non-zero exit; stdout:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, `"outcome": "not_approved"`) || !strings.Contains(stdout, `"outcome": "approved"`) {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestTouchWaitStopsAtTheDeadlineWhenAReadHangs(t *testing.T) {
+	link := goodLink()
+	link.ExpiresInSeconds = 1
+	// Read 1 is the read before the link; every read after it hangs.
+	s := &touchServer{linkHT: http.StatusOK, linkBody: link, stallFrom: 2,
+		reads: []api.ApprovalRequestView{view(t, "destructive", "pending", "")}}
+	start := time.Now()
+
+	run := runTouchApprove(t, s, decisionOpts{}, "")
+
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the wait took %s; the deadline is about 1s", took)
+	}
+	if run.err == nil {
+		t.Fatalf("want an error: how the request ended is not known; stdout:\n%s", run.stdout)
+	}
+	if !strings.Contains(run.stderr, "does not know if it was approved") {
+		t.Errorf("stderr:\n%s", run.stderr)
+	}
+	if strings.Contains(run.stdout, "→ approved") || len(s.decides) != 0 {
+		t.Errorf("stdout says approved or decides %d:\n%s", len(s.decides), run.stdout)
+	}
+}
+
+func TestTouchWaitWithNoReadBeforeTheDeadlineIsAnError(t *testing.T) {
+	link := goodLink()
+	link.ExpiresInSeconds = 1
+	s := &touchServer{linkHT: http.StatusOK, linkBody: link, poll: time.Minute,
+		reads: []api.ApprovalRequestView{view(t, "destructive", "pending", "")}}
+	start := time.Now()
+
+	run := runTouchApprove(t, s, decisionOpts{}, "")
+
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the wait took %s; the deadline is about 1s", took)
+	}
+	if run.err == nil || !strings.Contains(run.stderr, "does not know if it was approved") {
+		t.Fatalf("want the not-known error; err %v\nstderr:\n%s", run.err, run.stderr)
+	}
+	if s.nReads != 1 {
+		t.Errorf("reads %d, want only the read before the link", s.nReads)
+	}
+}
+
+func TestTouchWaitStopsOnCtrlC(t *testing.T) {
+	s := &touchServer{linkHT: http.StatusOK, linkBody: goodLink(), stallFrom: 2,
+		reads: []api.ApprovalRequestView{view(t, "destructive", "pending", "")}}
+	srv := mockBackplane(t, s.routes(t, stubID))
+	t.Cleanup(srv.Close)
+	stubSignIn(t)
+	fastTouch(t, s)
+	storeToken(t, srv.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	cmd := &cobra.Command{Use: "approve"}
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetContext(ctx)
+	start := time.Now()
+
+	err := runDecision(cmd, stubID, "approve", "", decisionOpts{BackplaneOverride: srv.URL})
+
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the wait took %s after Ctrl-C", took)
+	}
+	if err == nil || len(s.decides) != 0 {
+		t.Fatalf("want an error and no decide; err %v, decides %d", err, len(s.decides))
 	}
 }

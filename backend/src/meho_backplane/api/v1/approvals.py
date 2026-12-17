@@ -95,7 +95,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from meho_backplane.api.v1._approval_step_limit import CountedFirstRoute
+from meho_backplane.api.v1._approval_step_limit import CountedFirstRoute, limit_touch_link
 from meho_backplane.auth.agent_admission import is_agent_caller
 from meho_backplane.auth.approval_sign_in import (
     ApprovalAuth,
@@ -166,6 +166,7 @@ from meho_backplane.operations.approval_queue import (
     SelfApprovalForbiddenError,
     UnauthorizedApprovalError,
     WithdrawForbiddenError,
+    _is_overdue_pending,
     approval_expired_reason,
     approval_result_state,
     approval_risk_level,
@@ -1912,7 +1913,13 @@ async def make_approval_touch_link(
     * 404 — request not found (or belongs to another tenant).
     * 409 — ``touch_not_required`` when the setting is not ``required`` or
       the request is ``safe`` or ``caution``: approve it as before. Or
-      ``approval_request_already_<status>`` when it no longer waits.
+      ``approval_request_already_<status>`` when it no longer waits, or
+      ``approval_request_expired`` when its deadline has passed.
+    * 429 — the person made too many touch links and started touches in a
+      short time (``APPROVAL_TOUCH_START_LIMIT``, counted per person and
+      tenant). ``Retry-After`` says how many seconds to wait. No link is
+      made.
+    * 503 — MEHO could not count the link, so it made none.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.touch_link",
@@ -1932,6 +1939,10 @@ async def make_approval_touch_link(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail=f"approval_request_already_{row.status}",
             )
+        if _is_overdue_pending(row):
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT, detail="approval_request_expired"
+            )
         if (
             settings.approval_presence_touch != "required"
             or approval_risk_level(row) not in TOUCH_RISK_LEVELS
@@ -1944,6 +1955,7 @@ async def make_approval_touch_link(
             raise HTTPException(
                 status_code=http_status.HTTP_403_FORBIDDEN, detail="may_not_approve"
             )
+        await limit_touch_link(operator)
         try:
             challenge = await start_touch(
                 session,

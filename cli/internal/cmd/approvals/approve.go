@@ -141,6 +141,15 @@ func newApproveCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// The flag checks come first, so a wrong mix sends nothing.
+			if wait && noWait {
+				return output.RenderError(cmd.ErrOrStderr(),
+					output.Usage("--wait and --no-wait cannot be used together. Nothing was approved."), jsonOut)
+			}
+			if noWait && (inOrder || len(args) > 1) {
+				return output.RenderError(cmd.ErrOrStderr(),
+					output.Usage("--no-wait works with one id only. Nothing was approved."), jsonOut)
+			}
 			if inOrder {
 				return runInOrder(cmd, inOrderOpts{
 					WorkRef:           workRef,
@@ -148,10 +157,6 @@ func newApproveCmd() *cobra.Command {
 					JSONOut:           jsonOut,
 					BackplaneOverride: backplaneOverride,
 				})
-			}
-			if noWait && (inOrder || len(args) > 1) {
-				return output.RenderError(cmd.ErrOrStderr(),
-					output.Usage("--no-wait works with one id only. Nothing was approved."), jsonOut)
 			}
 			if len(args) > 1 {
 				return runApproveMany(cmd, args, reason, jsonOut, backplaneOverride)
