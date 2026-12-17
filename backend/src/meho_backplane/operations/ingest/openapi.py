@@ -590,8 +590,23 @@ def _project_spec_bytes_to_protos(
     :func:`parse_openapi_with_provenance`: everything after the raw
     bytes are in hand (so the sha256 can be taken over those same bytes
     before this runs).
+
+    Raises:
+        InvalidSpecError: Also when the file is nested too deep to read
+            (Python's ``RecursionError`` in the decoder or a later step).
     """
-    spec = _decode_spec(spec_bytes)
+    try:
+        return _project_decoded_spec(_decode_spec(spec_bytes), spec_source=spec_source)
+    except RecursionError as exc:
+        raise InvalidSpecError("OpenAPI document is nested too deep to read") from exc
+
+
+def _project_decoded_spec(
+    spec: dict[str, Any],
+    *,
+    spec_source: str | None,
+) -> list[EndpointDescriptorProto]:
+    """Validate + project a decoded spec into descriptor protos."""
     _validate_openapi_version(spec)
     _validate_openapi_structure(spec)
 
@@ -1172,7 +1187,15 @@ def _validate_openapi_structure(spec: dict[str, Any]) -> None:
         if spec.get("openapi", "").startswith("3.1")
         else _oas30_schema_validator
     )
-    error: _JsonSchemaValidationError | None = _best_schema_error(validator.iter_errors(spec))
+    try:
+        error: _JsonSchemaValidationError | None = _best_schema_error(validator.iter_errors(spec))
+    except TypeError as exc:
+        # jsonschema matches key patterns with ``re.search``, which raises on
+        # a key that is not text: YAML reads an unquoted ``200:`` as a number.
+        raise InvalidSpecError(
+            "OpenAPI document has a key that is not text, for example an unquoted "
+            "response code like `200:`. Put the key in quotes (`'200':`) and import again."
+        ) from exc
     if error is None:
         return
     raise InvalidSpecError(

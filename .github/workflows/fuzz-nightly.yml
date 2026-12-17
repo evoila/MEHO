@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Nightly fuzz run: made-up input for the parsers and the API of `main`.
+#
+# What it does:
+#   1. parsers: the Hypothesis tests of backend/tests/fuzz/ with the
+#      `nightly` profile (many random inputs): OpenAPI files, YAML, XML,
+#      webhook bodies and JSONFlux queries. A parser must answer or refuse
+#      with its own error; any other error is a crash. The tests with a
+#      planted bug run too, so a check that can no longer fail is found.
+#   2. api: Schemathesis sends made-up requests to every route of the
+#      in-process app (backend/tests/fuzz/api_fuzz.py). A 500 is a crash.
+#      Schemathesis is in the `fuzz` dependency group, so this job has its
+#      own install, and the parsers job checks API files with the same
+#      validator the image uses.
+#
+# A crash input must not be public before its fix, and the job log of this
+# public repository is public. So the log shows only how many tests ran and
+# failed. The pytest output and the failing inputs are put in one file,
+# encrypted with the repository secret FUZZ_REPORT_KEY, and kept as a
+# 14-day artifact. Decrypt it with:
+#   gpg --decrypt fuzz-report.tar.gz.gpg | tar -xz
+# A failed run with no FUZZ_REPORT_KEY fails the report step too, so a
+# missing setup is visible.
+#
+# Runner: GitHub-hosted ubuntu-latest. No pull_request trigger, so it runs
+# no pull-request code. The built-in token only reads the repository.
+
+name: fuzz-nightly
+
+on:
+  schedule:
+    # Every day, 03:41 UTC.
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-nightly
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: Fuzz the ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: parsers
+            sync: uv sync --locked
+            tests: tests/fuzz/test_fuzz_parsers.py tests/fuzz/test_fuzz_seeded_bugs.py
+          - name: api
+            sync: uv sync --locked --group fuzz
+            tests: tests/fuzz/api_fuzz.py
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install uv
+        # Pinned uv, the same version as ci.yml. Python comes from
+        # backend/.python-version.
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          version: "0.13.0"
+
+      - name: Install the backend (locked)
+        run: ${{ matrix.sync }}
+
+      - name: Fuzz
+        id: fuzz
+        env:
+          MEHO_FUZZ_PROFILE: nightly
+          MEHO_FUZZ_DB: ${{ runner.temp }}/fuzz/examples
+          TESTS: ${{ matrix.tests }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/fuzz"
+          set +e
+          # Word splitting of TESTS is wanted: it holds the test file paths.
+          # shellcheck disable=SC2086
+          uv run --no-sync pytest ${TESTS} -p no:cacheprovider \
+            --basetemp="${RUNNER_TEMP}/pytest" \
+            --junitxml="${RUNNER_TEMP}/fuzz/junit.xml" \
+            > "${RUNNER_TEMP}/fuzz/pytest.log" 2>&1
+          status=$?
+          set -e
+          # Only the counts go to the public log, never a test name or input.
+          python3 -I - "${RUNNER_TEMP}/fuzz/junit.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          try:
+              suite = ET.parse(sys.argv[1]).getroot().find("testsuite")
+          except (OSError, ET.ParseError):
+              suite = None
+          if suite is None:
+              print("No test report: pytest did not run to the end.")
+          else:
+              print(
+                  f"tests: {suite.get('tests')}, failed: {suite.get('failures')}, "
+                  f"errors: {suite.get('errors')}, skipped: {suite.get('skipped')}"
+              )
+          PY
+          exit "${status}"
+
+      - name: Encrypt the crash report
+        if: failure() && steps.fuzz.outcome == 'failure'
+        env:
+          FUZZ_REPORT_KEY: ${{ secrets.FUZZ_REPORT_KEY }}
+        run: |
+          if [ -z "${FUZZ_REPORT_KEY}" ]; then
+            echo "::error::FUZZ_REPORT_KEY is not set, so the crash report cannot be kept"
+            exit 1
+          fi
+          # The key goes in on file descriptor 3, never as an argument.
+          tar -C "${RUNNER_TEMP}" -czf - fuzz \
+            | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 3 \
+                --symmetric --cipher-algo AES256 \
+                --output "${RUNNER_TEMP}/fuzz-report.tar.gz.gpg" 3<<<"${FUZZ_REPORT_KEY}"
+
+      - name: Keep the encrypted crash report
+        if: failure() && steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fuzz-report-${{ matrix.name }}
+          path: ${{ runner.temp }}/fuzz-report.tar.gz.gpg
+          retention-days: 14
+          if-no-files-found: error

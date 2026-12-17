@@ -40,10 +40,17 @@ def load_yaml_no_alias(text: str) -> Any:
     """Parse *text* like ``yaml.safe_load``, but refuse anchors and aliases.
 
     Raises:
-        yaml.YAMLError: The text is not valid YAML, or holds an anchor or alias.
+        yaml.YAMLError: The text is not valid YAML, holds an anchor or alias,
+            holds a value YAML cannot read (a date like ``2001-02-30`` or an
+            empty ``!!timestamp``), or is nested too deep to read.
     """
     loader = _NoAliasLoader(text)
     try:
         return loader.get_single_data()
+    except (ValueError, AttributeError, RecursionError) as exc:
+        # The safe loader raises these past its own errors: ValueError for a
+        # date that does not exist, AttributeError for an empty ``!!timestamp``,
+        # RecursionError for very deep nesting.
+        raise yaml.YAMLError(f"the text cannot be read as YAML: {type(exc).__name__}") from exc
     finally:
         loader.dispose()

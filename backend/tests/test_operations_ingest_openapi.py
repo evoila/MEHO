@@ -2663,6 +2663,32 @@ def test_yaml_spec_with_a_recursive_alias_in_a_mapping_is_refused(content: bytes
         _decode_spec(content)
 
 
+_SPEC_HEAD = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\n"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("[" * 100_000 + "]" * 100_000, id="json"),
+        pytest.param(_SPEC_HEAD + "paths: " + "[" * 100_000 + "]" * 100_000, id="yaml"),
+    ],
+)
+def test_spec_nested_too_deep_is_refused_as_invalid(content: str) -> None:
+    """Deep nesting is a clean refusal (400), not a RecursionError (500)."""
+    with pytest.raises(InvalidSpecError, match="nested too deep"):
+        parse_openapi("fuzz.yaml", content=content)
+
+
+def test_spec_with_an_unquoted_response_code_is_refused_with_the_fix() -> None:
+    """YAML reads ``200:`` as a number; the refusal says to quote it."""
+    content = _SPEC_HEAD + "paths:\n  /a:\n    get:\n      responses:\n"
+    content += "        200: {description: ok}\n"
+    with pytest.raises(InvalidSpecError, match="Put the key in quotes"):
+        parse_openapi("fuzz.yaml", content=content)
+    quoted = content.replace("200:", "'200':")
+    assert [proto.op_id for proto in parse_openapi("fuzz.yaml", content=quoted)]
+
+
 def test_yaml_spec_with_a_shared_anchor_is_not_recursive() -> None:
     """An anchor used in several places, but not inside itself, still loads."""
     parsed = _decode_spec(

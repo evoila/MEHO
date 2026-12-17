@@ -170,6 +170,8 @@ dev = [
     "testcontainers>=4.15.0",
     "types-jsonschema>=4.26.0.20260518",
     "pytest-timeout>=2.4.0",
+    # Fuzz tests of the parsers (tests/fuzz/): Hypothesis makes the inputs.
+    "hypothesis>=6.170",
     # The connector kit (connector-kit/), so tests and connector packages
     # in a checkout import ``meho_connector_kit``. The image builds its
     # wheel next to MEHO's own (Dockerfile, wheelbuilder stage).
@@ -183,6 +185,13 @@ dev = [
 docs = [
     "mkdocs-material>=9.7.7",
     "mike>=2.2.0",
+]
+# API fuzz test (tests/fuzz/api_fuzz.py, nightly only). Its own group: Schemathesis
+# brings jsonschema-rs, and openapi-spec-validator then checks API files with it
+# instead of the jsonschema the image uses. The nightly workflow uses
+# `uv sync --locked --group fuzz`; a plain `uv sync` does not install it.
+fuzz = [
+    "schemathesis>=4.35",
 ]
 # Build backend, pinned into the lock so the image build fetches it through
 # uv's reliable locked-download path (direct wheel URLs) instead of a fresh
