@@ -269,7 +269,9 @@ unit with pairing health. Key types:
 
 ## Control flow
 
-**Pair** (`POST /api/v1/addons/pairings`, `tenant_admin`):
+**Pair** (`POST /api/v1/addons/pairings`, `tenant_admin`, a person only — a
+service, agent or runner login gets 403 `human_principal_required` before
+anything is made):
 
 1. Validate the add-on name; `negotiate()` (cheap, side-effect-free — a skew
    rejection never provisions Keycloak).
@@ -284,7 +286,8 @@ unit with pairing health. Key types:
    contract). The audit middleware records the row synchronously
    (`op_id=addon.pair`, `op_class=write`).
 
-**Unpair** (`DELETE /api/v1/addons/pairings/{name}`, `tenant_admin`): look up
+**Unpair** (`DELETE /api/v1/addons/pairings/{name}`, `tenant_admin`, a person
+only, the same as pair): look up
 the row, `delete_client` in Keycloak first (a non-404 failure aborts before
 the row is touched, so the backplane never reports unpaired while the client
 can still mint tokens), then hard-delete the row. Audited
