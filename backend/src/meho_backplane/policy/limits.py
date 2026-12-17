@@ -19,13 +19,11 @@ The part is accepted on every install, and
 the diff and the export always show it. A tenant's file that holds the key
 ``limits`` is refused.
 
-:func:`agent_limit` reads the stored part for the new policy model
-(:mod:`meho_backplane.policy.model`). :func:`personal_agent_limit` is the
-reader of the old personal agent rules: with the switch off it answers
-``safe``. A stored value that MEHO cannot read (not a mapping, or not a
-limit level) never counts as a looser limit: the answer is ``safe``, the
-strictest limit, and one warning names the stored place.
-:func:`install_personal_agent_limit` reads the install's stored policy.
+:func:`agent_limit` reads the stored part for the policy model
+(:mod:`meho_backplane.policy.model`). A stored value that MEHO cannot read
+(not a mapping, or not a limit level) never counts as a looser limit: the
+answer is ``safe``, the strictest limit, and one warning names the stored
+place.
 
 No call decision reads the part in this version of MEHO.
 """
@@ -37,10 +35,8 @@ from typing import Any, Final
 
 import structlog
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.policy.classification import Scope
-from meho_backplane.policy.store import _documents
 
 __all__ = [
     "DEFAULT_PERSONAL_AGENT_LIMIT",
@@ -48,11 +44,9 @@ __all__ = [
     "LIMIT_LEVELS",
     "PolicyLimits",
     "agent_limit",
-    "install_personal_agent_limit",
     "limits_diff",
     "limits_mistakes",
     "not_read_mistake",
-    "personal_agent_limit",
 ]
 
 #: The risk levels a limit can have, lowest first. ``destructive`` always waits.
@@ -172,17 +166,6 @@ def agent_limit(install_document: Any, caller: str) -> str:
     return DEFAULT_PERSONAL_AGENT_LIMIT
 
 
-def personal_agent_limit(install_document: Any, *, custom_policy: bool = False) -> str:
-    """The highest level a tenant's personal agent rule may let run at once.
-
-    The reader of the old personal agent rules: with the switch off, the
-    answer is ``safe``; with it on, :func:`agent_limit` of ``personal_agent``.
-    """
-    if not custom_policy:
-        return DEFAULT_PERSONAL_AGENT_LIMIT
-    return agent_limit(install_document, "personal_agent")
-
-
 def _unreadable(place: str) -> None:
     _log.warning(
         "policy_limit_not_readable",
@@ -192,14 +175,4 @@ def _unreadable(place: str) -> None:
             f"MEHO cannot read the stored value at {place}, so the limit is "
             f"{DEFAULT_PERSONAL_AGENT_LIMIT}. Import the install's policy file again."
         ),
-    )
-
-
-async def install_personal_agent_limit(session: AsyncSession, *, custom_policy: bool) -> str:
-    """:func:`personal_agent_limit` of the install's stored policy (``tenant_id IS NULL``)."""
-    if not custom_policy:
-        return DEFAULT_PERSONAL_AGENT_LIMIT
-    install, _ = await _documents(session, None)
-    return personal_agent_limit(
-        None if install is None else install.document, custom_policy=custom_policy
     )

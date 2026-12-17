@@ -386,7 +386,7 @@ def _repeated_match_mistakes(model: PolicyFile) -> list[str]:
 def parse_policy_file(content: bytes, *, read_risk_levels: bool = False) -> ParsedPolicy:
     """Parse and check *content*; collect every mistake as one sentence each.
 
-    *read_risk_levels* true (the import with the switch on) does not refuse
+    *read_risk_levels* true (the import) does not refuse
     the key ``risk_levels``; the model never holds it, and
     :func:`~meho_backplane.policy.risk_levels.risk_levels_mistakes` checks
     it against the stored edits.

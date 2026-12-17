@@ -175,11 +175,9 @@ routing:
   click in the web console, and an agent login, a service login or a
   hosted agent run is refused before anything waits.
 - The part is accepted, stored, shown in the diff and exported on every
-  install. The routes (`/api/v1/policy/validate`, `import`, `export`)
-  and `policy.apply` (its approval card and its run) pass
-  `custom_policy=True` to `build_plan`, `apply_policy` and
-  `export_policy`, so they always read the `risk_levels` part and list
-  what personal agent rules let run at once.
+  install. `build_plan`, `apply_policy` and `export_policy` always read
+  the `risk_levels` part, and the plan always lists what personal agent
+  rules let run at once.
 - A tenant's file that holds the key `limits` is refused whatever its
   value: "`limits` belongs to the install's policy file. Only a platform
   admin sets the outer limit; a tenant's file stays inside it." An empty
@@ -192,12 +190,7 @@ routing:
 - The export of the install's file writes `limits`, and the exported file
   imports again with "No change.".
 - `agent_limit(install_document, caller)` in `policy/limits.py` reads the
-  stored limit of one kind of agent. `personal_agent_limit(...,
-  custom_policy=...)` is the reader of the old personal agent rules; the
-  import plan calls it with `custom_policy=True`, and without it the answer
-  is `safe`. `install_personal_agent_limit(session,
-  custom_policy=...)` reads the install's stored policy (`tenant_id IS
-  NULL`) with it. A stored value that MEHO cannot read (not a mapping, or
+  stored limit of one kind of agent. A stored value that MEHO cannot read (not a mapping, or
   not a limit level) never counts as a looser limit: the answer is `safe`,
   the strictest limit, and one warning `policy_limit_not_readable` names
   the stored place (for example `install:limits.personal_agent`). No call
