@@ -164,9 +164,7 @@ def test_get_with_a_session_shows_the_sign_out_form_and_keeps_the_session() -> N
     session_id = _seed_session()
     with respx.mock(assert_all_called=False) as mock_router:
         _mock_discovery(mock_router)
-        response = _client().get(
-            _LOGOUT, headers={"cookie": f"{SESSION_COOKIE_NAME}={session_id}"}
-        )
+        response = _client().get(_LOGOUT, headers={"cookie": f"{SESSION_COOKIE_NAME}={session_id}"})
         # The page asks Keycloak nothing.
         assert not mock_router.calls
     assert response.status_code == 200
@@ -205,9 +203,7 @@ def test_get_from_another_site_keeps_the_session() -> None:
     [
         pytest.param(None, id="no-cookie"),
         pytest.param(f"{SESSION_COOKIE_NAME}=", id="empty-value"),
-        pytest.param(
-            f"{SESSION_COOKIE_NAME}=a; {SESSION_COOKIE_NAME}=b", id="cookie-twice"
-        ),
+        pytest.param(f"{SESSION_COOKIE_NAME}=a; {SESSION_COOKIE_NAME}=b", id="cookie-twice"),
     ],
 )
 def test_get_without_one_session_cookie_sends_to_login_and_clears_nothing(
