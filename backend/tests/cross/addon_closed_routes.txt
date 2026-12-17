@@ -190,6 +190,7 @@ POST /api/v1/sensors/{sensor_id}/run
 POST /api/v1/service-principals/grants
 POST /api/v1/service-principals/run-approvals/{run_approval_id}/approve
 POST /api/v1/service-principals/run-approvals/{run_approval_id}/revoke
+POST /api/v1/service-principals/run-approvals/{run_approval_id}/touch-link
 POST /api/v1/sessions
 POST /api/v1/settings/conventions-drift
 POST /api/v1/settings/import

@@ -5300,8 +5300,11 @@ today's check.
   `TOUCH_CLOCK_LEEWAY_SECONDS` (1 second, `ui/auth/touch_token.py`)
   before the challenge was made, so a Keycloak clock a little behind
   MEHO does not fail a good touch.
+- **Run approvals.** A run approval list with a `dangerous` entry needs
+  the touch too, bound to the run approval id and its ordered entry list
+  (#6220): see [run-approvals.md](run-approvals.md#a-list-with-a-dangerous-entry-needs-a-passkey-touch).
 - **Not yet in this step.** The 24-hour wait for a new passkey (#6219),
-  standing grants, run approvals and rights changes (#6220).
+  standing grants and rights changes (#6220).
 
 Tests: `tests/test_approval_touch_required.py` (console),
 `tests/test_api_v1_approvals_touch_required.py` (REST and the service

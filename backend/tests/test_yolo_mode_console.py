@@ -418,7 +418,9 @@ def _whole_pages() -> list[str]:
 #: Render values for each whole page except ``base.html``. Not a list of which pages
 #: are checked: ``_whole_pages`` finds them, and a page with no entry here fails.
 _RENDER_VALUES: dict[str, dict[str, Any]] = {
-    "approvals/touch_return.html": {"request_id": str(uuid.uuid4()), "state": "flow-state"},
+    "approvals/touch_return.html": {
+        "finish_url": f"/ui/approvals/{uuid.uuid4()}/touch/finish?state=flow-state",
+    },
     "auth/session_ended.html": {"sign_in_url": "/ui/auth/login"},
     "errors/web_error.html": {
         "status": 404,

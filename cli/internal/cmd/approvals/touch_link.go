@@ -122,28 +122,53 @@ func touchRequiredBody(body []byte) bool {
 // it is a MEHO without the route (it answers 404 or 405 with no request
 // error). Every other answer is an error, so the run stops.
 func requestTouchLink(ctx context.Context, client *api.AuthedClient, backplaneURL string, id uuid.UUID) (*touchLink, error) {
-	resp, err := client.MakeApprovalTouchLinkApiV1ApprovalsRequestIdTouchLinkPostWithResponse(ctx, id, nil)
+	return askTouchLink(ctx, client, backplaneURL, "approval_request_not_found", func() (touchLinkAnswer, error) {
+		resp, err := client.MakeApprovalTouchLinkApiV1ApprovalsRequestIdTouchLinkPostWithResponse(ctx, id, nil)
+		if err != nil {
+			return touchLinkAnswer{}, err
+		}
+		return touchLinkAnswer{resp.StatusCode(), resp.Body, resp.JSON200}, nil
+	})
+}
+
+// touchLinkAnswer is the answer of a touch-link route.
+type touchLinkAnswer struct {
+	status int
+	body   []byte
+	link   *api.TouchLinkView
+}
+
+// askTouchLink posts to a touch-link route once, and once more after a
+// token refresh on 401. notFound is the detail of MEHO's 404 for an id it
+// does not know; a 404 without it is a MEHO without the route.
+func askTouchLink(
+	ctx context.Context,
+	client *api.AuthedClient,
+	backplaneURL, notFound string,
+	post func() (touchLinkAnswer, error),
+) (*touchLink, error) {
+	resp, err := post()
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode() == http.StatusUnauthorized {
+	if resp.status == http.StatusUnauthorized {
 		if rerr := client.Refresh(ctx); rerr != nil {
 			return nil, rerr
 		}
-		if resp, err = client.MakeApprovalTouchLinkApiV1ApprovalsRequestIdTouchLinkPostWithResponse(ctx, id, nil); err != nil {
+		if resp, err = post(); err != nil {
 			return nil, err
 		}
 	}
 	switch {
-	case resp.StatusCode() == http.StatusOK && resp.JSON200 != nil:
-		return newTouchLink(backplaneURL, resp.JSON200)
-	case resp.StatusCode() == http.StatusConflict && strings.Contains(string(resp.Body), `"touch_not_required"`):
+	case resp.status == http.StatusOK && resp.link != nil:
+		return newTouchLink(backplaneURL, resp.link)
+	case resp.status == http.StatusConflict && strings.Contains(string(resp.body), `"touch_not_required"`):
 		return nil, nil
-	case (resp.StatusCode() == http.StatusNotFound || resp.StatusCode() == http.StatusMethodNotAllowed) &&
-		!strings.Contains(string(resp.Body), "approval_request_not_found"):
+	case (resp.status == http.StatusNotFound || resp.status == http.StatusMethodNotAllowed) &&
+		!strings.Contains(string(resp.body), notFound):
 		return nil, nil
 	}
-	return nil, &httpResponseError{statusCode: resp.StatusCode(), body: resp.Body}
+	return nil, &httpResponseError{statusCode: resp.status, body: resp.body}
 }
 
 // maxTouchLinkSeconds is the longest link lifetime the CLI accepts: one

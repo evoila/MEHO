@@ -123,13 +123,13 @@ func newRunsShowCmd() *cobra.Command {
 }
 
 func newRunsApproveCmd() *cobra.Command {
-	var confirm, jsonOut bool
+	var confirm, jsonOut, noWait bool
 	var backplaneOverride string
 	cmd := &cobra.Command{
 		Use:   "approve <run-approval-id>",
 		Short: "Approve the whole operation list of one run, once",
 		Long: "approve shows the operation list of the run and asks you to type yes. " +
-			"--confirm skips the question.\n\n" + approveSignInHelp,
+			"--confirm skips the question.\n\n" + approveSignInHelp + "\n\n" + runsTouchHelp,
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -154,7 +154,17 @@ func newRunsApproveCmd() *cobra.Command {
 					return nil
 				}
 			}
+			// A list with a dangerous entry can need a passkey touch (#6220).
+			// MEHO says so before any sign-in opens.
+			out, handed, err := runTouchFirst(cmd, client, url, id, noWait, false)
+			if handed {
+				return finishRunTouch(cmd, url, out, err, jsonOut)
+			}
 			run, err := postRunApprove(cmd.Context(), client, id, newApprovalSignIn(client, cmd.ErrOrStderr()))
+			if isTouchRequired(err) {
+				out, _, err := runTouchFirst(cmd, client, url, id, noWait, true)
+				return finishRunTouch(cmd, url, out, err, jsonOut)
+			}
 			var noBrowser *auth.NoBrowserError
 			if errors.As(err, &noBrowser) {
 				return output.RenderError(cmd.ErrOrStderr(), noBrowserError(noBrowser.URL), jsonOut)
@@ -170,6 +180,7 @@ func newRunsApproveCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&confirm, "confirm", false, "approve without showing the list and asking")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "with a passkey touch: print the touch link and exit")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit raw RunApprovalRead JSON")
 	cmd.Flags().StringVar(&backplaneOverride, "backplane", "", "backplane URL (defaults to the URL from `meho login`)")
 	return cmd
@@ -278,7 +289,9 @@ func postRunApprove(ctx context.Context, client *api.AuthedClient, id uuid.UUID,
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode() == http.StatusUnauthorized && needsFreshSignIn(resp.HTTPResponse) {
+	// A touch_required answer (#6220) carries the same challenge header, but
+	// a new sign-in cannot meet it: the caller hands over to the touch link.
+	if resp.StatusCode() == http.StatusUnauthorized && needsFreshSignIn(resp.HTTPResponse) && !touchRequiredBody(resp.Body) {
 		signIn.forget()
 		if resp, err = post(); err != nil {
 			return nil, err

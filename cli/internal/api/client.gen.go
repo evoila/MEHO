@@ -15310,6 +15310,11 @@ type RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostP
 	Authorization *string `json:"authorization,omitempty"`
 }
 
+// MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostParams defines parameters for MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPost.
+type MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostParams struct {
+	Authorization *string `json:"authorization,omitempty"`
+}
+
 // ListAgentSessionsApiV1SessionsGetParams defines parameters for ListAgentSessionsApiV1SessionsGet.
 type ListAgentSessionsApiV1SessionsGetParams struct {
 	Project *string                                       `form:"project,omitempty" json:"project,omitempty"`
@@ -19667,6 +19672,9 @@ type ClientInterface interface {
 	RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostWithBody(ctx context.Context, runApprovalId openapi_types.UUID, params *RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePost(ctx context.Context, runApprovalId openapi_types.UUID, params *RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostParams, body RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPost request
+	MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPost(ctx context.Context, runApprovalId openapi_types.UUID, params *MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListAgentSessionsApiV1SessionsGet request
 	ListAgentSessionsApiV1SessionsGet(ctx context.Context, params *ListAgentSessionsApiV1SessionsGetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -24168,6 +24176,18 @@ func (c *Client) RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalI
 
 func (c *Client) RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePost(ctx context.Context, runApprovalId openapi_types.UUID, params *RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostParams, body RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostRequest(c.Server, runApprovalId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPost(ctx context.Context, runApprovalId openapi_types.UUID, params *MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostRequest(c.Server, runApprovalId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -42924,6 +42944,55 @@ func NewRevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePo
 	return req, nil
 }
 
+// NewMakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostRequest generates requests for MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPost
+func NewMakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostRequest(server string, runApprovalId openapi_types.UUID, params *MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "run_approval_id", runtime.ParamLocationPath, runApprovalId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/service-principals/run-approvals/%s/touch-link", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.Authorization != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "authorization", runtime.ParamLocationHeader, *params.Authorization)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("authorization", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListAgentSessionsApiV1SessionsGetRequest generates requests for ListAgentSessionsApiV1SessionsGet
 func NewListAgentSessionsApiV1SessionsGetRequest(server string, params *ListAgentSessionsApiV1SessionsGetParams) (*http.Request, error) {
 	var err error
@@ -59542,6 +59611,9 @@ type ClientWithResponsesInterface interface {
 
 	RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostWithResponse(ctx context.Context, runApprovalId openapi_types.UUID, params *RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostParams, body RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostResponse, error)
 
+	// MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostWithResponse request
+	MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostWithResponse(ctx context.Context, runApprovalId openapi_types.UUID, params *MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostParams, reqEditors ...RequestEditorFn) (*MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse, error)
+
 	// ListAgentSessionsApiV1SessionsGetWithResponse request
 	ListAgentSessionsApiV1SessionsGetWithResponse(ctx context.Context, params *ListAgentSessionsApiV1SessionsGetParams, reqEditors ...RequestEditorFn) (*ListAgentSessionsApiV1SessionsGetResponse, error)
 
@@ -65300,6 +65372,29 @@ func (r RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePo
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r RevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *TouchLinkView
+	JSON422      *HTTPValidationError
+}
+
+// Status returns HTTPResponse.Status
+func (r MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -74493,6 +74588,15 @@ func (c *ClientWithResponses) RevokeRunApprovalApiV1ServicePrincipalsRunApproval
 		return nil, err
 	}
 	return ParseRevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevokePostResponse(rsp)
+}
+
+// MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostWithResponse request returning *MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse
+func (c *ClientWithResponses) MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostWithResponse(ctx context.Context, runApprovalId openapi_types.UUID, params *MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostParams, reqEditors ...RequestEditorFn) (*MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse, error) {
+	rsp, err := c.MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPost(ctx, runApprovalId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse(rsp)
 }
 
 // ListAgentSessionsApiV1SessionsGetWithResponse request returning *ListAgentSessionsApiV1SessionsGetResponse
@@ -84812,6 +84916,39 @@ func ParseRevokeRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdRevoke
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest RunApprovalRead
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest HTTPValidationError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseMakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse parses an HTTP response from a MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostWithResponse call
+func ParseMakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse(rsp *http.Response) (*MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &MakeRunApprovalTouchLinkApiV1ServicePrincipalsRunApprovalsRunApprovalIdTouchLinkPostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TouchLinkView
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
