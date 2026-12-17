@@ -279,7 +279,7 @@ func TestFormatApprovals_ByRole(t *testing.T) {
 		want string
 	}{
 		{"admin", withRole(api.TenantRoleTenantAdmin),
-			"you may approve your own changes (a change of rights only with a click in the web console; in MEHO's own login realm a change of rights needs a platform admin, one you sent with a token needs a second person who is a platform admin, and so does one that can change the approval sign-in, which never runs alone, also not for a platform admin); MEHO refuses a change that resets or sets the password of your own login"},
+			"you may approve your own changes (a change of rights only with a click in the web console; in MEHO's own login realm a change of rights needs a platform admin, who may approve one they asked for, also with a token or an agent; one that can change the approval sign-in never runs alone, also not for a platform admin); MEHO refuses a change that resets or sets the password of your own login"},
 		{"operator", withRole(api.TenantRoleOperator),
 			"you may approve changes up to `dangerous`, also your own; a `destructive` change, a change of rights and the request of an agent or service login with no known person behind it need an Admin or a Platform Admin; a stricter policy file can ask for a higher role; a few operations, for example registering a target, need the Admin role: you cannot run them or approve them"},
 		{"reader", withRole(api.TenantRoleReadOnly),
