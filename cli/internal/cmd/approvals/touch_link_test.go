@@ -227,7 +227,9 @@ func TestTouchRequiredAnswerOfTheApproveHandsOver(t *testing.T) {
 func TestTouchLinkThatEndsApprovesNothing(t *testing.T) {
 	link := goodLink()
 	link.ExpiresInSeconds = 1
-	s := &touchServer{linkHT: http.StatusOK, linkBody: link,
+	// Reads at about 400 and 800 ms: no read is running at the 1 s
+	// deadline, so the last read (pending) says how the request stands.
+	s := &touchServer{linkHT: http.StatusOK, linkBody: link, poll: 400 * time.Millisecond,
 		reads: []api.ApprovalRequestView{view(t, "destructive", "pending", "")}}
 	run := runTouchApprove(t, s, decisionOpts{}, "")
 	if run.err == nil {
@@ -610,17 +612,20 @@ func TestSeveralIDsATouchRequestNotApprovedFailsTheRun(t *testing.T) {
 		link  api.TouchLinkView
 		reads []api.ApprovalRequestView
 		want  string
+		// poll keeps reads clear of the 1 s deadline of the ended link.
+		poll time.Duration
 	}{
 		{"rejected", goodLink(), []api.ApprovalRequestView{
 			view(t, "destructive", "pending", ""), view(t, "destructive", "rejected", "bob@example.com"),
-		}, "is rejected, not approved"},
+		}, "is rejected, not approved", 0},
 		{"expired", goodLink(), []api.ApprovalRequestView{
 			view(t, "destructive", "pending", ""), view(t, "destructive", "expired", ""),
-		}, "is expired, not approved"},
-		{"link ended", ended, []api.ApprovalRequestView{view(t, "destructive", "pending", "")}, "touch link ended"},
+		}, "is expired, not approved", 0},
+		{"link ended", ended, []api.ApprovalRequestView{view(t, "destructive", "pending", "")}, "touch link ended",
+			400 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			touch := &touchServer{linkHT: http.StatusOK, linkBody: tc.link, reads: tc.reads}
+			touch := &touchServer{linkHT: http.StatusOK, linkBody: tc.link, reads: tc.reads, poll: tc.poll}
 
 			stdout, stderr, err, sign := runTwoIDs(t, touch, false)
 
@@ -679,6 +684,38 @@ func TestTouchWaitStopsAtTheDeadlineWhenAReadHangs(t *testing.T) {
 	}
 	if strings.Contains(run.stdout, "→ approved") || len(s.decides) != 0 {
 		t.Errorf("stdout says approved or decides %d:\n%s", len(s.decides), run.stdout)
+	}
+}
+
+func TestTouchWaitPendingThenAHangingReadIsAnError(t *testing.T) {
+	link := goodLink()
+	link.ExpiresInSeconds = 1
+	// Read 1 is the read before the link, read 2 shows the request still
+	// waiting, and every read after it hangs past the deadline. The CLI
+	// does not know what happened after read 2, so it must not say that
+	// nothing was approved.
+	s := &touchServer{linkHT: http.StatusOK, linkBody: link, stallFrom: 3,
+		reads: []api.ApprovalRequestView{view(t, "destructive", "pending", "")}}
+	start := time.Now()
+
+	run := runTouchApprove(t, s, decisionOpts{}, "")
+
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the wait took %s; the deadline is about 1s", took)
+	}
+	// The hanging read may still be in the handler: read under the lock.
+	s.mu.Lock()
+	reads, decides := s.nReads, len(s.decides)
+	s.mu.Unlock()
+	if reads < 3 {
+		t.Fatalf("reads %d, want a pending read and then a hanging one", reads)
+	}
+	if run.err == nil || !strings.Contains(run.stderr, "does not know if it was approved") {
+		t.Fatalf("want the not-known error; err %v\nstderr:\n%s", run.err, run.stderr)
+	}
+	if strings.Contains(run.stdout+run.stderr, "Nothing was approved") || decides != 0 {
+		t.Errorf("says nothing was approved or decides %d:\nstdout:\n%s\nstderr:\n%s",
+			decides, run.stdout, run.stderr)
 	}
 }
 

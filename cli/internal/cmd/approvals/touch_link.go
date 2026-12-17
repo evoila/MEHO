@@ -255,6 +255,9 @@ func waitForTouch(ctx context.Context, client *api.AuthedClient, id uuid.UUID, d
 		}
 		detail, err := fetchDetail(pollCtx, client, id)
 		if pollCtx.Err() != nil {
+			// This read did not finish, so an earlier pending read no
+			// longer says how the request stands.
+			pending = nil
 			return touchWaitEnded(ctx, id, pending)
 		}
 		if err != nil || detail == nil || detail.Id != id || !knownStatus(detail.Status) {
