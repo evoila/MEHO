@@ -21,12 +21,13 @@ For these, MEHO checks when a person approves:
   admin, also one that sets only harmless keys. When the change can give
   platform admin rights (the connector decides this from what the group
   or role gives, ``platform_admin``, not from its name), the refusal and
-  the approval card say why (:func:`platform_admin_reason`). There the
-  login that asked approves the change only when it asked for it in the
-  web console (:data:`ASKED_IN_WEB_CONSOLE`) and approves it there too. A
-  request made with a token, the command line, MCP or by an agent is
-  never approved by the login that asked. A person behind the agent,
-  service or runner login that asked may approve it.
+  the approval card say why (:func:`platform_admin_reason`). One platform
+  admin is enough: the platform admin who asked may approve the change,
+  also when they asked with a token, the command line, MCP or through
+  their own agent, and also a change that can change the approval
+  sign-in. A person behind the agent, service or runner login that asked
+  may approve it too, when they are a platform admin. An admin who is not
+  a platform admin never approves it, also not their own request.
 * An operation registered with ``applies`` is a change of rights here only
   when its params pass that check (``secret.move`` with a Keycloak side).
 * An operation registered with ``per_call=False`` is checked here too, but
@@ -146,7 +147,6 @@ __all__ = [
     "GrantFacts",
     "RightsChangeNeeds",
     "approve_reads_call_facts",
-    "asked_in_web_console",
     "asker_never_approves",
     "call_facts",
     "check_grant_approval",
@@ -258,7 +258,8 @@ CALL_FACTS: Final[str] = "call_facts"
 
 #: The key of ``proposed_effect`` that is ``True`` when a person asked for
 #: this change of rights with a click in the web console. The approval
-#: queue sets it on every change of rights it parks.
+#: queue sets it on every change of rights it parks. It no longer decides
+#: who may approve.
 ASKED_IN_WEB_CONSOLE: Final[str] = "asked_in_web_console"
 
 
@@ -682,9 +683,9 @@ def check_rights_change_approval(
     Only an admin approves it, and only with a click in the web console. The admin
     may be the person who asked, or a person behind the agent, service or
     runner login that asked. Only a platform admin approves a request whose
-    card needs one (:func:`rights_change_needs`). In MEHO's own
-    login realm the person who asked approves it only when they asked in the
-    web console (:func:`check_grant_approval`).
+    card needs one (:func:`rights_change_needs`). In MEHO's own login realm
+    only a platform admin approves it, and that may be the platform admin who
+    asked (:func:`check_grant_approval`).
 
     A reject asks the same check (*decision* is ``reject``). The answer is
     the same; only the words of the refusal say "reject". *policy* is the
@@ -836,60 +837,39 @@ def platform_admin_reason(request: ApprovalRequest) -> str | None:
     return _text(_stamp(request).get("platform_admin_reason")) or PLATFORM_ADMIN_REASON_DEFAULT
 
 
-def asked_in_web_console(request: ApprovalRequest) -> bool:
-    """True when a person asked for *request* with a click in the web console."""
-    return (request.proposed_effect or {}).get(ASKED_IN_WEB_CONSOLE) is True
-
-
 def _check_login_realm_approver(
     who: DecidingPerson, request: ApprovalRequest, decision: str
 ) -> None:
-    """In the login realm: a platform admin approves every change of rights.
+    """In the login realm: only a platform admin approves a change of rights.
 
-    The login that asked approves it only when it asked in the web console
-    and approves there too, and never when the change can change the
-    approval sign-in
-    (:func:`~meho_backplane.operations.approval_sign_in_writes.approval_sign_in_check`).
-    A person behind the agent, service or runner login that asked may
-    approve it, but not a change that can change the approval sign-in.
+    One platform admin is enough. The platform admin who asked may approve
+    it, whatever way they asked (the web console, a token, the command line,
+    MCP or their own agent), also a change that can change the approval
+    sign-in. A person behind the agent, service or runner login that asked
+    may approve it when they are a platform admin. A change that sets the
+    password of the approver's own login stays refused
+    (:func:`_check_who_the_change_is_for`).
     """
-    if not who.platform_admin:
-        denial = (
-            "it changes who has rights in MEHO's own login realm. "
-            "A second person who is a platform admin must approve it"
-        )
-        why = platform_admin_reason(request)
-        if why is not None:
-            denial = f"{denial}. Why: {why.rstrip('.')}"
-        raise _refusal(request, who, denial, decision)
-    own = who.relation == "own"
-    if own and not (who.web_console and asked_in_web_console(request)):
-        raise _refusal(
-            request,
-            who,
-            "it changes who has rights in MEHO's own login realm, and you asked for it "
-            "with a token, the command line, MCP or an agent. A second person who is a "
-            "platform admin must approve it",
-            decision,
-        )
-    behind = who.relation == "own_agent"
-    if (own or behind) and approval_sign_in_check(request):
-        raise _refusal(
-            request,
-            who,
-            "it can change the sign-in that MEHO asks for before an approval. A second "
-            "person who is a platform admin must approve it",
-            decision,
-        )
+    if who.platform_admin:
+        return
+    denial = (
+        "it changes who has rights in MEHO's own login realm. "
+        "A person who is a platform admin must approve it"
+    )
+    why = platform_admin_reason(request)
+    if why is not None:
+        denial = f"{denial}. Why: {why.rstrip('.')}"
+    raise _refusal(request, who, denial, decision)
 
 
 def may_make_alone(operator: Operator, request: ApprovalRequest) -> bool:
     """True when *operator* may make the change of rights *request* alone in the web console.
 
-    The same rule of who may as :func:`check_grant_approval`: in MEHO's own
-    login realm only a platform admin, and never for a change that can
-    change the approval sign-in
+    In MEHO's own login realm only a platform admin, and never for a change
+    that can change the approval sign-in
     (:func:`~meho_backplane.operations.approval_sign_in_writes.approval_sign_in_check`).
+    Such a change waits, and the platform admin who asked may then approve
+    it (:func:`check_grant_approval`).
     """
     facts = grant_facts(request)
     if facts is None or not facts.login_realm:
@@ -900,11 +880,9 @@ def may_make_alone(operator: Operator, request: ApprovalRequest) -> bool:
 def asker_never_approves(request: ApprovalRequest) -> bool:
     """True when the login that asked for *request* is always refused as its approver.
 
-    That holds for a change that can change the approval sign-in, and for a
-    change that sets the password of the asker's own login.
+    That holds only for a change that sets the password of the asker's own
+    login. A person changes their own password on the login page.
     """
-    if approval_sign_in_check(request):
-        return True
     facts = grant_facts(request)
     return (
         facts is not None

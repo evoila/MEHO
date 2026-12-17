@@ -671,17 +671,29 @@ def _login_realm_asked_by(sub: str) -> ApprovalRequest:
 def test_another_spelling_of_the_same_login_id_is_still_the_asker(
     asked_as: str, clicks_as: str, decision: str
 ) -> None:
-    """Upper or lower case, it is one login: a second platform admin must decide.
+    """Upper or lower case, it is one login.
 
-    The asker asked with a token, so clicking in the web console does not let them decide.
+    A platform admin who asked may decide a change in the login realm
+    themselves, whatever way they asked. A change that sets the password of
+    their own login still needs a second platform admin.
     """
     row = _login_realm_asked_by(asked_as)
     asker = _login("Platform Admin", sub=clicks_as)
 
     assert deciding_person(asker, row).relation == "own"
-    with pytest.raises(ApprovalRoleFloorError, match="you asked for it with a token"):
-        check_may_decide(asker, row, ApprovePolicy(), decision=decision)
-    check_may_decide(_login("Platform Admin"), row, ApprovePolicy(), decision=decision)
+    check_may_decide(asker, row, ApprovePolicy(), decision=decision)
+
+    own_password = _request(
+        "dangerous",
+        op_id="keycloak.user.reset_password",
+        params={"id": asked_as},
+        preview={"grant": {"user_id": asked_as, "login_realm": True, "for_login": True}},
+    )
+    own_password.principal_sub = asked_as
+    assert deciding_person(asker, own_password).change_is_for_them
+    with pytest.raises(ApprovalRoleFloorError, match="password of your own login"):
+        check_may_decide(asker, own_password, ApprovePolicy(), decision=decision)
+    check_may_decide(_login("Platform Admin"), own_password, ApprovePolicy(), decision=decision)
 
 
 def test_a_platform_admin_with_no_chosen_tenant_has_no_platform_admin_mark() -> None:

@@ -1653,8 +1653,11 @@ model, or resume endpoint):
    when the approver asked, or is one of the people behind the login that
    asked), `approval_rule` (the rule of the approve rule, for example
    `approve:operator_up_to_dangerous`, `approve:admin_all`,
-   `approve:stricter_level`), `approver_role`, `approver_relation` and
-   `approver_may_approve_high_risk`. That
+   `approve:stricter_level`), `approver_role`, `approver_relation`,
+   `approver_platform_admin` (true when the approver is a platform admin;
+   with `self_approved: true` and `grant_in_login_realm: true` it finds a
+   platform admin who approved their own change of rights in MEHO's own
+   login realm) and `approver_may_approve_high_risk`. That
    last key keeps its meaning (the approver is an admin): the steps and
    the run after approval read it, so a call whose level rose to
    `dangerous` after an Operator's approval is refused and needs a new
@@ -2062,11 +2065,6 @@ then `check_grant_approval`. The second refuses with `ApprovalRoleFloorError`
   MEHO decides that a group change gives platform admin rights" and
   "Every Keycloak write in the login realm needs a platform admin" in
   [connectors-keycloak.md](connectors-keycloak.md));
-- in the login realm, when the approver is the login that asked, unless
-  it asked in the web console (`asked_in_web_console` in
-  `proposed_effect`, set by `create_pending_request` on every change of
-  rights it parks, `ASKED_IN_WEB_CONSOLE`) and approves in the web
-  console too;
 - when the change is a `secret.move` that sets the password of the
   approver's own login (`FOR_LOGIN`).
 
@@ -2095,11 +2093,14 @@ it.
 
 An admin may approve a change of their own login and a change of a group
 they are in, except a `secret.move` that sets the password of their own
-login (`FOR_LOGIN`). In the login realm the approver is the login that
-asked (`principal_sub`) only when that login asked in the web console; a
-request asked with a token, the command line, MCP or by an agent waits
-for a second platform admin. A person behind the agent, service or
-runner login that asked may approve it. A request without the `grant`
+login (`FOR_LOGIN`). In the login realm one platform admin is enough
+(#7651): the platform admin who asked (`principal_sub`) may approve it,
+whatever way they asked (the web console, a token, the command line, MCP
+or their own agent), also a change that can change the approval sign-in.
+`create_pending_request` still stores `asked_in_web_console`
+(`ASKED_IN_WEB_CONSOLE`) in `proposed_effect`, but it no longer decides who
+may approve. A platform admin behind the agent, service or runner login
+that asked may approve it too. A request without the `grant`
 block, or with a group MEHO could not read, gets the strict rule. The decision audit row carries `grant_user_id`,
 `grant_group_id` (when the change names a group), `grant_for_approver`,
 `grant_in_login_realm` and, when the request named one, `grant_username`.
@@ -2299,8 +2300,10 @@ refuses many of these writes first, before any wait (a delete or most
 changes of a client MEHO signs in with, a new mapper on it, most realm
 keys), and no approval lets them run. A change that can change the
 approval sign-in and that the guard lets through
-is never approved by the login that asked or by a person behind it
-(`people_behind`): a connector registers a check
+always waits, also for a platform admin in the web console
+(`may_make_alone`); a platform admin approves it, and that may be the
+platform admin who asked or a person behind the login that asked
+(#7651): a connector registers a check
 of such a request with `register_approval_sign_in_check`
 (`operations/approval_sign_in_writes.py`; the Keycloak checks are in
 `connectors/keycloak/approval_sign_in_writes.py`). For Keycloak these
@@ -2360,12 +2363,11 @@ and the request window in the web interface shows the same sign
 A platform admin must approve a waiting change of rights where the card's
 `login_realm` fact is true: the change is in MEHO's own login realm, in
 `master` or in the target's admin realm, or MEHO could not make sure that
-it is not. The person who asked approves it only as a platform admin who
-asked in the web console. So when the person who asked is the only admin of
-the tenant, nobody else in the tenant can approve it. MEHO says so; it
-builds no exception. In every other realm, the person who asked approves
-the waiting change in the web console, so MEHO shows no one-admin note
-there.
+it is not. One platform admin is enough: the platform admin who asked may
+approve it, whatever way they asked (#7651). So the note warns only when
+MEHO finds no platform admin who may approve. In every other realm, the
+person who asked approves the waiting change in the web console, so MEHO
+shows no platform-admin note there.
 
 - `auth/tenant_admins.py` counts the admins of a tenant with MEHO's own
   Keycloak admin client: the enabled members of every group (at any level)
@@ -2389,9 +2391,9 @@ there.
   - the "no admin" note shows for every waiting change of rights with a
     sure count of zero admins, also `policy.apply`, `policy.classify` and
     a change in any other realm;
-  - the one-admin note shows only when MEHO finds no platform admin in the
-    tenant other than the person who asked, and the card's `login_realm`
-    fact is true, by the
+  - the platform-admin note shows only when MEHO finds no platform admin in
+    the tenant (with `asker_never_approves`: none other than the person who
+    asked), and the card's `login_realm` fact is true, by the
     facts the approve uses: `grant_facts(request)` is not `None` and its
     `login_realm` is true. The connector sets the fact for MEHO's own
     login realm, for `master` and for the target's admin realm, and also
@@ -2400,22 +2402,22 @@ there.
     approve.
 
   `policy.apply`, `policy.classify` (they have no realm) and a change in
-  another realm get no one-admin note. Another platform admin and a count
+  another realm get no platform-admin note. A platform admin who may approve and a count
   that is not known give no note. Only platform admins count here, because in
   these realms only a platform admin approves. So an asker who is a tenant
   admin, an Operator, an agent or a service login gets the note when the
   tenant has no platform admin. A failed read of the note gives
-  no note; the call still waits for approval. The one-admin note is in
+  no note; the call still waits for approval. The platform-admin note is in
   `extras.approval_note` and at the end of `error`: "A platform admin must
   approve this change. It is in MEHO's own login realm, in `master` or in
-  the target's admin realm, or MEHO could not make sure that it is not. You can
-  approve it yourself only if you are a platform admin and asked for it
-  in the web console. MEHO found no other platform admin in this tenant." and a
-  link to the approvals guide. For a change that can change the approval
-  sign-in, and for a change that sets the password of the asker's own login,
-  the asker is always refused, so the note leaves out the sentence "You can
-  approve it yourself only if you are a platform admin and asked for it in
-  the web console." (`asker_never_approves` in `grant_approval.py`). The request is still stored, so an admin
+  the target's admin realm, or MEHO could not make sure that it is not. A
+  platform admin who asked for it may approve it themselves. MEHO found no
+  platform admin in this tenant." and a link to the approvals guide. For a
+  change that sets the password of the asker's own login, the asker is
+  always refused (`asker_never_approves` in `grant_approval.py`): the
+  asker does not count, and the note leaves out the sentence "A platform
+  admin who asked for it may approve it themselves." and ends "MEHO found no
+  other platform admin in this tenant." The request is still stored, so an admin
   added later can approve it. `meho operation call` prints the note under
   the parked hint. The web console shows it in the waiting answer of the
   Keycloak pages, the operation run window, and the classify page.
@@ -2428,20 +2430,18 @@ there.
   one with a lower role group in the tenant) may call it; anyone else gets
   403 `insufficient_role`.
 - `meho doctor` reads that route for its line "second admin"
-  (`cli/internal/cmd/doctor_approval.go`). With zero or one platform admin it
-  warns "Some changes of rights in MEHO's own login realm need a platform
-  admin other than the person who asked." Its fix says "add a second person
-  to the Keycloak group MEHO-Platform-Admins; MEHO counts only the platform
-  admins who get the rights from a group". The group name comes from
-  `keycloak.PlatformAdminGroupName`. Two or more platform admins give an ok
+  (`cli/internal/cmd/doctor_approval.go`). With zero platform admins it
+  warns "No platform admin in this tenant: nobody can approve a change of
+  rights in MEHO's own login realm." Its fix says "add a person to the
+  Keycloak group MEHO-Platform-Admins; MEHO counts only the platform admins
+  who get the rights from a group". The group name comes from
+  `keycloak.PlatformAdminGroupName`. One platform admin gives an ok line
+  with a plain note: "1 platform admin in this tenant; one is enough to
+  approve changes of rights. A second platform admin is good practice, in
+  case the first one loses access." Two or more platform admins give an ok
   line. A caller who may not call the route (403) gets a skipped line "not
   checked: needs an admin login", and the doctor does not fail. A count that
   is not known, and a backplane without the route (404), give no line.
-- For a change that can change the approval sign-in, the approve refuses the
-  people behind the agent, service or runner login that asked, like the
-  person who asked. So the note counts them like the asker too
-  (`also_refused` of `only_admin_note`): when they are the only platform
-  admins, the note shows.
 - The count skips a group member with no id, an empty id or an id of only
   spaces. The platform admins are then not known.
 - A member of a group that gives `platform_admin` counts as a platform
@@ -2452,14 +2452,14 @@ there.
   also counts only the people who have the rights from a group.
 - The fix of the `meho doctor` line "approval sign-in" says who runs
   `keycloak.authflow.ensure_approval_flow`: the call waits. Asked in the
-  web console, the platform admin approves the own request there; asked
-  with a token, a second platform admin approves it.
+  web console or with a token, the platform admin who asked may approve it.
 - The note for each number of admins (`only_admin_note`):
 
   | Admins | Note |
   |---|---|
   | no admin at all | "This tenant has no admin." and the guide link, for every waiting change of rights. No sentence about who must approve, because one more admin would not be enough. |
-  | no platform admin other than the requester | the full note above and the link, only where the card's `login_realm` fact is true; elsewhere no note. This holds when the tenant has tenant admins only, too. |
+  | no platform admin | the full note above and the link, only where the card's `login_realm` fact is true; elsewhere no note. This holds when the tenant has tenant admins only, too. |
+  | only the requester is a platform admin | no note: they may approve it themselves. For a change that sets the password of their own login, the shorter note ending "MEHO found no other platform admin in this tenant." |
   | another platform admin | no note |
   | not known | no note |
 
@@ -3324,6 +3324,13 @@ for the person who asked, not a run. The code is in
     step approved earlier that has not run stops the run with that call.
     Tests: `tests/test_ui_approvals_in_order.py`,
     `cli/internal/cmd/approvals/approve_in_order_test.go`, `reveal_test.go`.
+  - **What the approver reads in the request window.** The window's data
+    has `calls_again` (`render.project_request_to_view`). For such a
+    request the warning above Approve (`data-approval-gate-calls-again`),
+    the confirm of an early step, the confirm of a step after a refused
+    one and the last confirm say that approving runs nothing, in the same
+    words as the in-order window. None of them says "immediately". Tests:
+    `tests/test_approval_surfaces_reveal_secret.py`.
   - **Who runs it.** A hosted agent run that still waits for the approval
     runs it in that wait and gets the answer there. Else the person who
     asked runs it once with its own input, `run_approved_request` (the
@@ -5783,6 +5790,13 @@ field, so an op can turn on its own check.
   check gets the same `PreviewContext` as a preview builder. It answers
   with the reason it refuses the call, or `None`. The reason is shown to
   the caller, so it must name no param value.
+- **A call that cannot succeed.** A check can also answer with the
+  `ValueError` the run of the call would raise, when a read that changes
+  nothing shows the call can only fail (a malformed id, a thing that does
+  not exist). The call then answers the `connector_error` of that error,
+  the same answer the approved run would give, so nobody approves a call
+  that can only fail. The topology writes use this
+  ([topology.md](topology.md)).
 - **Where it runs.** `_park_check.park_check_refusal` runs it at every
   point where a call would wait for approval, before anything else:
   - the dispatcher, first in `_handle_needs_approval`;

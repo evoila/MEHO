@@ -404,6 +404,7 @@ async def _start_run(
         tenant_id=str(session.tenant_id),
         audit_op_id="runbook.start_run",
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     try:
         result = await RunbookRunService().start_run(session.tenant_id, session.operator_sub, built)

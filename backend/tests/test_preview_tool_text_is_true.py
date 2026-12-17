@@ -60,6 +60,7 @@ from tests._agent_grants import give_read_everything
 from tests.approval_table import register_all_descriptors
 from tests.mcp_test_fixtures import build_operator
 from tests.test_effect_sentences import _CASES as _EFFECT_CASES
+from tests.test_effect_sentences import seed_topology_cases
 from tests.test_operations_request_preview import _FakeTarget, _make_operator
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-000000007827")
@@ -264,6 +265,8 @@ async def test_an_operation_the_text_promises_a_preview_for_previews_its_valid_i
     monkeypatch: pytest.MonkeyPatch, switch_on: bool
 ) -> None:
     rows = await _rows_and_texts(monkeypatch, switch_on=switch_on)
+    # A topology write is checked against the stored graph before it waits.
+    await seed_topology_cases(_TENANT)
     checked = []
     for row in rows:
         params = _valid_params(row)

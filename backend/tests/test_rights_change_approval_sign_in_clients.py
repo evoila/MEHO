@@ -13,8 +13,9 @@ for before an approval:
   case).
 
 A platform admin with a fresh sign-in in the web console does not run
-them alone: they wait. The login that asked never approves them; a
-second platform admin does. A create and a delete of another client keep
+them alone: they wait. One platform admin is enough (#7651): the login
+that asked approves them, and so does a platform admin behind the agent
+that asked. A create and a delete of another client keep
 their rules. Fixture values are made up.
 """
 
@@ -35,7 +36,6 @@ from meho_backplane.operations._lookup import lookup_descriptor
 from meho_backplane.operations._preview import PreviewContext, build_proposed_effect
 from meho_backplane.operations._validate import compute_params_hash, policy_gate
 from meho_backplane.operations.approval_queue import (
-    ApprovalRoleFloorError,
     ApprovePolicy,
     approve_request,
     create_pending_request,
@@ -45,7 +45,7 @@ from meho_backplane.operations.approval_sign_in_writes import approval_sign_in_c
 from meho_backplane.settings import get_settings
 from tests._fresh_sign_in_proof import fresh_proof
 from tests.test_keycloak_login_realm_every_write import _ctx, _FakeKeycloak, _Write
-from tests.test_rights_change_approval_sign_in_writes import _CLIENT_UUID, _SIGN_IN_TEXT
+from tests.test_rights_change_approval_sign_in_writes import _CLIENT_UUID
 from tests.test_rights_change_console_run import (
     _CONNECTOR_ID,
     _REALM,
@@ -274,7 +274,7 @@ async def test_a_platform_admin_with_a_fresh_sign_in_does_not_run_it_alone(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("write", "client_id"), _WRITES, ids=_IDS)
-async def test_the_login_that_asked_never_approves_it_a_second_platform_admin_does(
+async def test_the_platform_admin_who_asked_approves_it(
     keycloak: KeycloakConnector,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     write: _Write,
@@ -283,21 +283,14 @@ async def test_the_login_that_asked_never_approves_it_a_second_platform_admin_do
     request_id = await _park(monkeypatch, write, client_id)
     assert approval_sign_in_check(await _row(request_id)) is True
 
-    with pytest.raises(ApprovalRoleFloorError) as exc:
-        await _approve(request_id, "platform-admin-a")
-    assert _SIGN_IN_TEXT in exc.value.reason_text
-    assert (
-        approve_right(_login(), await _row(request_id), policy=ApprovePolicy()).may_approve is False
-    )
-    assert (await _row(request_id)).status == ApprovalRequestStatus.PENDING.value
-
-    await _approve(request_id, "platform-admin-b")
+    assert approve_right(_login(), await _row(request_id), policy=ApprovePolicy()).may_approve
+    await _approve(request_id, "platform-admin-a")
     assert (await _row(request_id)).status == ApprovalRequestStatus.APPROVED.value
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("write", "client_id"), _WRITES, ids=_IDS)
-async def test_a_person_behind_the_agent_that_asked_never_approves_it(
+async def test_a_platform_admin_behind_the_agent_that_asked_approves_it(
     keycloak: KeycloakConnector,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     write: _Write,
@@ -306,10 +299,8 @@ async def test_a_person_behind_the_agent_that_asked_never_approves_it(
     behind = [{"sub": "platform-admin-c", "why": "registered"}]
     request_id = await _park(monkeypatch, write, client_id, people_behind=behind)
 
-    with pytest.raises(ApprovalRoleFloorError) as exc:
-        await _approve(request_id, "platform-admin-c")
-    assert _SIGN_IN_TEXT in exc.value.reason_text
-    assert (await _row(request_id)).status == ApprovalRequestStatus.PENDING.value
+    await _approve(request_id, "platform-admin-c")
+    assert (await _row(request_id)).status == ApprovalRequestStatus.APPROVED.value
 
 
 @pytest.mark.asyncio

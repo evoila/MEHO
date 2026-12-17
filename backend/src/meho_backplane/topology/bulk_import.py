@@ -67,6 +67,8 @@ from meho_backplane.topology.resolvers import (
 )
 
 if TYPE_CHECKING:
+    import uuid
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from meho_backplane.auth.operator import Operator
@@ -82,6 +84,7 @@ __all__ = [
     "bulk_import_edges",
     "serialize_bulk_result",
     "serialize_bulk_validation_error",
+    "validate_bulk_import_rows",
 ]
 
 _log = structlog.get_logger(__name__)
@@ -413,6 +416,81 @@ class _RowValidationError(Exception):
         super().__init__(error.message)
 
 
+def _kind_row_error(index: int, exc: InvalidEdgeKindError) -> _RowValidationError:
+    """The row error for a malformed ``kind``; ``kinds`` lists the well-known kinds."""
+    return _RowValidationError(
+        BulkImportRowError(
+            index=index,
+            error="invalid_kind",
+            message=str(exc),
+            kind=exc.kind,
+            kinds=sorted(k.value for k in GraphEdgeKind),
+        )
+    )
+
+
+def _node_row_error(index: int, exc: NodeNotFoundError | AmbiguousNodeError) -> _RowValidationError:
+    """The row error for an endpoint that is missing or ambiguous in the tenant."""
+    if isinstance(exc, NodeNotFoundError):
+        return _RowValidationError(
+            BulkImportRowError(
+                index=index,
+                error="node_not_found",
+                message=str(exc),
+                name=exc.name,
+                kind=exc.kind,
+            )
+        )
+    return _RowValidationError(
+        BulkImportRowError(
+            index=index,
+            error="ambiguous_node",
+            message=str(exc),
+            name=exc.name,
+            kinds=sorted(exc.kinds),
+        )
+    )
+
+
+async def validate_bulk_import_rows(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    rows: list[BulkImportRow],
+) -> None:
+    """Raise the :class:`BulkImportValidationError` :func:`bulk_import_edges` would raise.
+
+    Checks the ``kind`` and both endpoints of every row in the tenant,
+    with the same per-row errors as the validation pass of the import.
+    It reads no edge, so it skips the plan (``create`` / ``update`` /
+    ``conflict``). Each ``(name, kind)`` endpoint is looked up once per
+    batch, so a batch that names one node in many rows asks the
+    database once for it. Reads only; changes nothing.
+    """
+    lookups: dict[tuple[str, str | None], NodeNotFoundError | AmbiguousNodeError | None] = {}
+    errors: list[BulkImportRowError] = []
+    for index, row in enumerate(rows):
+        try:
+            try:
+                _validate_kind(row.kind)
+            except InvalidEdgeKindError as exc:
+                raise _kind_row_error(index, exc) from exc
+            for ref in (row.from_ref, row.to_ref):
+                key = (ref.name, ref.kind)
+                if key not in lookups:
+                    try:
+                        await resolve_node(session, tenant_id, ref.name, ref.kind)
+                        lookups[key] = None
+                    except (NodeNotFoundError, AmbiguousNodeError) as exc:
+                        lookups[key] = exc
+                failure = lookups[key]
+                if failure is not None:
+                    raise _node_row_error(index, failure) from failure
+        except _RowValidationError as exc:
+            errors.append(exc.error)
+    if errors:
+        raise BulkImportValidationError(errors)
+
+
 async def _classify_row(
     session: AsyncSession,
     operator: Operator,
@@ -441,64 +519,19 @@ async def _classify_row(
     try:
         canonical_kind = _validate_kind(row.kind)
     except InvalidEdgeKindError as exc:
-        valid = sorted(k.value for k in GraphEdgeKind)
-        raise _RowValidationError(
-            BulkImportRowError(
-                index=index,
-                error="invalid_kind",
-                message=str(exc),
-                kind=exc.kind,
-                kinds=valid,
-            )
-        ) from exc
+        raise _kind_row_error(index, exc) from exc
 
     try:
         from_node = await resolve_node(
             session, operator.tenant_id, row.from_ref.name, row.from_ref.kind
         )
-    except NodeNotFoundError as exc:
-        raise _RowValidationError(
-            BulkImportRowError(
-                index=index,
-                error="node_not_found",
-                message=str(exc),
-                name=exc.name,
-                kind=exc.kind,
-            )
-        ) from exc
-    except AmbiguousNodeError as exc:
-        raise _RowValidationError(
-            BulkImportRowError(
-                index=index,
-                error="ambiguous_node",
-                message=str(exc),
-                name=exc.name,
-                kinds=sorted(exc.kinds),
-            )
-        ) from exc
+    except (NodeNotFoundError, AmbiguousNodeError) as exc:
+        raise _node_row_error(index, exc) from exc
 
     try:
         to_node = await resolve_node(session, operator.tenant_id, row.to_ref.name, row.to_ref.kind)
-    except NodeNotFoundError as exc:
-        raise _RowValidationError(
-            BulkImportRowError(
-                index=index,
-                error="node_not_found",
-                message=str(exc),
-                name=exc.name,
-                kind=exc.kind,
-            )
-        ) from exc
-    except AmbiguousNodeError as exc:
-        raise _RowValidationError(
-            BulkImportRowError(
-                index=index,
-                error="ambiguous_node",
-                message=str(exc),
-                name=exc.name,
-                kinds=sorted(exc.kinds),
-            )
-        ) from exc
+    except (NodeNotFoundError, AmbiguousNodeError) as exc:
+        raise _node_row_error(index, exc) from exc
 
     existing = await _find_existing_edge(
         session,

@@ -71,6 +71,7 @@ def _bind(op: str, op_class: str, run_approval_id: uuid.UUID | None = None) -> N
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS[op],
         audit_op_class=op_class,
+        row_is_audit_query=False,
         audit_run_approval_id=str(run_approval_id) if run_approval_id else None,
     )
 

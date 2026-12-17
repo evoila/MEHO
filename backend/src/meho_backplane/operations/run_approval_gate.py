@@ -408,6 +408,7 @@ async def _record_use(
             AuditLog(
                 id=uuid.uuid4(),
                 event_class=AuditEventClass.APPROVAL_DECISION,
+                audit_query=False,
                 occurred_at=datetime.now(UTC),
                 operator_sub=operator.sub,
                 tenant_id=operator.tenant_id,

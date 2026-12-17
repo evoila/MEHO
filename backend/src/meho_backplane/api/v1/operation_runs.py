@@ -184,6 +184,7 @@ async def list_operation_runs(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUN_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = get_operation_run_service()
     rows = await service.list(operator, status=status, limit=limit, offset=offset)
@@ -220,6 +221,7 @@ async def get_operation_run_status(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUN_OP_IDS["status"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = get_operation_run_service()
     try:
@@ -264,6 +266,7 @@ async def cancel_operation_run(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUN_OP_IDS["cancel"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     service = get_operation_run_service()
     try:

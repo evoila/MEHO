@@ -299,7 +299,10 @@ async def submit_create(
     """
     # Bound first, so the audit row of an early refusal names the operation.
     structlog.contextvars.bind_contextvars(
-        audit_op_id="agent.create", audit_op_class="write", audit_agent_name=name
+        audit_op_id="agent.create",
+        audit_op_class="write",
+        row_is_audit_query=False,
+        audit_agent_name=name,
     )
     targets = grant_targets or []
     raw_values = {
@@ -400,7 +403,10 @@ async def submit_edit(
     """
     # Bound first, so the audit row of an early refusal names the operation.
     structlog.contextvars.bind_contextvars(
-        audit_op_id="agent.edit", audit_op_class="write", audit_agent_name=name
+        audit_op_id="agent.edit",
+        audit_op_class="write",
+        row_is_audit_query=False,
+        audit_agent_name=name,
     )
     targets = grant_targets or []
     raw_values = {

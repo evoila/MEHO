@@ -343,6 +343,7 @@ async def _create(
             structlog.contextvars.bind_contextvars(
                 audit_op_id="service_grant.create",
                 audit_op_class="write",
+                row_is_audit_query=False,
                 audit_agent_name=service_payload.principal_sub,
                 audit_created_via="console",
             )
@@ -404,6 +405,7 @@ async def _revoke(
         structlog.contextvars.bind_contextvars(
             audit_op_id="service_grant.revoke",
             audit_op_class="write",
+            row_is_audit_query=False,
         )
         revoked = await ServicePrincipalGrantService().revoke(
             session.tenant_id, grant_id, session.operator_sub

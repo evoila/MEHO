@@ -70,6 +70,7 @@ async def acknowledge_sensor_finding(
     structlog.contextvars.bind_contextvars(
         audit_op_id="sensor.acknowledge",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_sensor_id=str(sensor_id),
     )
     try:

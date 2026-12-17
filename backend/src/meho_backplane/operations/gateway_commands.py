@@ -430,6 +430,7 @@ async def _write_gateway_audit_row(
     row = AuditLog(
         id=audit_id,
         event_class=event_class,
+        audit_query=False,
         occurred_at=datetime.now(UTC),
         operator_sub=operator.sub,
         tenant_id=operator.tenant_id,

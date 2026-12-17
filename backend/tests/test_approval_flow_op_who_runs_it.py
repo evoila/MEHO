@@ -4,14 +4,14 @@
 """Who runs ``keycloak.authflow.ensure_approval_flow`` in MEHO's own login realm.
 
 The ``meho doctor`` fix of the approval sign-in line names this operation.
-Its text says: a platform admin runs it in the web console; asked with a
-token, a second platform admin approves it. The call goes through the full
+Its text says: a platform admin runs it and approves it; the platform admin
+who asked may approve it. The call goes through the full
 call path (``dispatch``) against a fake Keycloak:
 
 * a platform admin in the web console with a fresh sign-in runs it at once;
-* a platform admin with a token waits. The login that asked never approves
-  it, also in the web console. Another platform admin approves it in the
-  web console. A tenant Admin who is not a platform admin never approves it.
+* a platform admin with a token waits, and approves it in the web console
+  (one platform admin is enough, #7651). A tenant Admin who is not a
+  platform admin never approves it.
 
 Fixture values are made up.
 """
@@ -38,6 +38,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.approval_rights import approve_right
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._fresh_sign_in_proof import fresh_proof
 from tests.test_keycloak_login_realm_every_write import _FakeKeycloak
 from tests.test_rights_change_console_run import (
     _CONNECTOR_ID,
@@ -126,7 +127,9 @@ async def _call(operator: Operator) -> dict[str, Any]:
 
 async def _approve(request_id: Any, approver: Operator) -> None:
     async with get_sessionmaker()() as session:
-        await approve_request(session, request_id, operator=approver, params=_PARAMS)
+        await approve_request(
+            session, request_id, operator=approver, params=_PARAMS, approval_auth=fresh_proof()
+        )
         await session.commit()
 
 
@@ -143,9 +146,10 @@ async def test_a_platform_admin_s_own_call_in_the_web_console_waits(
 
 
 @pytest.mark.asyncio
-async def test_asked_with_a_token_a_second_platform_admin_approves_it(
+async def test_asked_with_a_token_the_platform_admin_who_asked_approves_it(
     runs: list[dict[str, Any]],
 ) -> None:
+    """One platform admin is enough (#7651); a tenant admin is still refused."""
     asker = _admin("platform-admin-a", web=False)
 
     result = await _call(asker)
@@ -153,17 +157,15 @@ async def test_asked_with_a_token_a_second_platform_admin_approves_it(
     assert result["status"] == "awaiting_approval", result
     assert runs == []
     (request,) = await _requests()
-    asker_in_console = _admin("platform-admin-a")
     tenant_admin = _admin("tenant-admin-b", platform_admin=False)
-    for refused in (asker_in_console, tenant_admin):
-        assert approve_right(refused, request, policy=ApprovePolicy()).may_approve is False
-        with pytest.raises(ApprovalRoleFloorError):
-            await _approve(request.id, refused)
+    assert approve_right(tenant_admin, request, policy=ApprovePolicy()).may_approve is False
+    with pytest.raises(ApprovalRoleFloorError):
+        await _approve(request.id, tenant_admin)
     (request,) = await _requests()
     assert request.status == ApprovalRequestStatus.PENDING.value
 
-    second = _admin("platform-admin-c")
-    assert approve_right(second, request, policy=ApprovePolicy()).may_approve is True
-    await _approve(request.id, second)
+    asker_in_console = _admin("platform-admin-a")
+    assert approve_right(asker_in_console, request, policy=ApprovePolicy()).may_approve is True
+    await _approve(request.id, asker_in_console)
     (request,) = await _requests()
     assert request.status == ApprovalRequestStatus.APPROVED.value

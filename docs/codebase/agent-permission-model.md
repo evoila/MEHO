@@ -740,6 +740,34 @@ records who called.
   its session, same tenant and same login
   (`mcp/caller_tool.py::bind_tool_name`). MEHO never decides anything on
   the tool name.
+- **The row of an audit query has no `caller` block.** Its `caller_kind`
+  is still written. An audit query is a read of MEHO's own records of
+  past calls: the audit log (query, counts, session replay, loose rows),
+  the policy shadow results, the retrieval usage and picks, the reflex
+  counts, and the topology timeline, history and diff. Its row keeps only
+  aggregate keys. Every other row of a personal agent keeps its block:
+  also an approval row about an audit-query operation, a settings change,
+  and the reveal of a secret.
+- **The writer of each row says whether it is an audit query**, and
+  nothing else decides it. No code guesses it from a payload field, a
+  class or a path:
+  - every `AuditLog(...)` passes `audit_query=` (an attribute, not a
+    column);
+  - `apply_caller_block` takes `audit_query`. An operation row and the row
+    of a call MEHO stopped at shutdown say it with `is_audit_query_op`
+    (`operations/op_class_of.py`). Only the op id gives the audit-query
+    class, and no connector may store it. An approval row always says
+    `False`;
+  - a REST route binds `row_is_audit_query=` next to its `audit_op_id`;
+    the request row (`audit.py::_build_audit_row`) reads it with
+    `bound_audit_query`. A route that binds no op id is never an audit
+    query;
+  - an MCP tool says it in its registration (`ToolDefinition.audit_query`):
+    `query_audit` and `meho_audit_replay`. Also a refused call of such a
+    tool has no block.
+
+  `tests/cross/test_audit_query_statement.py` fails when an `AuditLog(...)`
+  or a REST `audit_op_id` binding does not say it.
 - **A call that runs after an approval** writes the kind of the login that
   runs it, the same login as the row's `operator_sub`: the approver when a
   person approves on a console, CLI or REST surface, the agent when MEHO's

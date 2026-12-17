@@ -66,10 +66,17 @@ tools' ``inputSchema`` so the two validation layers cannot drift).
 
 from __future__ import annotations
 
-import uuid
 from typing import TYPE_CHECKING, Any
 
 from meho_backplane.auth.operator import TenantRole
+from meho_backplane.connectors.topology.ops_checks import (
+    check_annotate,
+    check_bulk_import,
+    check_delete_node,
+    check_unannotate,
+    node_ref,
+    uuid_param,
+)
 from meho_backplane.connectors.topology.schemas import (
     ANNOTATE_PARAMETER_SCHEMA,
     ANNOTATE_RESPONSE_SCHEMA,
@@ -84,6 +91,7 @@ from meho_backplane.connectors.topology.schemas import (
 )
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import GraphNode
+from meho_backplane.operations._park_check import register_park_check
 from meho_backplane.operations.role_floors import register_role_floor
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.topology.annotate import NodeRef, annotate_edge_with_plan, unannotate_edge
@@ -137,6 +145,13 @@ for _op_id in (
     TOPOLOGY_BULK_IMPORT_OP_ID,
 ):
     register_role_floor(_op_id, TenantRole.TENANT_ADMIN)
+
+# A call that cannot succeed is refused before it waits for approval, with
+# the error its run would give (``ops_checks``).
+register_park_check(TOPOLOGY_ANNOTATE_OP_ID, check_annotate)
+register_park_check(TOPOLOGY_DELETE_NODE_OP_ID, check_delete_node)
+register_park_check(TOPOLOGY_UNANNOTATE_OP_ID, check_unannotate)
+register_park_check(TOPOLOGY_BULK_IMPORT_OP_ID, check_bulk_import)
 
 _GROUP_KEY = "graph"
 _GROUP_WHEN_TO_USE = (
@@ -275,14 +290,7 @@ async def topology_delete_node(
     :class:`~meho_backplane.topology.node_delete.NodeHasLiveEdgesError`)
     propagate to the dispatcher's ``connector_error`` envelope.
     """
-    node_id_arg = params["node_id"]
-    try:
-        node_uuid = uuid.UUID(str(node_id_arg))
-    except ValueError as exc:
-        raise ValueError(
-            f"topology.delete_node: node_id is not a valid UUID: {node_id_arg!r}",
-        ) from exc
-
+    node_uuid = uuid_param(TOPOLOGY_DELETE_NODE_OP_ID, "node_id", params["node_id"])
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
         result = await delete_node(session, operator, node_id=node_uuid)
@@ -307,29 +315,20 @@ async def topology_unannotate(
     translation.
     """
     edge_id_arg = params.get("edge_id")
-    edge_uuid: uuid.UUID | None = None
-    if edge_id_arg is not None:
-        try:
-            edge_uuid = uuid.UUID(str(edge_id_arg))
-        except ValueError as exc:
-            raise ValueError(
-                f"topology.unannotate: edge_id is not a valid UUID: {edge_id_arg!r}",
-            ) from exc
-
-    from_name = params.get("from_name")
-    to_name = params.get("to_name")
-    from_ref = NodeRef(str(from_name), params.get("from_node_kind")) if from_name else None
-    to_ref = NodeRef(str(to_name), params.get("to_node_kind")) if to_name else None
-
+    edge_uuid = (
+        None
+        if edge_id_arg is None
+        else uuid_param(TOPOLOGY_UNANNOTATE_OP_ID, "edge_id", edge_id_arg)
+    )
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
         removed_id = await unannotate_edge(
             session,
             operator,
             edge_id=edge_uuid,
-            from_ref=from_ref,
+            from_ref=node_ref(params, "from"),
             kind=params.get("kind"),
-            to_ref=to_ref,
+            to_ref=node_ref(params, "to"),
         )
     return {"edge_id": str(removed_id)}
 
