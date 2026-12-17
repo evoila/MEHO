@@ -1,0 +1,4217 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/clients/troubleshooting/">
+      
+      
+        <link rel="prev" href="../mcp-remote-shim/">
+      
+      
+        <link rel="next" href="../../guides/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Troubleshooting auth walls - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#troubleshooting-auth-walls" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Troubleshooting auth walls
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../install/try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../extend/connector-kit/" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-1-vmware-appliance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-your-kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#start-with-meho-doctor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start with meho doctor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-client-never-reaches-the-oauth-screen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The client never reaches the OAuth screen
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dcr-fails-with-403-host-not-trusted-w1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DCR fails with 403 Host not trusted (W1)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#login-start-fails-with-unauthorized_client-w1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Login start fails with unauthorized_client (W1)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#authorization-request-fails-with-invalid_scope-w7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authorization request fails with invalid_scope (W7)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-meho-login-ends-after-a-short-time-with-no-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The MEHO login ends after a short time with no use
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-meho-call-says-your-meho-login-has-expired-claude-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A MEHO call says "Your MEHO login has expired" (Claude Desktop)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-extension-stops-with-meho-did-not-connect-claude-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The extension stops with "MEHO did not connect" (Claude Desktop)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-meho-call-says-your-meho-login-has-expired-claude-code-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A MEHO call says "Your MEHO login has expired" (Claude Code plugin)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-meho-call-says-the-meho-login-server-did-not-answer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A MEHO call says "The MEHO login server did not answer"
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-plugin-stops-with-meho-did-not-connect-claude-code-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The plugin stops with "MEHO did not connect" (Claude Code plugin)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#token-issues-but-every-call-401s" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Token issues but every call 401s
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#calls-answer-tenant_not_chosen-or-tenant_not_member" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Calls answer tenant_not_chosen or tenant_not_member
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#meho-login-times-out-before-you-can-approve-w4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        meho login times out before you can approve (W4)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#toolslist-returns-an-empty-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tools/list returns an empty list
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-whole-toolset-is-rejected-claude-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The whole toolset is rejected (Claude Desktop)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-model-gateway-refuses-mehos-tool-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A model gateway refuses MEHO's tool list
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-tool-call-fails-with-tool-execution-failed-but-the-server-logged-200" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A tool call fails with "Tool execution failed" but the server logged 200
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#newly-shipped-tools-dont-appear-after-a-backplane-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Newly-shipped tools don't appear after a backplane upgrade
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-successful-call-left-no-audit-row" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A successful call left no audit row
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#going-deeper" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going deeper
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/targets-and-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/sensors-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/approvals-and-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/memory-and-knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/connector-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#start-with-meho-doctor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start with meho doctor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-client-never-reaches-the-oauth-screen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The client never reaches the OAuth screen
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dcr-fails-with-403-host-not-trusted-w1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DCR fails with 403 Host not trusted (W1)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#login-start-fails-with-unauthorized_client-w1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Login start fails with unauthorized_client (W1)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#authorization-request-fails-with-invalid_scope-w7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authorization request fails with invalid_scope (W7)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-meho-login-ends-after-a-short-time-with-no-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The MEHO login ends after a short time with no use
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-meho-call-says-your-meho-login-has-expired-claude-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A MEHO call says "Your MEHO login has expired" (Claude Desktop)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-extension-stops-with-meho-did-not-connect-claude-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The extension stops with "MEHO did not connect" (Claude Desktop)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-meho-call-says-your-meho-login-has-expired-claude-code-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A MEHO call says "Your MEHO login has expired" (Claude Code plugin)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-meho-call-says-the-meho-login-server-did-not-answer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A MEHO call says "The MEHO login server did not answer"
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-plugin-stops-with-meho-did-not-connect-claude-code-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The plugin stops with "MEHO did not connect" (Claude Code plugin)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#token-issues-but-every-call-401s" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Token issues but every call 401s
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#calls-answer-tenant_not_chosen-or-tenant_not_member" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Calls answer tenant_not_chosen or tenant_not_member
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#meho-login-times-out-before-you-can-approve-w4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        meho login times out before you can approve (W4)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#toolslist-returns-an-empty-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tools/list returns an empty list
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-whole-toolset-is-rejected-claude-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The whole toolset is rejected (Claude Desktop)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-model-gateway-refuses-mehos-tool-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A model gateway refuses MEHO's tool list
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-tool-call-fails-with-tool-execution-failed-but-the-server-logged-200" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A tool call fails with "Tool execution failed" but the server logged 200
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#newly-shipped-tools-dont-appear-after-a-backplane-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Newly-shipped tools don't appear after a backplane upgrade
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-successful-call-left-no-audit-row" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A successful call left no audit row
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#going-deeper" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going deeper
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/clients/troubleshooting.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="troubleshooting-auth-walls">Troubleshooting auth walls<a class="headerlink" href="#troubleshooting-auth-walls" title="Permanent link">&para;</a></h1>
+<p>First connections fail in a small, well-mapped set of ways. This page
+is <strong>symptom-first</strong>: match the error you see, read the wall behind it,
+apply the fix. The <code>W#</code> labels cross-reference the deployer recipe's
+<a href="https://github.com/evoila/meho/blob/main/deploy/values-examples/README.md#auth-onramp-recipe-cli--mcp">auth-onramp matrix</a>,
+which carries the deepest realm-side detail.</p>
+<div class="admonition note">
+<p class="admonition-title">Every client here is internal-only</p>
+<p>MEHO is never publicly exposed. If a client cannot reach the
+backplane's <code>/.well-known/oauth-protected-resource</code> metadata, the
+fix is to put the client (or its <code>mcp-remote</code> shim) <strong>on the
+VPN / internal network</strong> — never to expose the backplane through a
+public ingress or tunnel.</p>
+</div>
+<h2 id="start-with-meho-doctor">Start with <code>meho doctor</code><a class="headerlink" href="#start-with-meho-doctor" title="Permanent link">&para;</a></h2>
+<p><code>meho doctor</code> checks your machine and names the layer that fails. It
+only reports; it changes nothing.</p>
+<div class="highlight"><pre><span></span><code>meho doctor
+</code></pre></div>
+<ul>
+<li>The <strong>offline layer</strong> checks the plugin shim, the vendored
+  <code>mcp-remote</code> lock and cache, your CA bundle, and which credential
+  store holds your login.</li>
+<li>The <strong>authenticated layer</strong> checks DNS, TLS, and your token, then runs
+  the MCP handshake. It shows your scopes and any working-surface tool
+  your session should see but does not.</li>
+<li>The <strong>server layer</strong> appears only on <a href="../../install/ways-to-install/">a Linux server</a> where MEHO was
+  installed with its own install script (the file
+  <code>/usr/local/sbin/meho-host</code> exists). Run <code>sudo meho doctor</code> there. As
+  root, the doctor runs <code>meho-host check</code> and shows its lines last: the
+  node, the pods, the disk and the certificates of the built-in
+  Kubernetes. Without <code>sudo</code> it shows one warning and runs nothing. A
+  red server line gives exit code 1. With <code>sudo</code>, the offline and
+  authenticated lines check root's settings and login, not yours: run
+  <code>meho doctor</code> without <code>sudo</code> to check your own login.</li>
+</ul>
+<p>Use the failure class it prints (<code>dns</code>, <code>tls</code>, <code>refresh_rejected</code>,
+<code>surface_gap</code>, ...) to pick the section below. See also the
+<a href="../../reference/cli/">CLI reference</a> and
+<a href="../mcp-surface-and-scopes/">MCP surface and scopes</a>.</p>
+<h2 id="the-client-never-reaches-the-oauth-screen">The client never reaches the OAuth screen<a class="headerlink" href="#the-client-never-reaches-the-oauth-screen" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> The <code>/mcp</code> call returns <code>401</code> with
+<code>WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource"</code>,
+but the client never opens a browser or shows a login.</p>
+<p><strong>Wall.</strong> The client cannot fetch the <code>resource_metadata</code> URL, or the
+URL points at a host it cannot resolve.</p>
+<p><strong>Fix.</strong> Confirm the client's machine reaches the backplane over the
+VPN, and that <code>BACKPLANE_URL</code> in the backplane ConfigMap resolves to the
+internal hostname clients actually use — if it is wrong, the metadata
+document advertises the wrong host.</p>
+<h2 id="dcr-fails-with-403-host-not-trusted-w1">DCR fails with <code>403 Host not trusted</code> (W1)<a class="headerlink" href="#dcr-fails-with-403-host-not-trusted-w1" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong></p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"error"</span><span class="p">:</span><span class="s2">"insufficient_scope"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"error_description"</span><span class="p">:</span><span class="s2">"Policy 'Trusted Hosts' rejected request to</span>
+<span class="s2">  client-registration service. Details: Host not trusted."</span><span class="p">}</span>
+</code></pre></div>
+<p><strong>Wall.</strong> The client has no <code>client_id</code> in its config, so it attempted
+Dynamic Client Registration (RFC 7591). Keycloak's default Trusted Hosts
+policy ships with an empty whitelist, so anonymous DCR is disabled — the
+correct, secure response.</p>
+<p><strong>Fix.</strong> Give the client a pre-registered <code>client_id</code>. <a href="../claude-code/">Claude Code</a>
+takes it in <code>.mcp.json</code> (<code>oauth.clientId</code>); the
+<a href="../claude-desktop/">Claude Desktop shim</a> takes it via
+<code>--static-oauth-client-info</code>. For a client that exposes neither, run the
+<a href="../mcp-remote-shim/#connect-with-a-login-that-renews-itself"><code>mcp-remote</code> shim in login mode</a>.
+Only if that is not possible, carry a token through the
+<a href="../mcp-remote-shim/#the-static-token-last-resort">static-token shim</a>; its
+token ends after 5 minutes. Do <strong>not</strong>
+open DCR on a production realm to work around a per-client config gap.</p>
+<h2 id="login-start-fails-with-unauthorized_client-w1">Login start fails with <code>unauthorized_client</code> (W1)<a class="headerlink" href="#login-start-fails-with-unauthorized_client-w1" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> The device-code or authorization request 401s with
+<code>{"error":"unauthorized_client", …}</code> before any browser approval.</p>
+<p><strong>Wall.</strong> The flow ran against a <strong>confidential</strong> client (typically
+<code>meho-backplane</code>) that requires a secret the client cannot hold.</p>
+<p><strong>Fix.</strong> Point the client at a <strong>public</strong> client — <code>meho-cli</code> for the
+CLI device-code flow, <code>meho-mcp</code> for MCP. See
+<a href="../../install/keycloak-realm/">Keycloak realm setup</a>.</p>
+<h2 id="authorization-request-fails-with-invalid_scope-w7">Authorization request fails with <code>invalid_scope</code> (W7)<a class="headerlink" href="#authorization-request-fails-with-invalid_scope-w7" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> The Keycloak login page never appears. Keycloak sends the
+browser back to the client's callback address with
+<code>error=invalid_scope</code> and <code>error_description=Invalid scopes: …</code>. The
+message names one or more of <code>offline_access</code>, <code>mcp:read</code>, <code>mcp:execute</code>
+or <code>mcp:admin</code>. Claude Code shows this error. With the <code>mcp-remote</code> shim
+(the MEHO plugin and the Claude Desktop bundle), the browser tab shows
+<code>Error: No authorization code received</code>.</p>
+<p><strong>Wall.</strong> The client asked for a scope that the <code>meho-mcp</code> client does
+not offer. Keycloak refuses a login that asks for a scope the client does
+not offer as a default or optional client scope. It does not drop the
+scope silently. Four scopes can cause this:</p>
+<ul>
+<li><code>offline_access</code> — the MEHO plugin, the Claude Desktop bundle, and
+  Claude Code's own HTTP client all ask for it.</li>
+<li><code>mcp:read</code> and <code>mcp:execute</code> — the MEHO plugin and the Claude Desktop
+  bundle ask for them at every login.</li>
+<li><code>mcp:admin</code> — asked for only when you turn on the operator tools.</li>
+</ul>
+<p>Keycloak ships <code>offline_access</code>, but not the three <code>mcp:*</code> scopes. A realm
+set up by hand often misses them.</p>
+<p><strong>Fix.</strong> Update the sign-in client <code>meho-mcp</code>: create each missing
+<code>mcp:*</code> scope under <strong>Client scopes → Create client scope</strong> (or with
+the operation <code>keycloak.client_scope.create</code>), then add each scope the
+error names to <code>meho-mcp</code> as an <strong>optional</strong> scope (not default — only
+flows that ask for a scope should get it). Use
+<code>meho admin keycloak bootstrap-clients</code> only for a new realm: it does
+all of this, but on a realm that already works it also rewrites the
+<code>meho-cli</code> and <code>meho-mcp</code> clients and their tenant and role mappers.
+To see what it would change, run it with <code>--dry-run</code>. See
+<a href="../../install/keycloak-realm/#the-mcp-client-meho-mcp">Keycloak realm setup</a>.
+<code>meho-cli</code> does not get these scopes by default.</p>
+<h2 id="the-meho-login-ends-after-a-short-time-with-no-use">The MEHO login ends after a short time with no use<a class="headerlink" href="#the-meho-login-ends-after-a-short-time-with-no-use" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> MEHO tools work, but after 30 to 60 minutes without a MEHO
+call, the next call opens a new browser login or does not answer.</p>
+<p><strong>Wall.</strong> The client did not ask for <code>offline_access</code>. Then Keycloak
+issues a normal refresh token, and it ends at the realm's SSO idle limit:
+1 hour on a realm the MEHO chart created new.
+A realm made by hand starts with Keycloak's default of 30 minutes.
+An older realm keeps the limit it already has.
+Older versions of the MEHO plugin and the Claude
+Desktop bundle did not ask for it.</p>
+<p><strong>Fix.</strong> Update the MEHO plugin (<code>claude plugin update meho@meho</code>, then
+restart Claude Code) or install the current Claude Desktop bundle. If you
+set the scopes yourself (<code>MEHO_MCP_SCOPES</code> or the bundle's <code>scopes</code>
+field), keep <code>offline_access</code> in the list. The login then lasts until the
+<code>meho-mcp</code> client's offline idle limit, 48 hours with the
+<a href="../../install/keycloak-realm/#how-long-an-mcp-login-lasts">recommended realm setting</a>.</p>
+<h2 id="a-meho-call-says-your-meho-login-has-expired-claude-desktop">A MEHO call says "Your MEHO login has expired" (Claude Desktop)<a class="headerlink" href="#a-meho-call-says-your-meho-login-has-expired-claude-desktop" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> A MEHO tool call fails at once with "Your MEHO login has
+expired. Turn the MEHO extension off and on again in Claude Desktop
+(Settings &gt; Extensions) to log in again." After that, the extension shows
+as stopped.</p>
+<p><strong>Wall.</strong> The saved login can no longer be renewed: it was not used for
+the offline idle limit, or the session was ended in Keycloak. A new
+browser login is needed. The bundle does not wait for that login in the
+middle of a call, so the call fails fast instead of hanging. Older bundles
+gave the call no answer at all.</p>
+<p><strong>Fix.</strong> In Claude Desktop, open <strong>Settings &gt; Extensions</strong> and turn the
+MEHO extension off and on. Finish the login in the browser tab that opens;
+it may open behind the Claude Desktop window. Older bundles also opened a
+login tab when the call failed; you can close that one.</p>
+<h2 id="the-extension-stops-with-meho-did-not-connect-claude-desktop">The extension stops with "MEHO did not connect" (Claude Desktop)<a class="headerlink" href="#the-extension-stops-with-meho-did-not-connect-claude-desktop" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> The MEHO extension shows as stopped, and its log has a line
+like <code>meho-claude-desktop: MEHO did not connect within 5 minutes, so this
+attempt stopped.</code></p>
+<p><strong>Wall.</strong> A browser login started, but nobody finished it within 5
+minutes. Stopping frees the local login port, so the next attempt can log
+in. Older bundles waited forever instead.</p>
+<p><strong>Fix.</strong> Finish any open MEHO login in your browser. Then turn the MEHO
+extension off and on in <strong>Settings &gt; Extensions</strong>. If several MEHO login
+tabs are open, close them all first.</p>
+<h2 id="a-meho-call-says-your-meho-login-has-expired-claude-code-plugin">A MEHO call says "Your MEHO login has expired" (Claude Code plugin)<a class="headerlink" href="#a-meho-call-says-your-meho-login-has-expired-claude-code-plugin" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> A MEHO tool call fails at once with "Your MEHO login has
+expired. Run /mcp, pick meho, and reconnect to log in again." After that,
+<code>/mcp</code> shows <code>meho</code> as failed.</p>
+<p><strong>Wall.</strong> The saved login can no longer be renewed: it was not used for
+the offline idle limit, or the session was ended in Keycloak. The plugin
+checked this before it gave up: it asked the login server again, and it
+looked for a newer login that another session saved. A new browser login
+is needed. The plugin does not wait for that login in the middle of a
+call, so the call fails fast instead of hanging. The saved login file
+stays; the new login replaces it.</p>
+<p><strong>Fix.</strong> Run <code>/mcp</code>, pick <code>meho</code>, and reconnect. Finish the login in the
+browser tab that opens. Other Claude Code sessions that need a login at
+the same time wait for this one, then use it. If Claude Code stops
+waiting before you finish, finish the login anyway and reconnect once
+more. Older plugin versions also opened a login tab when the call failed;
+you can close that one.</p>
+<h2 id="a-meho-call-says-the-meho-login-server-did-not-answer">A MEHO call says "The MEHO login server did not answer"<a class="headerlink" href="#a-meho-call-says-the-meho-login-server-did-not-answer" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> A MEHO tool call fails with "The MEHO login server did not
+answer, so the login could not be renewed. Your login is kept. Try again
+in a moment." The Claude Code plugin or the Claude Desktop extension keeps
+running.</p>
+<p><strong>Wall.</strong> The login needed a renewal, and the login server (Keycloak) did
+not answer for about 30 seconds, or it answered with a server error
+(HTTP 5xx). The plugin tried again after 1, 2, 4 and 8 seconds. It did
+not open a browser login, and it kept the saved login.</p>
+<p><strong>Fix.</strong> Check that you are on the VPN and that Keycloak is up. Then run
+the call again. No reconnect is needed.</p>
+<h2 id="the-plugin-stops-with-meho-did-not-connect-claude-code-plugin">The plugin stops with "MEHO did not connect" (Claude Code plugin)<a class="headerlink" href="#the-plugin-stops-with-meho-did-not-connect-claude-code-plugin" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> <code>meho</code> shows as failed, and the MCP log has a line like
+<code>meho plugin: MEHO did not connect within 5 minutes, so this attempt
+stopped.</code></p>
+<p><strong>Wall.</strong> The connect did not finish within <code>MEHO_MCP_LOGIN_TIMEOUT</code>
+seconds (default 300). Two common reasons:</p>
+<ul>
+<li>A browser login started, but nobody finished it in time.</li>
+<li>Another Claude Code session was running a browser login at the same
+  time, and nobody finished it. This session waits for that login, and the
+  time limit counts the wait. When the other login is done in time, this
+  session uses it and opens no browser.</li>
+</ul>
+<p>Stopping frees the local callback port, so the next attempt can log in.
+Older plugin versions waited forever instead, and every later session
+failed with <code>listen EADDRINUSE</code>.</p>
+<p><strong>Fix.</strong> Finish any open MEHO login in your browser. Then run <code>/mcp</code>, pick
+<code>meho</code>, and reconnect. If the login tab opens behind your terminal, look
+for it there. If several MEHO login tabs are open, close them all and
+reconnect once.</p>
+<p>A session that is connected does not hold the callback port. It frees
+the port and removes its lockfile as soon as it connects, so a new login
+in another session can finish while it stays open.</p>
+<h2 id="token-issues-but-every-call-401s">Token issues but every call 401s<a class="headerlink" href="#token-issues-but-every-call-401s" title="Permanent link">&para;</a></h2>
+<p>The token is minted, but the backplane rejects it on every call. From
+v0.3.2 the 401 body carries a <strong>specific <code>detail</code> code</strong> — read it
+first, then match the row:</p>
+<table>
+<thead>
+<tr>
+<th><code>detail</code> code</th>
+<th>What it means</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>invalid_audience</code></td>
+<td>The token's <code>aud</code> does not include the MCP resource URI (<code>MCP_RESOURCE_URI</code>, i.e. <code>https://&lt;host&gt;/mcp</code>).</td>
+<td>Confirm the <code>meho-mcp-audience</code> mapper is on the client that issues the operator's token (<strong>W2</strong>). A reverse proxy that rewrites the request path can also leave the audience pointing at the wrong URI — capture the issued token via the realm's introspection endpoint and read <code>aud</code>.</td>
+</tr>
+<tr>
+<td><code>missing_sub</code></td>
+<td>The token has no <code>sub</code> claim. Keycloak 25+ moved <code>sub</code> into a mapper inside the <code>basic</code> client scope, and clients created via the admin REST API do not auto-inherit realm default scopes. RFC 9068 makes <code>sub</code> required, so rejection is correct — the opacity is the problem.</td>
+<td>Assign <code>basic</code> (and <code>roles</code>, <code>web-origins</code>, <code>acr</code>) as <strong>default</strong> client scopes, then log out and back in (<strong>W3</strong> — the deepest wall).</td>
+</tr>
+<tr>
+<td><code>missing_tenant_claim</code> / <code>missing_tenant_role_claim</code></td>
+<td>The person is in none of the MEHO role groups, or the <code>tenant-id</code> / <code>tenant-role</code> mapper is absent, so the backplane cannot place the caller in a tenant.</td>
+<td>Put the person in one group (<a href="../../install/keycloak-realm/#step-5-create-the-three-groups">Keycloak realm setup § groups</a>, or <a href="../../guides/tenant-bootstrap/">Add a tenant</a> for a new tenant), or add the tenant mappers (<strong>W2</strong>, <a href="../../install/keycloak-realm/#step-3-add-the-protocol-mappers">§ mappers</a>).</td>
+</tr>
+<tr>
+<td><code>multiple_role_groups: …</code></td>
+<td>The person is in two or more of the MEHO role groups. Keycloak then copies the role from whichever group it finds first, so the role would be unpredictable. The message names the groups it found.</td>
+<td>Keep the person in exactly one group (<a href="../../install/keycloak-realm/#step-5-create-the-three-groups">Keycloak realm setup § groups</a>), then log out and back in. A site that renamed the groups sets <code>JWT_ROLE_GROUPS</code> on the backplane to the new names (comma-separated). Upper and lower case do not count.</td>
+</tr>
+<tr>
+<td><code>multiple_role_groups: … of the same tenant …</code></td>
+<td>The login lists tenants, and the person is in two role groups of one tenant. The role in that tenant would not be clear. Groups of two different tenants are fine.</td>
+<td>Keep the person in one role group of that tenant, then log out and back in.</td>
+</tr>
+<tr>
+<td><code>invalid_issuer</code></td>
+<td>The token's <code>iss</code> does not match the configured realm.</td>
+<td>Point the client at the same realm <code>KEYCLOAK_ISSUER_URL</code> names; a stale OAuth state from a previous realm can survive across config changes.</td>
+</tr>
+<tr>
+<td><code>token_expired</code> / <code>token_not_yet_valid</code></td>
+<td><code>exp</code> is in the past, or <code>nbf</code> in the future beyond leeway (clock skew).</td>
+<td>Refresh the token; for <code>nbf</code>, sync the clock on the issuing or calling host.</td>
+</tr>
+<tr>
+<td><code>signature_verification_failed</code></td>
+<td>The JWS does not verify against the issuer's published keys.</td>
+<td>Confirm the token comes from the realm the backplane validates against.</td>
+</tr>
+<tr>
+<td><code>invalid_token</code></td>
+<td>A structural failure with no more specific code — a truncated JWS, <code>alg: none</code>, or a <code>kid</code> absent from the JWKS.</td>
+<td>Inspect the token <strong>locally</strong> — confirm it is a three-segment RS256 JWS (segment count, <code>alg</code>, <code>kid</code>). Treat the bearer as a live credential: decode it on your own machine and never paste it into a shared issue, log, or chat — redact it from any diagnostic you share.</td>
+</tr>
+</tbody>
+</table>
+<p>The diagnostic detail (expected audience, claim name, exception class)
+is in the backplane's <strong>server log</strong>, not the 401 body — that
+body-vs-log split is the deliberate info-leak boundary an
+unauthenticated 401 honours.</p>
+<h2 id="calls-answer-tenant_not_chosen-or-tenant_not_member">Calls answer <code>tenant_not_chosen</code> or <code>tenant_not_member</code><a class="headerlink" href="#calls-answer-tenant_not_chosen-or-tenant_not_member" title="Permanent link">&para;</a></h2>
+<p>One login can be in several tenants. MEHO then works in one tenant at a
+time: the request names it in the <code>Meho-Tenant</code> header (a tenant name or
+ID). These answers come after a valid login:</p>
+<table>
+<thead>
+<tr>
+<th><code>detail</code> code</th>
+<th>What it means</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tenant_not_chosen: …</code> (HTTP 400)</td>
+<td>The login is in several tenants and the request named none. The message lists your tenants. <code>meho status</code> and the MCP tool <code>meho_status</code> still answer and list your tenants with the role in each.</td>
+<td>Choose a tenant with <code>meho tenants use &lt;name&gt;</code>, or send the <code>Meho-Tenant</code> header. For MCP, set the tenant in the connection settings and start a new session.</td>
+</tr>
+<tr>
+<td><code>tenant_not_member: …</code> (HTTP 403)</td>
+<td>The <code>Meho-Tenant</code> header names a tenant you are not in. Agent, service and runner logins always stay in their own tenant.</td>
+<td>Pick one of the tenants the message lists. If you need another tenant, ask your admin to put you in one role group of that tenant, then log in again.</td>
+</tr>
+<tr>
+<td><code>tenant_not_found: …</code> (HTTP 403)</td>
+<td>You are a platform admin and the header names a tenant that does not exist. MEHO never creates a tenant from this header.</td>
+<td>Check the tenant name or ID.</td>
+</tr>
+<tr>
+<td><code>meho tenants use</code> lists no tenant or only one, but you are in the groups of several tenants</td>
+<td>The token has no tenant list: the realm has no <code>meho-tenants</code> mapper. Or you did not log in again after the group change.</td>
+<td>Add the mapper (<a href="../../guides/several-tenants/#step-1-add-the-tenant-in-keycloak">One person in several tenants, Step 1</a>), then log in again. A new group shows at the next token refresh, at the latest at the next login.</td>
+</tr>
+<tr>
+<td>Web interface: "The tenant changed. Reload the page." (HTTP 409)</td>
+<td>You switched the tenant in another browser tab. This tab still shows the old tenant, so MEHO did not run the request.</td>
+<td>Reload the page, then do the step again.</td>
+</tr>
+<tr>
+<td>Web interface: "You are no longer in the tenant you worked in."</td>
+<td>A refreshed token no longer lists the tenant: you were taken out of its role group. MEHO moved you to the one tenant left, or shows the tenant picker.</td>
+<td>Pick a tenant. Ask your admin if you still need the old one.</td>
+</tr>
+</tbody>
+</table>
+<p>The full steps for an admin are in
+<a href="../../guides/several-tenants/">One person in several tenants</a>.</p>
+<h2 id="meho-login-times-out-before-you-can-approve-w4"><code>meho login</code> times out before you can approve (W4)<a class="headerlink" href="#meho-login-times-out-before-you-can-approve-w4" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> <code>meho: token exchange failed: context deadline exceeded</code>,
+often before you have finished approving in the browser.</p>
+<p><strong>Wall.</strong> Not the device-code TTL (10 minutes). An ambient <strong>parent
+deadline</strong> — a CI step timeout, an IDE task wrapper, an agent
+bash-tool timeout — truncates the approval wait.</p>
+<p><strong>Fix.</strong> Run <code>meho login</code> in a real interactive terminal without a short
+wrapper deadline, or raise the wrapper timeout above the device-code
+lifetime.</p>
+<h2 id="toolslist-returns-an-empty-list"><code>tools/list</code> returns an empty list<a class="headerlink" href="#toolslist-returns-an-empty-list" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> The client connects and authenticates, but no MEHO tools
+appear.</p>
+<p><strong>Wall.</strong> The token's <code>tenant_role</code> claim is below the rank a tool
+requires (<code>read_only &lt; operator &lt; tenant_admin</code>), or the claim is
+missing entirely.</p>
+<p><strong>Fix.</strong> Confirm the person is in one of the MEHO role groups and the
+<code>tenant-role</code> mapper is on the client; walk back through the realm
+setup (<a href="../../install/keycloak-realm/">Keycloak realm setup</a>).</p>
+<h2 id="the-whole-toolset-is-rejected-claude-desktop">The whole toolset is rejected (Claude Desktop)<a class="headerlink" href="#the-whole-toolset-is-rejected-claude-desktop" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> Settings → Connectors lists the MEHO tools, but a
+conversation sees <strong>none</strong> of them; the UI names a tool-name pattern
+error like
+<code>String should match pattern '^[a-zA-Z0-9_-]{1,64}$'</code>.</p>
+<p><strong>Wall.</strong> Claude's frontend validates every remote-MCP tool name against
+that pattern and rejects the <strong>whole</strong> toolset if any name fails. The
+older dotted names (<code>meho.status</code>) failed.</p>
+<p><strong>Fix.</strong> Pin backplane <strong>v0.27.0 or later</strong>, where the tools were renamed
+to underscores (<code>meho_status</code>, <code>list_targets</code>, …). See
+<a href="../claude-desktop/#pin-a-build-with-underscore-tool-names-and-structured-results">Claude Desktop § pinning a build</a>.</p>
+<h2 id="a-model-gateway-refuses-mehos-tool-list">A model gateway refuses MEHO's tool list<a class="headerlink" href="#a-model-gateway-refuses-mehos-tool-list" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> A strict model gateway (one that checks tool schemas the
+way the OpenAI API does in strict mode) refuses the tool list, and the
+agent gets no MEHO tools. The error says a schema holds <code>null</code> inside an
+<code>enum</code>. Some clients check the schemas themselves. For example, LangChain's
+Gemini client (<code>langchain-google-genai</code> 4.5.2) stops with
+<code>Input should be a valid string [... input_value=None ...]</code> for an <code>enum</code>.</p>
+<p><strong>Wall.</strong> On MEHO 0.48.0 and older, the sent input and output schemas of
+some tools list <code>null</code> inside an <code>enum</code>. A strict gateway refuses such a schema, and
+then refuses the whole list.</p>
+<p><strong>Fix.</strong> Update MEHO to a version newer than 0.48.0. MEHO then sends the
+tool input and output schemas without <code>null</code> inside an <code>enum</code>. A call that
+sends <code>null</code> still works, because the server checks every call against the
+full schema. An answer with <code>null</code> in such a field still passes the sent
+output schema.</p>
+<h2 id="a-tool-call-fails-with-tool-execution-failed-but-the-server-logged-200">A tool call fails with "Tool execution failed" but the server logged 200<a class="headerlink" href="#a-tool-call-fails-with-tool-execution-failed-but-the-server-logged-200" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> A specific tool (e.g. <code>list_targets</code>, <code>query_topology</code>)
+fails client-side with "Tool execution failed", while the backplane logs
+a clean <code>200</code> and writes an audit row. <code>meho_status</code> works.</p>
+<p><strong>Wall.</strong> The tool declares an <code>outputSchema</code>, and MCP 2025-06-18
+requires a conforming <code>structuredContent</code> result for such tools — which
+Claude's frontend enforces. A build without the fix omits it, so every
+schema-declaring tool hard-fails.</p>
+<p><strong>Fix.</strong> Pin a backplane build carrying the <code>structuredContent</code> fix
+(merged after v0.27.0). Tools that declare no schema (<code>meho_status</code>) are
+unaffected.</p>
+<h2 id="newly-shipped-tools-dont-appear-after-a-backplane-upgrade">Newly-shipped tools don't appear after a backplane upgrade<a class="headerlink" href="#newly-shipped-tools-dont-appear-after-a-backplane-upgrade" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> After upgrading the backplane, a new tool stays invisible;
+<code>tools/list</code> keeps returning the old catalog.</p>
+<p><strong>Wall.</strong> The backplane advertises <code>tools.listChanged: false</code> (the
+registry is fixed at process start), so a client that cached the catalog
+at <code>initialize</code> has no signal to refetch.</p>
+<p><strong>Fix.</strong> Re-initialize the client — restart it, or disconnect and
+reconnect the server. Also confirm the rollout actually cycled the
+process (<code>kubectl rollout status</code>, or check the <code>serverInfo.version</code>),
+since a new tool only exists in a new backplane process.</p>
+<h2 id="a-successful-call-left-no-audit-row">A successful call left no audit row<a class="headerlink" href="#a-successful-call-left-no-audit-row" title="Permanent link">&para;</a></h2>
+<p><strong>Symptom.</strong> A tool call succeeded, but no <code>audit_log</code> row exists for it.</p>
+<p><strong>Wall.</strong> The MCP audit writer fails closed — an unauditable call returns
+JSON-RPC <code>INTERNAL_ERROR</code> (-32603), so a <em>successful</em> call with no row
+means the row was rolled back mid-request, most often a transient DB
+connectivity issue.</p>
+<p><strong>Fix.</strong> Check the backplane's structured logs for a
+<code>mcp_audit_write_failed</code> event carrying the exception class before
+suspecting the writer.</p>
+<h2 id="going-deeper">Going deeper<a class="headerlink" href="#going-deeper" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Realm-side recipe, end to end: <a href="../../install/keycloak-realm/">Keycloak realm setup</a>.</li>
+<li>The full deployer auth-onramp matrix (per-audience capability claims,
+  advanced realm shapes): <a href="https://github.com/evoila/meho/blob/main/deploy/values-examples/README.md#auth-onramp-recipe-cli--mcp">values-examples deep-dive</a>.</li>
+<li>Workstation TLS trust: <a href="../../install/tls-ingress/#your-workstation-os-trust-store">TLS and ingress</a>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../mcp-remote-shim/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Other MCP clients (mcp-remote shim)">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Other MCP clients (mcp-remote shim)
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../guides/" class="md-footer__link md-footer__link--next" aria-label="Next: Do real work">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Do real work
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

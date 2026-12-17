@@ -1,0 +1,4422 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/install/form-1-vmware-appliance/">
+      
+      
+        <link rel="prev" href="../which-form/">
+      
+      
+        <link rel="next" href="../form-2-linux-server/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Form 1: VMware appliance - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#form-1-the-vmware-appliance" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Form 1: VMware appliance
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../clients/" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../extend/connector-kit/" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#step-1-check-what-you-need" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 1: Check what you need
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-2-download-and-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2: Download and check
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-3-import" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3: Import
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-4-first-start-and-first-login" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4: First start and first login
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#without-the-wizard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Without the wizard
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Without the wizard">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#answer-the-questions-on-the-vm-console" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Answer the questions on the VM console
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#give-the-fields-with-ovftool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Give the fields with ovftool
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-an-ssh-key-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add an SSH key later
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-certificate-and-the-unseal-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The certificate and the unseal key
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Update">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#who-keeps-the-operating-system-up-to-date" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who keeps the operating system up to date
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#daily-work" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Daily work
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Daily work">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#send-the-logs-to-your-log-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Send the logs to your log server
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-lost-password-or-a-locked-account" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A lost password or a locked account
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Security">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#closed-by-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Closed by default
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cis-hardening" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CIS hardening
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-with-secrets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files with secrets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../form-3-your-kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/targets-and-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/sensors-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/approvals-and-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/memory-and-knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/connector-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#step-1-check-what-you-need" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 1: Check what you need
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-2-download-and-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2: Download and check
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-3-import" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3: Import
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-4-first-start-and-first-login" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4: First start and first login
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#without-the-wizard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Without the wizard
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Without the wizard">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#answer-the-questions-on-the-vm-console" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Answer the questions on the VM console
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#give-the-fields-with-ovftool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Give the fields with ovftool
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-an-ssh-key-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add an SSH key later
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-certificate-and-the-unseal-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The certificate and the unseal key
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Update">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#who-keeps-the-operating-system-up-to-date" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who keeps the operating system up to date
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#daily-work" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Daily work
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Daily work">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#send-the-logs-to-your-log-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Send the logs to your log server
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-lost-password-or-a-locked-account" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A lost password or a locked account
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Security">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#closed-by-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Closed by default
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cis-hardening" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CIS hardening
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-with-secrets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files with secrets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/install/form-1-vmware-appliance.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="form-1-the-vmware-appliance">Form 1: the VMware appliance<a class="headerlink" href="#form-1-the-vmware-appliance" title="Permanent link">&para;</a></h1>
+<div class="admonition note">
+<p class="admonition-title">In testing, not released</p>
+<p>The appliance has no public download yet. Ask evoila for a test
+appliance. Until the first release, some steps of this chapter can
+still change.</p>
+</div>
+<p>The appliance is one OVA file: a ready-made virtual machine for VMware
+vSphere and VMware Cloud Foundation (VCF). You import it into vCenter,
+fill in a few fields, and start it. MEHO is already inside, with its
+database (PostgreSQL), its login server (Keycloak) and its password safe
+(OpenBao). The appliance needs no internet.</p>
+<p>You get one Linux login, <code>admin</code>, and one host command, <code>meho-host</code>. You
+never manage the built-in Kubernetes yourself, and you need no Kubernetes
+tools.</p>
+<p>The appliance is <a href="../form-2-linux-server/">form 2, the Linux server</a>,
+installed for you on a hardened Ubuntu. So some parts of this chapter
+link to the form-2 chapter. Not sure this is your form? See
+<a href="../which-form/">Which install form is right for you?</a>.</p>
+<h2 id="step-1-check-what-you-need">Step 1: Check what you need<a class="headerlink" href="#step-1-check-what-you-need" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Platform</td>
+<td>vSphere 8 or VCF 9.</td>
+</tr>
+<tr>
+<td>Where you import</td>
+<td>A vCenter. An ESXi host alone also works, see <a href="#without-the-wizard">Without the wizard</a>.</td>
+</tr>
+<tr>
+<td>Room</td>
+<td>4 processors, 16 GB memory, and a 120 GB disk. The disk is thin: it takes real space only as it fills.</td>
+</tr>
+<tr>
+<td>Virtual hardware</td>
+<td>Version 20. Older hosts than ESXi 8 cannot run it.</td>
+</tr>
+</tbody>
+</table>
+<p>You also need:</p>
+<ul>
+<li><strong>A DNS name.</strong> A full DNS name for the appliance, for example
+  <code>meho.example.com</code>. Your DNS server must have an A record for it that
+  points to the address of the appliance. Make the record before the
+  import.</li>
+<li><strong>A time server.</strong> One or more NTP servers that the appliance can
+  reach. Without the right time, the first start waits and then stops.</li>
+<li><strong>An address.</strong> A fixed IPv4 address with its prefix, the gateway and
+  the DNS servers. Or DHCP, when your DHCP server always gives the same
+  address.</li>
+<li><strong>The address range of your admin network.</strong> Only this range may use
+  SSH. For example <code>10.0.50.0/24</code>.</li>
+<li><strong>An SSH key pair.</strong> SSH takes only keys, no passwords. You paste the
+  public key into the import.</li>
+<li><strong>The networks of the systems that MEHO manages</strong>, for example of your
+  vCenter and your switches. MEHO accepts a system on a private address
+  only inside these networks. You give them after the first start
+  (<a href="#step-4-first-start-and-first-login">Step 4</a>).</li>
+<li><strong>Systems outside two ranges.</strong> The built-in Kubernetes uses
+  <code>10.42.0.0/16</code> for its pods and <code>10.43.0.0/16</code> for its services. On the
+  appliance these ranges are fixed. MEHO cannot reach a system with an
+  address in one of them.</li>
+<li><strong>A key store.</strong> A password manager or a safe, for two keys that the
+  appliance makes at the first start.</li>
+<li><strong>A computer on the management network with a browser:</strong> Chrome 111,
+  Safari 16.4 or Firefox 128, or newer.</li>
+</ul>
+<p><strong>Plan for a second platform admin.</strong> One platform admin is enough: as a platform admin you approve your own changes of rights, also in MEHO's own login realm. A second platform admin is good practice, in case the first one loses access, and for the one change only another person approves: a new password for your own login. MEHO refuses some changes in its own login realm completely. The approvals guide lists them. See <a href="../../guides/approvals-and-break-glass/#changes-of-rights-need-another-admin">who approves a change of rights</a>.</p>
+<p>MEHO runs on your management network only, never on the internet. MEHO
+holds the logins for your systems, so an address on the internet is a
+risk you do not need. See
+<a href="../first-start-checks/#meho-stays-on-the-management-network">MEHO stays on the management network</a>.</p>
+<h2 id="step-2-download-and-check">Step 2: Download and check<a class="headerlink" href="#step-2-download-and-check" title="Permanent link">&para;</a></h2>
+<p>A release of the appliance has four files:</p>
+<ul>
+<li><code>meho-appliance-&lt;version&gt;.ova</code>: the appliance;</li>
+<li><code>meho-appliance-&lt;version&gt;-os-packages.tar</code>: the operating system updates
+  of this release. You need it only for an <a href="#update">update</a>;</li>
+<li><code>SHA256SUMS</code>: the checksums of both files;</li>
+<li><code>SHA256SUMS.cosign.bundle</code>: the signature of the checksum file.</li>
+</ul>
+<p>The OVA is too big for a GitHub release. evoila tells you where the files
+of a release are.</p>
+<p>Check the signature of the checksum file first, then the files. You need
+<a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a>
+version 3 or newer.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">TAG</span><span class="o">=</span>v&lt;version&gt;
+cosign<span class="w"> </span>verify-blob<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--certificate-identity<span class="w"> </span><span class="s2">"https://github.com/evoila/meho/.github/workflows/appliance-build.yml@refs/tags/</span><span class="nv">$TAG</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--certificate-oidc-issuer<span class="w"> </span>https://token.actions.githubusercontent.com<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--bundle<span class="w"> </span>SHA256SUMS.cosign.bundle<span class="w"> </span>SHA256SUMS
+sha256sum<span class="w"> </span>-c<span class="w"> </span>--ignore-missing<span class="w"> </span>SHA256SUMS
+</code></pre></div>
+<p>Both commands must succeed. cosign checks that the appliance build of
+evoila/meho signed the checksum file for this tag. <code>sha256sum</code> prints
+one line for each file that you downloaded. The line
+<code>meho-appliance-&lt;version&gt;.ova: OK</code> must be there, so keep the OVA under
+the name it has in <code>SHA256SUMS</code>. When that line is missing, the OVA was
+not checked: do not import it.</p>
+<p>This check is for a release. A test appliance comes from a build that did
+not start from a tag, so its signature names another ref in place of
+<code>refs/tags/$TAG</code>. Ask evoila for the identity of your test build, and give
+it to <code>--certificate-identity</code>.</p>
+<h2 id="step-3-import">Step 3: Import<a class="headerlink" href="#step-3-import" title="Permanent link">&para;</a></h2>
+<p>In vCenter, right-click the cluster or the folder, and choose <strong>Deploy
+OVF Template</strong>. Select the OVA file. Choose the name, the place, the
+storage and the network as for any other VM. Use the port group of your
+management network.</p>
+<p>Then the wizard asks for the settings of the appliance, in this order:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What to fill in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Host name</strong></td>
+<td>The full DNS name, for example <code>meho.example.com</code>. It must resolve in your DNS.</td>
+</tr>
+<tr>
+<td><strong>Time servers</strong></td>
+<td>One or more NTP servers, with commas between them.</td>
+</tr>
+<tr>
+<td><strong>Network: static or DHCP</strong></td>
+<td><code>static</code> (the default) or <code>dhcp</code>. With <code>dhcp</code>, leave the next three fields empty.</td>
+</tr>
+<tr>
+<td><strong>IP address with prefix</strong></td>
+<td>For example <code>10.0.0.10/24</code>.</td>
+</tr>
+<tr>
+<td><strong>Default gateway</strong></td>
+<td>The address of the gateway.</td>
+</tr>
+<tr>
+<td><strong>DNS servers</strong></td>
+<td>One or more, with commas between them.</td>
+</tr>
+<tr>
+<td><strong>Admin network</strong></td>
+<td>The IPv4 range that may use SSH, for example <code>10.0.50.0/24</code>. From every other address, only the web console (ports 80 and 443) answers.</td>
+</tr>
+<tr>
+<td><strong>Appliance admin password</strong></td>
+<td>The first password of the Linux login <code>admin</code>. See the rules below.</td>
+</tr>
+<tr>
+<td><strong>Admin SSH public key</strong></td>
+<td>The public key that may log in as <code>admin</code> over SSH. One line that starts with, for example, <code>ssh-ed25519</code>.</td>
+</tr>
+<tr>
+<td><strong>Join address</strong>, <strong>Join token</strong>, <strong>Virtual IP</strong></td>
+<td>Leave all three empty. They are for more than one appliance, in a later version. With a join field filled in, the first start stops.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The password rules.</strong> The password needs:</p>
+<ul>
+<li>at least 14 characters;</li>
+<li>an uppercase letter, a lowercase letter, a digit and another character
+  such as <code>#</code> or <code>!</code>;</li>
+<li>no character more than 3 times in a row;</li>
+<li>no run of more than 3 characters such as <code>abcd</code> or <code>4321</code>;</li>
+<li>not the name <code>admin</code> anywhere in it;</li>
+<li>no dictionary word and no simple pattern.</li>
+</ul>
+<p>The wizard checks only the length. The appliance checks the other rules
+at the first start. You must change this password at the first login, so
+it is used only once. A password expires after 365 days. When the VM
+starts in the last 30 days before that, the VM console shows a warning.</p>
+<p>vCenter keeps the password of the wizard readable in the settings of the
+VM. That is how OVA imports work. The change at the first login makes it
+worthless.</p>
+<p>Finish the wizard and power on the VM.</p>
+<h2 id="step-4-first-start-and-first-login">Step 4: First start and first login<a class="headerlink" href="#step-4-first-start-and-first-login" title="Permanent link">&para;</a></h2>
+<p>The first start takes some minutes. The appliance sets up the network and
+the <code>admin</code> login, waits for the right time, and installs MEHO from its
+own disk.</p>
+<ol>
+<li>
+<p><strong>Open the VM console in vCenter.</strong> When the first start is done, the
+   screen shows this:</p>
+<div class="highlight"><pre><span></span><code>MEHO appliance &lt;version&gt;
+
+  Console:  https://meho.example.com/ui/
+  Address:  10.0.0.10
+  Connectors: none
+  One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/first-login-passwords
+  One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/unseal-key
+  One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/bootloader-password
+</code></pre></div>
+<p><code>Connectors:</code> lists evoila's connector packages in this appliance. The
+open-source appliance shows <code>none</code>.</p>
+<p>When a step failed, the screen shows <code>First start stopped:</code> and one
+<code>[FAIL]</code> line with the fix for that step. Follow that fix. Change the
+vApp options of the VM only when the fix says so: then power the VM
+off, change the field in the vApp options, and power it on again. The
+first start goes on from the step that failed.</p>
+</li>
+<li>
+<p><strong>Log in as <code>admin</code> and change the password.</strong> Use SSH with your key
+   from the admin network, or the VM console. The appliance asks for the
+   password of the wizard and then for a new one. The new one follows the
+   same rules and must differ in at least 2 characters. After the change,
+   SSH closes the session. Log in again.</p>
+</li>
+<li>
+<p><strong>Read the first-login passwords:</strong></p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>cat<span class="w"> </span>/var/lib/meho/first-login-passwords
+</code></pre></div>
+<p>It has two lines, each as <code>name=value</code>: <code>admin_username</code> and
+<code>admin_password</code>. This is the login for the MEHO web console. It is
+not the Linux login.</p>
+</li>
+<li>
+<p><strong>Copy the two keys to your key store:</strong></p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>cat<span class="w"> </span>/var/lib/meho/unseal-key
+sudo<span class="w"> </span>cat<span class="w"> </span>/var/lib/meho/bootloader-password
+</code></pre></div>
+<p>The keys show on your screen. Make sure that nobody else sees them,
+and clear the screen afterwards.</p>
+<ul>
+<li>You need the unseal key to restore a backup and in an emergency.
+  See <a href="../openbao-unseal-key/">OpenBao unseal key</a>.</li>
+<li>The bootloader password is the only way back in after
+  <a href="#a-lost-password-or-a-locked-account">a lost password or a locked account</a>.</li>
+</ul>
+</li>
+<li>
+<p><strong>Trust the CA of the appliance on your computer.</strong> The appliance
+   made its own certificate, and signed it with its own CA. Your browser
+   does not know this CA, so it warns. Another server can show the same
+   address and the same warning. So check the CA before you type a
+   password into the browser. On the VM console, print the fingerprint
+   of the CA:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>openssl<span class="w"> </span>x509<span class="w"> </span>-in<span class="w"> </span>/var/lib/meho/console-ca.crt<span class="w"> </span>-noout<span class="w"> </span>-fingerprint<span class="w"> </span>-sha256
+</code></pre></div>
+<p>Copy the file to your computer as <code>internal-ca.pem</code>. The file is not
+secret, but only root can open its folder, so <code>admin</code> cannot copy it
+from there. First put a copy in the home folder of <code>admin</code>:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>install<span class="w"> </span>-m<span class="w"> </span><span class="m">0644</span><span class="w"> </span>-o<span class="w"> </span>admin<span class="w"> </span>/var/lib/meho/console-ca.crt<span class="w"> </span>~/internal-ca.pem
+</code></pre></div>
+<p>Then copy it from your computer, in the admin network:</p>
+<div class="highlight"><pre><span></span><code>scp<span class="w"> </span>admin@meho.example.com:internal-ca.pem<span class="w"> </span>.
+</code></pre></div>
+<p>Then follow
+items 2 to 4 of
+<a href="../laptop-tools/#step-1-trust-the-sites-own-certificate-authority">Tools for your laptop, step 1</a>:
+compare the fingerprint with the one of the VM console, and add the
+file to your system. When the fingerprints differ, stop.</p>
+</li>
+<li>
+<p><strong>Log in to MEHO.</strong> From the same computer, open the console address,
+   for example <code>https://meho.example.com/ui/</code>. When the browser still
+   warns about the certificate, stop: it does not trust the CA yet. Some
+   browsers keep their own list of CAs. Then add the file there too.
+   Log in with the first-login password. The login page asks you to set
+   up an authenticator app for one-time codes, then to set a new
+   password, then for your email, first name and last name. Then it
+   shows twelve recovery codes. Keep them in your key store.</p>
+</li>
+<li>
+<p><strong>Delete the three files.</strong> MEHO does not need them, and an update
+   does not write them again:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>rm<span class="w"> </span>/var/lib/meho/first-login-passwords<span class="w"> </span>/var/lib/meho/unseal-key<span class="w"> </span>/var/lib/meho/bootloader-password
+</code></pre></div>
+</li>
+<li>
+<p><strong>Check the appliance:</strong></p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>meho-host<span class="w"> </span>check
+</code></pre></div>
+<p>Every line must be <code>[ok]</code>. See
+<a href="../form-2-linux-server/#check-the-server">Check the server</a>.</p>
+</li>
+<li>
+<p><strong>Name the target networks.</strong> The wizard has no field for them, so
+   after the first start the list is empty, and MEHO refuses every system
+   on a private address. Give the networks of the systems that MEHO
+   manages, with commas and no spaces between them:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>meho-host<span class="w"> </span>target-networks<span class="w"> </span><span class="m">10</span>.20.0.0/16,10.30.0.5:443
+</code></pre></div>
+<p>MEHO restarts for this: the console is away for about a minute. The
+rules for the list are in
+<a href="../form-2-linux-server/#the-target-networks">The target networks</a>.</p>
+<p>This step needs MEHO v0.49.0 or later. An appliance with an earlier
+MEHO version has no <code>meho-host target-networks</code>.</p>
+</li>
+<li>
+<p><strong>Open the first-start checks</strong> in the console:
+   <code>https://meho.example.com/ui/first-start</code>. The page is described in
+   <a href="../first-start-checks/">The first-start checks</a>. With the appliance's
+   own certificate, the <code>certificate</code> line is red. That is expected.</p>
+</li>
+</ol>
+<p>The <code>meho</code> command and the Claude tools on your laptops also refuse the
+appliance's own certificate until they trust its CA. Use the same
+<code>internal-ca.pem</code>, checked as in step 5.
+<a href="../laptop-tools/#step-1-trust-the-sites-own-certificate-authority">Tools for your laptop</a>
+says how.</p>
+<p><strong>You now have a running MEHO and a logged-in admin.</strong> Go on with
+<a href="../setup-page/">the setup page and the settings file</a>. The rest of this
+chapter is for later.</p>
+<h2 id="without-the-wizard">Without the wizard<a class="headerlink" href="#without-the-wizard" title="Permanent link">&para;</a></h2>
+<p>An ESXi host without vCenter shows no wizard. There are two other ways.</p>
+<h3 id="answer-the-questions-on-the-vm-console">Answer the questions on the VM console<a class="headerlink" href="#answer-the-questions-on-the-vm-console" title="Permanent link">&para;</a></h3>
+<ol>
+<li>In the ESXi Host Client, choose <strong>Create / Register VM</strong>, then
+   <strong>Deploy a virtual machine from an OVF or OVA file</strong>. Select the OVA
+   and power on the VM.</li>
+<li>Open the VM console. The appliance asks for the same fields as the
+   wizard, in the same order. It checks each answer and asks again when
+   one is wrong. The password is not shown while you type, and you type
+   it twice.</li>
+<li>The SSH key may stay empty, because a key is hard to type on a
+   console. Then SSH stays closed until you add a key (see below).</li>
+</ol>
+<h3 id="give-the-fields-with-ovftool">Give the fields with <code>ovftool</code><a class="headerlink" href="#give-the-fields-with-ovftool" title="Permanent link">&para;</a></h3>
+<p><code>ovftool</code> 4.0 or later gives the fields to an ESXi host, with no person
+at the console:</p>
+<div class="highlight"><pre><span></span><code>ovftool<span class="w"> </span>--acceptAllEulas<span class="w"> </span>--name<span class="o">=</span>meho<span class="w"> </span>--datastore<span class="o">=</span>datastore1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--network<span class="o">=</span><span class="s1">'VM Network'</span><span class="w"> </span>--diskMode<span class="o">=</span>thin<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--X:injectOvfEnv<span class="w"> </span>--powerOn<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:hostname<span class="o">=</span>meho.example.com<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:net.ntp<span class="o">=</span><span class="m">10</span>.0.0.4<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:net.mode<span class="o">=</span>static<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:net.ip<span class="o">=</span><span class="m">10</span>.0.0.10/24<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:net.gateway<span class="o">=</span><span class="m">10</span>.0.0.1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:net.dns<span class="o">=</span><span class="m">10</span>.0.0.2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:net.admin_network<span class="o">=</span><span class="m">10</span>.0.50.0/24<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:admin.password<span class="o">=</span><span class="s1">'&lt;a password that follows the rules&gt;'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--prop:admin.ssh_key<span class="o">=</span><span class="s1">'ssh-ed25519 AAAA... admin@example.com'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>meho-appliance-&lt;version&gt;.ova<span class="w"> </span><span class="s1">'vi://root@esxi.example.com/'</span>
+</code></pre></div>
+<p><code>--X:injectOvfEnv</code> works only together with <code>--powerOn</code>. The password is
+then in the shell history of the machine that runs <code>ovftool</code>. The change
+at the first login makes it worthless.</p>
+<h3 id="add-an-ssh-key-later">Add an SSH key later<a class="headerlink" href="#add-an-ssh-key-later" title="Permanent link">&para;</a></h3>
+<p>Log in as <code>admin</code> on the VM console. Put the public key into the file of
+allowed keys, one key per line:</p>
+<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>-m<span class="w"> </span><span class="m">0700</span><span class="w"> </span>~/.ssh
+nano<span class="w"> </span>~/.ssh/authorized_keys
+chmod<span class="w"> </span><span class="m">0600</span><span class="w"> </span>~/.ssh/authorized_keys
+</code></pre></div>
+<h2 id="the-certificate-and-the-unseal-key">The certificate and the unseal key<a class="headerlink" href="#the-certificate-and-the-unseal-key" title="Permanent link">&para;</a></h2>
+<p>These two parts work as on the Linux server. The commands are the same:</p>
+<ul>
+<li><strong>Your own certificate.</strong> For production, put a certificate from your
+  own CA in place with <code>sudo meho-host certificate</code>. See
+  <a href="../form-2-linux-server/#use-a-certificate-from-your-own-ca">Use a certificate from your own CA</a>.</li>
+<li><strong>The unseal key.</strong> OpenBao, the password safe, locks itself at every
+  restart. By default the appliance opens it again by itself, with a copy
+  of the key that it keeps on its own disk, next to the data. So a
+  restart needs no person, but a copy of the whole disk holds both the
+  data and the key. In keyholder mode the appliance keeps no copy, and a
+  person opens the safe after every restart with
+  <code>sudo meho-host unseal</code>. See
+  <a href="../form-2-linux-server/#the-unseal-key">The unseal key</a>.</li>
+</ul>
+<h2 id="update">Update<a class="headerlink" href="#update" title="Permanent link">&para;</a></h2>
+<div class="admonition warning">
+<p class="admonition-title">Not yet on test appliances</p>
+<p>Today's test appliances do not have evoila's key for the OS-package
+file. So <code>install.sh --os-packages</code> stops with a <code>[FAIL]</code> line and
+changes nothing. Ask evoila before you update a test appliance.</p>
+</div>
+<p>A new MEHO version comes as two files: the Linux server download of the
+release (<code>meho-linux-&lt;version&gt;-amd64.tar</code>, see
+<a href="../form-2-linux-server/#step-2-download-and-check">form 2, Step 2</a>) and
+the OS-package file of the appliance. You do not import a new OVA.</p>
+<ol>
+<li><strong>Take a VM snapshot.</strong> When an update fails, you go back to it.
+   There is no other way back.</li>
+<li>
+<p>Download and check both files. Copy them to the appliance with <code>scp</code>,
+   and unpack the download:</p>
+<div class="highlight"><pre><span></span><code>scp<span class="w"> </span>meho-linux-&lt;version&gt;-amd64.tar<span class="w"> </span>meho-appliance-&lt;version&gt;-os-packages.tar<span class="w"> </span>admin@meho.example.com:
+ssh<span class="w"> </span>admin@meho.example.com
+tar<span class="w"> </span>-xf<span class="w"> </span>meho-linux-&lt;version&gt;-amd64.tar
+</code></pre></div>
+<p>The script checks that at least 80 GB are free under <code>/var/lib</code>, and
+stops when less is free. So delete the files of an earlier update
+first.</p>
+</li>
+<li>
+<p>Run the install script of the download with the OS-package file:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>meho-linux-&lt;version&gt;-amd64
+sudo<span class="w"> </span>./install.sh<span class="w"> </span>--os-packages<span class="w"> </span>~/meho-appliance-&lt;version&gt;-os-packages.tar
+</code></pre></div>
+<p>The script asks:
+<code>Did you take a VM snapshot or a backup of this machine? Type yes to go on:</code>.
+Only <code>yes</code> goes on. For a run with no person at the terminal, add
+<code>--confirm-backup</code>.</p>
+</li>
+<li>
+<p>The script first installs the operating system updates from the file,
+   with no network. It checks evoila's signature on them. Then it updates
+   the built-in Kubernetes and MEHO. In keyholder mode, when the update
+   restarts OpenBao, the update waits up to 10 minutes for the unseal.
+   While it waits, a keyholder runs <code>sudo meho-host unseal</code> in a second
+   SSH session.</p>
+</li>
+<li>When the script says that the new packages need a restart, restart
+   the appliance with <code>sudo reboot</code>. MEHO starts again by itself. In
+   keyholder mode, OpenBao stays sealed after the restart, and MEHO waits
+   until a keyholder runs <code>sudo meho-host unseal</code>. Do this before step 6.</li>
+<li>Run <code>sudo meho-host check</code>. Every line must be <code>[ok]</code>. When a line is
+   red and its fix does not help, go back to the snapshot.</li>
+</ol>
+<p><strong>What the update keeps:</strong> the fields of the import, the firewall with
+your SSH range, your certificate, the data, the passwords and the keys.
+It does not write the one-time files again.</p>
+<p><strong>One minor version at a time.</strong> The built-in Kubernetes (RKE2) moves
+only one minor version at a time. When you skipped MEHO releases, the
+script may stop and name the RKE2 version that must come first. The
+release notes name the RKE2 version of each MEHO release. See
+<a href="../form-2-linux-server/#update">Update in the form-2 chapter</a>.</p>
+<p><strong>Connector packages.</strong> When the <code>Connectors:</code> line of the console screen
+lists evoila's connector packages, update with the download that has
+these packages. With a download that does not have one of them, the
+script stops before it changes anything and names the packages. See
+<a href="../form-2-linux-server/#update">Update in the form-2 chapter</a>.</p>
+<p><strong>When an update cannot be repaired:</strong> go back to the snapshot. Without a
+snapshot, import the OVA of the new release as a new appliance and
+restore your backup. See
+<a href="../backup-restore-update/">Back up, restore and update</a>.</p>
+<h3 id="who-keeps-the-operating-system-up-to-date">Who keeps the operating system up to date<a class="headerlink" href="#who-keeps-the-operating-system-up-to-date" title="Permanent link">&para;</a></h3>
+<p>evoila does, through releases. Each release has an OS-package file with
+the Ubuntu updates of the day its appliance was built. Fixes for the operating system alone come
+as patch releases.</p>
+<p>Do not update packages by hand, and do not point the appliance at another
+package source. A package from somewhere else can break the hardening or
+MEHO. Also do not install other
+software on it.</p>
+<h2 id="daily-work">Daily work<a class="headerlink" href="#daily-work" title="Permanent link">&para;</a></h2>
+<p>All commands run as <code>admin</code> with <code>sudo</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sudo meho-host check</code></td>
+<td>Prints a red/green list of the appliance. See <a href="../form-2-linux-server/#check-the-server">Check the server</a>. On the appliance the list has one more line, <code>log-server</code>.</td>
+</tr>
+<tr>
+<td><code>sudo meho-host support-bundle</code></td>
+<td>Writes one file for evoila support. Check it before you send it. See <a href="../form-2-linux-server/#get-help-from-support">Get help from support</a>.</td>
+</tr>
+<tr>
+<td><code>sudo meho-host admin-network &lt;range&gt;</code></td>
+<td>Changes the range that may use SSH. See <a href="../form-2-linux-server/#change-the-ssh-range">Change the SSH range</a>.</td>
+</tr>
+<tr>
+<td><code>sudo meho-host target-networks &lt;list&gt;</code></td>
+<td>Changes the networks of the systems that MEHO manages. See <a href="../form-2-linux-server/#change-the-target-networks">Change the target networks</a>. From v0.49.0.</td>
+</tr>
+<tr>
+<td><code>sudo meho-host log-server &lt;host&gt;</code></td>
+<td>Sends the logs of the appliance to your log server. See below.</td>
+</tr>
+<tr>
+<td><code>sudo meho-host reset-second-factor &lt;user&gt;</code></td>
+<td>For a person who lost the one-time code app and the recovery codes. See <a href="../form-2-linux-server/#a-person-lost-the-one-time-code-app">A person lost the one-time code app</a>.</td>
+</tr>
+<tr>
+<td><code>sudo meho doctor</code></td>
+<td>Shows the same check list, after its own checks.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The password of <code>admin</code></strong> expires after 365 days. When the VM starts in
+the last 30 days before that, the VM console shows a warning. The
+appliance writes the warning only at a start, so set a new password in
+time with <code>passwd</code>. When
+it has expired for more than 45 days, the account is disabled. Then see
+<a href="#a-lost-password-or-a-locked-account">A lost password or a locked account</a>.</p>
+<h3 id="send-the-logs-to-your-log-server">Send the logs to your log server<a class="headerlink" href="#send-the-logs-to-your-log-server" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>meho-host<span class="w"> </span>log-server<span class="w"> </span>logs.example.com
+</code></pre></div>
+<p>The appliance then sends every log line of the machine to your log
+server over TCP, to port 514. The command also opens the way out to that
+server in the firewall. Give another port as <code>logs.example.com:1514</code>.</p>
+<p>With <code>--tls</code>, the logs go over TLS, to port 6514:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>meho-host<span class="w"> </span>log-server<span class="w"> </span>logs.example.com<span class="w"> </span>--tls<span class="w"> </span>ca.pem
+</code></pre></div>
+<p><code>ca.pem</code> is the CA that signed the certificate of your log server. The
+certificate must name the host name that you give.</p>
+<p>The command looks up the host name once. When the address of your log
+server changes, <code>meho-host check</code> warns, and you run the command again.
+<code>sudo meho-host log-server none</code> stops sending and closes the way out.</p>
+<h2 id="a-lost-password-or-a-locked-account">A lost password or a locked account<a class="headerlink" href="#a-lost-password-or-a-locked-account" title="Permanent link">&para;</a></h2>
+<p><code>admin</code> is the only Linux login. Without its password you cannot use
+<code>sudo</code>, even when your SSH key logs you in. When the password has expired
+and is lost, the key does not help: the login first asks for the current
+password. A disabled account, or an account past its expiry date, refuses
+SSH keys too. The way back in is the boot menu, with the bootloader
+password from your key store.</p>
+<ol>
+<li>Shut the VM down from vCenter or the ESXi Host Client, and wait
+   until it is off. A restart is harder: the screen stays black for
+   about a minute and a half while MEHO stops, and then the boot menu
+   shows for only 5 seconds.</li>
+<li>Power the VM on, and open the VM console at once. When the boot menu
+   shows, press an arrow key to stop the countdown. If the console opens
+   too late, set a boot delay in the VM settings (<strong>VM Options</strong> →
+   <strong>Boot Options</strong> → <strong>Boot Delay</strong>, for example 10000 ms), and try
+   again. Set it back to 0 afterwards.</li>
+<li>Select the first entry and press <code>e</code>. Log in as <code>root</code> with the
+   bootloader password. Type it by hand: the VM console has no paste.
+   The boot menu uses a US keyboard layout. In the vSphere web console,
+   turn on <strong>Enforce US Keyboard Layout</strong> in its menu.</li>
+<li>Find the line that starts with <code>linux</code>. Change <code>console=ttyS0</code> to
+   <code>console=tty1</code>, and add <code>init=/bin/bash</code> at the end of the line.
+   Press Ctrl+X to start.</li>
+<li>
+<p>A root shell opens. Run:</p>
+<div class="highlight"><pre><span></span><code>mount<span class="w"> </span>-o<span class="w"> </span>remount,rw<span class="w"> </span>/
+passwd<span class="w"> </span>admin
+</code></pre></div>
+<p><code>passwd admin</code> sets a new password.</p>
+</li>
+<li>
+<p>When the VM console said that the account has expired, also run
+   <code>chage -E -1 admin</code>. Without it, the account refuses every login, also
+   with the new password.</p>
+</li>
+<li>
+<p>Run:</p>
+<div class="highlight"><pre><span></span><code>sync
+<span class="nb">exec</span><span class="w"> </span>/sbin/init
+</code></pre></div>
+<p>The appliance then starts as usual.</p>
+</li>
+</ol>
+<p>Without the bootloader password there is no way back in from the VM
+itself. A person with rights in vCenter can reach the disk of the VM. Or
+import a new appliance and restore your backup.</p>
+<h2 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h2>
+<h3 id="closed-by-default">Closed by default<a class="headerlink" href="#closed-by-default" title="Permanent link">&para;</a></h3>
+<p>From another machine, only these ports answer:</p>
+<table>
+<thead>
+<tr>
+<th>Port</th>
+<th>From where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TCP 443</td>
+<td>Every address: the console, the API and the login.</td>
+</tr>
+<tr>
+<td>TCP 80</td>
+<td>Every address. It only redirects to 443.</td>
+</tr>
+<tr>
+<td>TCP 22 (SSH) and ping</td>
+<td>Only the admin network.</td>
+</tr>
+<tr>
+<td>Everything else</td>
+<td>Nothing. The firewall drops it.</td>
+</tr>
+</tbody>
+</table>
+<p>SSH takes only keys, refuses <code>root</code>, and lets only <code>admin</code> in.</p>
+<p>The firewall blocks in all three directions: traffic to the appliance,
+traffic through it, and traffic that leaves it. The appliance's own
+operating system may send only DNS, time (NTP), DHCP and ping. A log
+server is reachable only after <code>meho-host log-server</code>. MEHO itself
+connects to the systems it manages, as described in
+<a href="../form-2-linux-server/#what-meho-connects-to">What MEHO connects to</a>.
+It accepts a system on a private address only inside the target
+networks.</p>
+<p>IPv6 is off.</p>
+<h3 id="cis-hardening">CIS hardening<a class="headerlink" href="#cis-hardening" title="Permanent link">&para;</a></h3>
+<p>The operating system is hardened to the CIS Ubuntu Linux 24.04 LTS
+Benchmark, Level 1 - Server. CIS, the Center for Internet Security,
+writes the hardening checklists that security teams check against. Each
+build is scanned, and a build with a failing rule that is not on a list
+does not become a release.</p>
+<p>Two lists come with each release, in its security sheet:</p>
+<ul>
+<li><strong>Rules that do not apply.</strong> A machine that runs Kubernetes cannot
+  follow a few rules. For example, IP forwarding stays on, and the
+  appliance uses one of the three firewalls that CIS offers (nftables),
+  so the rules for the other two do not apply.</li>
+<li><strong>Exceptions.</strong> A short list of rules that apply and still fail, each
+  with its reason. The release owner approves this list for each release.</li>
+</ul>
+<p>The built-in Kubernetes also runs with its own CIS profile. See
+<a href="../form-2-linux-server/#cis-hardening">CIS hardening in the form-2 chapter</a>.</p>
+<h3 id="files-with-secrets">Files with secrets<a class="headerlink" href="#files-with-secrets" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Only root can read the three one-time files. Delete them after the
+  first login (<a href="#step-4-first-start-and-first-login">Step 4</a>).</li>
+<li>vCenter keeps the password of the wizard in the settings of the VM.
+  You change it at the first login.</li>
+<li>The support bundle can still hold secrets from the logs. Check it
+  before you send it.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../which-form/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Which install form is right for you?">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Which install form is right for you?
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../form-2-linux-server/" class="md-footer__link md-footer__link--next" aria-label="Next: Form 2: Linux server">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Form 2: Linux server
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

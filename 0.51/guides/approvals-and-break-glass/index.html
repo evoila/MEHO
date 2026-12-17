@@ -1,0 +1,4896 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/guides/approvals-and-break-glass/">
+      
+      
+        <link rel="prev" href="../sensors-quickstart/">
+      
+      
+        <link rel="next" href="../who-is-calling/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Approvals and break-glass - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#approvals-and-break-glass" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Approvals and break-glass
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../install/try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../clients/" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../extend/connector-kit/" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-1-vmware-appliance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-your-kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../targets-and-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sensors-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-see-when-a-write-waits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you see when a write waits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#approve-on-the-command-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approve on the command line
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Approve on the command line">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-approve-needs-your-passkey" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the approve needs your passkey
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#approving-with-a-passkey-touch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approving with a passkey touch
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Approving with a passkey touch">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#which-approvals-ask-for-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which approvals ask for it
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#approve-in-the-console" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approve in the console
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#without-a-passkey" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Without a passkey
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-touch-proves-and-what-it-does-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the touch proves, and what it does not
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#for-admins-turn-the-touch-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        For admins: turn the touch on
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-second-person-is-a-second-login" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A second person is a second login
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-may-approve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who may approve
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Who may approve">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-request-of-an-agent-counts-as-a-request-of-the-people-behind-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A request of an agent counts as a request of the people behind it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changes-of-rights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes of rights
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Changes of rights">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#more-rules-for-a-change-of-one-login-or-one-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        More rules for a change of one login or one group
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-you-are-the-only-operator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When you are the only operator
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="When you are the only operator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#no-break-glass-flag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No break-glass flag
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-segregated-approver" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A segregated approver
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#permanent-deletes-are-gated-hardest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Permanent deletes are gated hardest
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#no-delete-grant" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No delete grant
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#test-mode-one-switch-for-a-test-install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Test mode: one switch for a test install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#proving-who-approved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proving who approved
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#deciding-on-someone-elses-written-instruction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deciding on someone else's written instruction
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-one-should-i-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which one should I use?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshooting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Troubleshooting
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-and-knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/connector-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-see-when-a-write-waits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you see when a write waits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#approve-on-the-command-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approve on the command line
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Approve on the command line">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-approve-needs-your-passkey" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the approve needs your passkey
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#approving-with-a-passkey-touch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approving with a passkey touch
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Approving with a passkey touch">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#which-approvals-ask-for-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which approvals ask for it
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#approve-in-the-console" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approve in the console
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#without-a-passkey" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Without a passkey
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-touch-proves-and-what-it-does-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the touch proves, and what it does not
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#for-admins-turn-the-touch-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        For admins: turn the touch on
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-second-person-is-a-second-login" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A second person is a second login
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-may-approve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who may approve
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Who may approve">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-request-of-an-agent-counts-as-a-request-of-the-people-behind-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A request of an agent counts as a request of the people behind it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changes-of-rights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes of rights
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Changes of rights">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#more-rules-for-a-change-of-one-login-or-one-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        More rules for a change of one login or one group
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-you-are-the-only-operator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When you are the only operator
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="When you are the only operator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#no-break-glass-flag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No break-glass flag
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-segregated-approver" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A segregated approver
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#permanent-deletes-are-gated-hardest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Permanent deletes are gated hardest
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#no-delete-grant" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No delete grant
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#test-mode-one-switch-for-a-test-install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Test mode: one switch for a test install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#proving-who-approved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proving who approved
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#deciding-on-someone-elses-written-instruction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deciding on someone else's written instruction
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-one-should-i-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which one should I use?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshooting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Troubleshooting
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/guides/approvals-and-break-glass.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="approvals-and-break-glass">Approvals and break-glass<a class="headerlink" href="#approvals-and-break-glass" title="Permanent link">&para;</a></h1>
+<p>Some operations change infrastructure. MEHO does not let those run
+silently. A change that needs approval does <strong>not</strong> run when you call
+it. It <strong>waits</strong> in an approval queue and returns <code>awaiting_approval</code>.
+It runs only after a person approves it. What waits depends on how the
+call arrives:</p>
+<p>MEHO decides by the risk level in force of the call and by the kind of
+caller. With the default policy:</p>
+<ul>
+<li><strong>In the web interface:</strong> <code>safe</code> and <code>caution</code> operations run at once.
+  <code>dangerous</code> and <code>destructive</code> operations wait for an approval click.</li>
+<li><strong>With a token, and for every agent:</strong> MCP (for example an AI tool),
+  the <code>meho</code> command line and REST calls. This also holds for your own
+  token. Only <code>safe</code> operations run at once. <code>caution</code>, <code>dangerous</code> and
+  <code>destructive</code> operations wait for an approval click. MEHO does not try
+  to tell who is behind a token, because an AI tool can use a person's
+  login. An admin's agent rules in the policy file may let agents run
+  <code>caution</code> or <code>dangerous</code> operations at once (see
+  <a href="../policy-file/">The policy file</a>).</li>
+<li><strong>Service principals</strong> (fixed automation, for example a build
+  pipeline): a standing grant (a person's approval, given in advance) or
+  a run approval lets their <code>caution</code> and <code>dangerous</code> calls run. Without
+  one, they wait. <code>destructive</code> calls always wait for a person. Only a
+  person makes a standing grant. For an operation that needs the
+  <strong>tenant_admin</strong> role (registering a target, changing the topology),
+  that person needs the <strong>tenant_admin</strong> role too.</li>
+</ul>
+<p><code>destructive</code> always waits, for every caller. An operation that the
+policy file names in <code>approvals.operations</code> waits for every caller. The
+risk level in force can be higher than the registered level: an admin's
+raise, a target marked high risk, a step of a multi-step operation, or
+the facts of an imported operation can raise it. A call whose input makes
+it a credential call or a delete counts at least as <code>dangerous</code>.
+An imported operation whose facts nobody confirmed waits on every call,
+and no grant covers it.</p>
+<p>Which kind of caller you are, and its name, is on
+<a href="../who-is-calling/">Who is calling</a>.</p>
+<p>Who may approve depends on the person's role and the level of the change (see
+<a href="#who-may-approve">Who may approve</a>). The web interface is the normal
+place to approve. On the command line you can approve too, after a
+sign-in in the browser (see <a href="#approve-on-the-command-line">Approve on the command line</a>).
+AI tools and agents never approve. Approve and reject have no MCP tool.</p>
+<div class="admonition note">
+<p class="admonition-title">One approve rule, no break-glass switch</p>
+<p>One approve rule decides who may approve. MEHO does not read the
+install variable <code>APPROVAL_ALLOW_SELF_APPROVAL</code>: when it is still set,
+MEHO writes a warning at start. The Helm chart has no key for it. An
+Operator approves their own <code>safe</code>, <code>caution</code> and <code>dangerous</code> change;
+an Admin also their own <code>destructive</code> change.</p>
+</div>
+<p>This guide also covers the case where <strong>you are the only operator.</strong> A
+solo deploy still has to be able to make changes that wait. This page
+shows how one person approves their own change on purpose, the other
+ways to clear the queue, and how to show an auditor which way your
+deploy uses.</p>
+<div class="admonition note">
+<p class="admonition-title">Prerequisites</p>
+<ul>
+<li>A running backplane and a connected client —
+  <a href="../../install/">the install trail</a> and
+  <a href="../../clients/">Connect clients</a>.</li>
+<li>A registered target you can dispatch a write against —
+  <a href="../targets-and-secrets/">Register targets and secrets</a>.</li>
+<li>A session in one of the groups that may approve (see
+  <a href="#who-may-approve">Who may approve</a>). <code>read_only</code> sessions without
+  the <code>approver</code> flag cannot decide.</li>
+</ul>
+</div>
+<h2 id="what-you-see-when-a-write-waits">What you see when a write waits<a class="headerlink" href="#what-you-see-when-a-write-waits" title="Permanent link">&para;</a></h2>
+<p>Call an operation that needs approval — from the CLI, an agent, or the
+operator console — and instead of a result you get a waiting request:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>operation<span class="w"> </span>call<span class="w"> </span>vault-1.x<span class="w"> </span>vault.kv.put<span class="w"> </span>--target<span class="w"> </span>&lt;vault-target&gt;<span class="w"> </span>--params<span class="w"> </span><span class="s1">'{...}'</span>
+<span class="c1"># → status: awaiting_approval</span>
+<span class="c1">#   approval_request_id: 4b1c…</span>
+</code></pre></div>
+<p>The waiting request has no side effect: nothing was written to the
+target. It is now in the queue, which you can list and inspect:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>approvals<span class="w"> </span>list<span class="w">                 </span><span class="c1"># pending requests</span>
+meho<span class="w"> </span>approvals<span class="w"> </span>show<span class="w"> </span>&lt;id&gt;<span class="w">            </span><span class="c1"># the waiting operation + its proposed effect</span>
+</code></pre></div>
+<p>To act on it you <strong>approve</strong> or <strong>reject</strong> it, in the web interface or
+on the command line. Both use one backplane path (same policy, same
+audit row):</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>approvals<span class="w"> </span>approve<span class="w"> </span>&lt;id&gt;<span class="w">         </span><span class="c1"># runs the waiting write now</span>
+meho<span class="w"> </span>approvals<span class="w"> </span>reject<span class="w"> </span>&lt;id&gt;<span class="w">          </span><span class="c1"># terminal; the requester must ask again</span>
+</code></pre></div>
+<p>After approval, the person who sent the request reads what the operation
+printed with one command. Only that person can read it:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>approvals<span class="w"> </span>result<span class="w"> </span>&lt;id&gt;<span class="w">          </span><span class="c1"># the output of the approved run</span>
+</code></pre></div>
+<p>The operator console shows the same queue at <strong><code>/ui/approvals</code></strong>: a
+bell with the live pending count, a request-detail window with the
+proposed effect, and Approve / Deny buttons. The window also says
+whether you may approve the request, and why not. When you may not
+approve a request, you may not deny it either: the window then shows no
+Deny button.</p>
+<p>A <code>linux.script.run</code> request shows the script and each <code>env</code> name with
+its value. Read the <code>env</code> values as carefully as the script: some names
+change what a tool runs (for example <code>TAR_OPTIONS</code> or <code>GIT_SSH_COMMAND</code>).
+The run uses exactly these values; a call with other values needs a new
+approval. Secrets do not belong in <code>env</code>. Send them in <code>secret_env</code>, as a
+Vault path and field: the request shows only that reference, never the
+secret. MEHO refuses a call with a secret-looking <code>env</code> name (for example
+<code>DB_PASSWORD</code>) or value (for example a token or a password in a URL)
+before it waits for approval. The <code>env</code> values are for the person who
+approves: reads by an agent or a token show the <code>env</code> names only (the
+MCP approval tools, <code>preview_operation</code>, and the REST approval reads of a
+<code>linux.script.run</code> request with an agent, service or runner login).</p>
+<p>When several requests belong to one change ticket and depend on each
+other, approve them as a group, oldest first:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>approvals<span class="w"> </span>approve<span class="w"> </span>--filter-work-ref<span class="w"> </span>&lt;ticket&gt;<span class="w"> </span>--in-order
+</code></pre></div>
+<p>Each step is an ordinary approval and runs at once. MEHO goes on to the
+next step only when the run was OK. It stops at the first step that fails
+or is refused, and names that step and the steps it did not run. At each
+step it shows what the step does and asks you to type <code>yes</code> first. On the
+command line, a step that runs a script gets no question: the run stops
+at it and says to approve that request on its own, with
+<code>meho approvals approve &lt;id&gt;</code>. In the console, filter the Pending tab to
+the change ticket and use <strong>Approve group in order</strong>. The page asks for
+no new sign-in between steps, also not for a <code>destructive</code> step. Two
+kinds of step need a fresh sign-in: your own change of rights, and
+an edit that turns approval off or lowers a risk level. When your sign-in is too old for it, the run stops there and shows <strong>Sign in
+again</strong>. Sign in, then start the run again; the steps that ran OK are
+skipped.</p>
+<p>You can also approve several requests by id in one run:
+<code>meho approvals approve &lt;id&gt; &lt;id&gt; ...</code>. The command shows each request
+(what it does, the operation, the connector and its version, the target,
+the risk level and the parameters) and asks you to type <code>yes</code> for each
+one. Anything else skips that request. A request that runs a script gets
+no question here: the command says to approve it on its own, with
+<code>meho approvals approve &lt;id&gt;</code>. When you type the answers, the command
+skips that request, and a request that is not pending, and goes on.
+With answers from a pipe or a file, a run with several ids stops at the
+first request it cannot ask: it prints every result so far and sends no
+decision for that request or for the requests after it.</p>
+<h2 id="approve-on-the-command-line">Approve on the command line<a class="headerlink" href="#approve-on-the-command-line" title="Permanent link">&para;</a></h2>
+<p><strong>An approval needs only a normal session.</strong> The web interface is the
+normal place to approve. There, a signed-in person with the right role
+clicks <strong>Approve</strong>: one click, also for a <code>destructive</code> operation. The
+console asks for no new sign-in.</p>
+<p>On the command line and REST, MEHO needs a sign-in made only for
+approvals: this is how the command line gets your session. So
+<code>meho approvals approve</code> opens your browser and asks you to sign in, with
+your password (and the one-time code from your authenticator app when
+your realm asks for one) or with a passkey
+(<a href="../phone-and-laptop/#sign-in-with-a-passkey">how to add one</a>).</p>
+<ul>
+<li>One sign-in per run. It approves every request of the run, also
+  several <code>destructive</code> ones.</li>
+<li>The command keeps the sign-in in memory for this one run. It never
+  stores it.</li>
+<li>Your normal <code>meho login</code> stays as it is, but it never approves. An MCP
+  token, an API token or an agent token never approves either.</li>
+<li>Reject needs no new sign-in, in the console or on the command line.</li>
+</ul>
+<p><strong>Two approvals need a fresh sign-in:</strong> approving your own change of
+rights, and approving an edit that turns approval off or lowers a risk level. Your sign-in must then be at most 5 minutes old (an admin can
+change the limit with <code>PER_ACTION_SIGN_IN_MAX_AGE_SECONDS</code>). When it is
+older, the request shows <strong>Sign in to approve</strong> instead of <strong>Approve</strong>:
+click it, sign in, then open the request again and approve. When another
+Admin approves your change of rights, a normal session is enough.</p>
+<p>Without a browser (for example over SSH), the command prints the sign-in
+link and stops. Approve in the console instead.</p>
+<h3 id="when-the-approve-needs-your-passkey">When the approve needs your passkey<a class="headerlink" href="#when-the-approve-needs-your-passkey" title="Permanent link">&para;</a></h3>
+<p>When the server setting <code>APPROVAL_PRESENCE_TOUCH</code> is <code>required</code>, a
+<code>dangerous</code> or <code>destructive</code> request is approved only with a passkey
+touch in the web console. <code>meho approvals approve</code> then opens <strong>no</strong>
+sign-in for that request. It hands the approve over to the console:</p>
+<ol>
+<li>It shows the request, a 6-character <strong>match code</strong> in large letters,
+   a link to the touch page, and the same link as a QR code.</li>
+<li>It opens the link in your browser when it can. You can also scan the
+   QR code with your phone. Any device where you are signed in to the
+   console works.</li>
+<li>On the touch page, check that it shows the same match code. Type a
+   reason there if you want one (<code>--reason</code> is not sent with the link),
+   then click <strong>Touch to approve</strong> and touch your passkey.</li>
+<li>The command asks MEHO every 3 seconds and prints how the request
+   ended, the same way as any approve. It waits at most until the link
+   has ended (<code>APPROVAL_PRESENCE_TOUCH_VALID_SECONDS</code>, 120 seconds by
+   default) plus one minute.</li>
+</ol>
+<p>The command exits non-zero when the request was not approved: someone
+rejected it, it ended, or the link ended before the touch. Run it again
+for a new link and a new match code. With <code>--no-wait</code> (one id only) it
+prints the link and exits at once; check the request later with
+<code>meho approvals show &lt;id&gt;</code>.</p>
+<p>With several ids or <code>--in-order</code>, each such request gets its own link,
+in order. <code>safe</code> and <code>caution</code> requests in the same run keep the
+approval sign-in. Only the person who ran the command can use the link,
+in their own tenant, while it lasts. Opening it starts nothing: the
+touch starts when you click <strong>Touch to approve</strong>.</p>
+<p>A run approval works the same way. When its operation list holds a
+<code>dangerous</code> operation, <code>meho approvals runs approve</code> prints the match
+code, a link to the run approval page of the console and the QR code,
+and waits until the list is approved or the link ends. In the console,
+<strong>Approve</strong> on such a list shows the match code and <strong>Touch to approve</strong>.
+The touch names the list as it is: when the list changes before you come
+back, MEHO does not approve. A list with only <code>safe</code> and <code>caution</code>
+operations keeps the sign-in.</p>
+<h2 id="approving-with-a-passkey-touch">Approving with a passkey touch<a class="headerlink" href="#approving-with-a-passkey-touch" title="Permanent link">&para;</a></h2>
+<p>An admin can turn on a passkey touch for the approvals that matter most.
+You then touch your passkey (Face ID, Touch ID, a fingerprint, Windows
+Hello or a security key) right before you approve. The touch names the
+one request you approve. Keycloak checks the touch. MEHO stores no
+passkeys.</p>
+<div class="admonition note">
+<p class="admonition-title">Recorded or required</p>
+<p>With <code>observe</code> the touch is <strong>recorded, not required</strong>. The sign-in
+check decides, as it does without the touch. A failed or skipped
+touch never blocks the approval: the audit row says what happened.
+With <code>required</code> the touch decides: a <code>dangerous</code> or <code>destructive</code>
+request is approved only with a good touch that names it.</p>
+</div>
+<h3 id="which-approvals-ask-for-it">Which approvals ask for it<a class="headerlink" href="#which-approvals-ask-for-it" title="Permanent link">&para;</a></h3>
+<ul>
+<li>An approve of a <code>dangerous</code> or <code>destructive</code> request in the
+  approval window of the web console.</li>
+<li>Only while an admin has set <code>APPROVAL_PRESENCE_TOUCH</code> to <code>observe</code> or
+  <code>required</code> (see <a href="#for-admins-turn-the-touch-on">For admins: turn the touch on</a>).</li>
+</ul>
+<p>These approvals do not ask for a touch:</p>
+<ul>
+<li><code>safe</code> and <code>caution</code> approvals.</li>
+<li>A reject, at any risk level.</li>
+<li>With <code>observe</code>: the in-order approve of a change ticket (<strong>Approve
+  step k and go on</strong>), and an approve on the command line or over REST.
+  These approve with the sign-in check only. With <code>required</code>, the
+  in-order list stops at a <code>dangerous</code> or <code>destructive</code> step, and the
+  command line hands the approve over to a touch link (see
+  <a href="#when-the-approve-needs-your-passkey">When the approve needs your passkey</a>).</li>
+</ul>
+<h3 id="approve-in-the-console">Approve in the console<a class="headerlink" href="#approve-in-the-console" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Open the request on the approvals page and click <strong>Approve</strong>. The
+   confirm step says "You will confirm with your passkey. The next step
+   shows the match code." Type your reason and confirm.</li>
+<li>The touch card opens. It shows the request: operation, connector,
+   target, risk level and who asked. It also shows a 6-character
+   <strong>match code</strong>. The match code names this request. It is good for
+   120 seconds by default.</li>
+<li>Check that the card shows the request you mean. The card also says
+   what approving does: most requests run at once.</li>
+<li>Click <strong>Touch to approve</strong>. Keycloak's sign-in page opens and asks
+   for your passkey. Touch it on your device.</li>
+<li>You come back to a result page. It shows where the request is now,
+   and one sentence about the touch, for example "Keycloak confirmed
+   your passkey touch."</li>
+</ol>
+<p>If you cancel on the sign-in page, MEHO approves with the sign-in check,
+and the audit row says the touch did not finish. With <code>required</code>, a
+cancel or a failed touch approves nothing: click <strong>Approve</strong> again. If the match code has
+run out when you click <strong>Touch to approve</strong>, the card comes back with a
+new match code. Check it and click again.</p>
+<p><strong>On your phone.</strong> Open the console on the phone and approve there, as
+above: the phone's passkey does the touch. A tap on the notification
+of a waiting approval opens the approvals page
+(see <a href="../phone-and-laptop/">MEHO on your phone and laptop</a>).</p>
+<p><strong>On the command line.</strong> With <code>required</code>, <code>meho approvals approve</code>
+prints a link to the touch page and a QR code for it (see
+<a href="#when-the-approve-needs-your-passkey">When the approve needs your passkey</a>).
+With <code>observe</code> the command line runs no touch. To approve with a touch,
+open the request in the console on any device where you are signed in:
+<code>https://&lt;meho-host&gt;/ui/approvals</code>. A phone works best.</p>
+<h3 id="without-a-passkey">Without a passkey<a class="headerlink" href="#without-a-passkey" title="Permanent link">&para;</a></h3>
+<p>With <code>observe</code>, the touch card has a part for this. Use <strong>Approve
+without a passkey</strong>: it is the normal approve, and the sign-in check
+decides. The audit row then has no touch. With <code>required</code> the card has
+no such button: add a passkey first, or ask another person to approve.</p>
+<p>To add a passkey, open your account page,
+<code>https://&lt;meho-host&gt;/auth/realms/meho/account</code>, and follow
+<a href="../phone-and-laptop/#add-a-passkey-once-per-device">Add a passkey, once per device</a>.</p>
+<h3 id="what-the-touch-proves-and-what-it-does-not">What the touch proves, and what it does not<a class="headerlink" href="#what-the-touch-proves-and-what-it-does-not" title="Permanent link">&para;</a></h3>
+<p>The touch proves:</p>
+<ul>
+<li>a person was at a device that holds a passkey of <strong>your</strong> login, in
+  the seconds before the approve;</li>
+<li>the touch was made for <strong>this</strong> request: a touch for one request
+  does not count for another;</li>
+<li>the touch is new: each touch counts once, and an older sign-in does
+  not count as a touch.</li>
+</ul>
+<p>The touch does not prove:</p>
+<ul>
+<li>that you read the card. Check the request and the match code before
+  you touch;</li>
+<li>that you are the only person with the device. Anyone who can unlock
+  your phone or laptop can touch your passkey;</li>
+<li>that the change is safe. It records who approved, not whether the
+  change is right;</li>
+<li>anything today about who may approve. The approve rule decides that,
+  as before (see <a href="#who-may-approve">Who may approve</a>).</li>
+</ul>
+<p>On the audit ledger, the <code>approval.decision</code> row of a console approve
+with a touch has <code>presence_observe</code> in its <code>approval_auth</code> block:
+<code>result</code> is <code>ok</code>, or the reason the touch failed, and <code>challenge_id</code>
+names the touch. A touch that could not start (Keycloak did not answer,
+or the person was over the limit) has a <code>not_started_...</code> reason. So an
+auditor can tell an outage from a person who chose to approve without
+a passkey.</p>
+<h3 id="for-admins-turn-the-touch-on">For admins: turn the touch on<a class="headerlink" href="#for-admins-turn-the-touch-on" title="Permanent link">&para;</a></h3>
+<p><strong>1. Set up Keycloak.</strong> The built-in Keycloak has the touch level and
+its login flow. On your own Keycloak (26.4 or newer),
+<code>meho admin keycloak bootstrap-clients</code> makes them, or you add them by
+hand. See <a href="../../install/keycloak-realm/#the-passkey-touch-level">The passkey touch level</a>
+and <a href="../../install/keycloak-realm/#on-your-own-keycloak">On your own Keycloak</a>.
+People need a passkey on their devices too
+(see <a href="../phone-and-laptop/#sign-in-with-a-passkey">Sign in with a passkey</a>).</p>
+<p><strong>2. Set the switch.</strong> Set <code>APPROVAL_PRESENCE_TOUCH</code> with <code>extraEnv</code> in
+your chart values, then restart MEHO:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">extraEnv</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">APPROVAL_PRESENCE_TOUCH</span>
+<span class="w">    </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">observe</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>off</code> (default)</td>
+<td>No touch. Nothing changes for anyone. A touch that started before is not accepted.</td>
+</tr>
+<tr>
+<td><code>observe</code></td>
+<td>A console approve of a <code>dangerous</code> or <code>destructive</code> request runs the touch. The touch is recorded; the sign-in check decides.</td>
+</tr>
+<tr>
+<td><code>required</code></td>
+<td>A <code>dangerous</code> or <code>destructive</code> request is approved only with a good touch that names it, in the console, over REST and on the command line. REST answers <code>401</code> with the link of the touch page.</td>
+</tr>
+</tbody>
+</table>
+<p>Any other value stops the start of MEHO with a message that names the
+setting.
+<code>GET /ready</code> shows the value as <code>approval_queue.presence_touch</code>.</p>
+<p><code>APPROVAL_PRESENCE_TOUCH_VALID_SECONDS</code> sets how long a match code is
+good: default 120, from 30 to 600.</p>
+<p><strong>3. Check the limits.</strong> Every touch you start sends a prompt to a
+phone or laptop, so MEHO limits each person in each tenant. The limits
+count on every install, whatever the switch says.</p>
+<table>
+<thead>
+<tr>
+<th>What is counted</th>
+<th>Setting (chart key)</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Started passkey touches</td>
+<td><code>APPROVAL_TOUCH_START_LIMIT</code> (<code>config.approvalTouchStartLimit</code>)</td>
+<td>10 per <code>APPROVAL_TOUCH_WINDOW_SECONDS</code> (default 60)</td>
+</tr>
+<tr>
+<td>Approve, reject and decide calls, over REST and in the console</td>
+<td><code>APPROVAL_DECIDE_LIMIT</code> (<code>config.approvalDecideLimit</code>)</td>
+<td>60 per minute</td>
+</tr>
+</tbody>
+</table>
+<p>A step over a limit changes nothing and says "Too many approval steps
+in a short time. Wait a minute." A limit of <code>0</code> turns that one limit
+off. Two people never share a counter, and a person in two tenants has
+a counter in each.</p>
+<h2 id="a-second-person-is-a-second-login">A second person is a second login<a class="headerlink" href="#a-second-person-is-a-second-login" title="Permanent link">&para;</a></h2>
+<p>MEHO tells two people apart by their login: the login ID in the token.
+It does not know when two logins belong to one person. So "a second
+person" always means a second login. If one person has two logins, MEHO
+treats them as two people. The approval card in the web console says the
+same in one line.</p>
+<h2 id="who-may-approve">Who may approve<a class="headerlink" href="#who-may-approve" title="Permanent link">&para;</a></h2>
+<p>One approve rule decides. It reads your role from your signed login
+token, never from a request field or a command-line flag, and the level
+of the change as it is in force for that call (a high-risk target can
+raise it). The roles come from the
+<a href="../../install/keycloak-realm/#step-5-create-the-three-groups">Keycloak realm setup</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Your role</th>
+<th><code>safe</code></th>
+<th><code>caution</code></th>
+<th><code>dangerous</code></th>
+<th><code>destructive</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Reader (<code>MEHO-Readers</code>, also with the approver flag)</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>Operator (<code>MEHO-Operators</code>)</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td>Admin (<code>MEHO-Admins</code>)</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Platform Admin (<code>MEHO-Platform-Admins</code>)</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>It is the same for your own change, your own agent's change, any
+  agent's change and another person's change.</li>
+<li>When MEHO knows nobody behind the agent or service login that asked,
+  only an Admin or a Platform Admin approves it.</li>
+<li>A <a href="#changes-of-rights">change of rights</a> inside MEHO: only an Admin or
+  a Platform Admin, never an Operator.</li>
+<li>A Platform Admin approves in every tenant, whatever group they have
+  there. MEHO counts a Platform Admin as the highest role in every
+  tenant, so a Platform Admin who is in a tenant's Operator or Reader
+  group approves every level there, also a change of rights.</li>
+<li>A reject asks every check that an approve asks: this rule, the rule
+  for a <a href="#changes-of-rights">change of rights</a> and the role that the
+  operation needs. So a person who may not approve a request may not
+  reject it. The same holds for turning down a pending run approval. To
+  take back your own request, use <code>meho approvals withdraw &lt;id&gt;</code>.</li>
+<li>A tenant admin or a platform admin can make it stricter in the policy
+  file (<code>approvals.levels</code>, <code>approvals.operations</code>), never looser.</li>
+<li>A few operations, for example registering a target, also need an admin
+  as the approver.</li>
+<li>The request window of the web interface says who may approve a waiting
+  request: the row <strong>Who can approve</strong> names the roles, for example "An
+  Operator, an Admin or a Platform Admin.". <code>meho policy explain</code> shows
+  the same list. For a change of rights the window also names the lowest
+  role that may approve it. When nobody can approve a request (for
+  example MEHO could not find the group a change is for, or a policy
+  import has mistakes), the window says why and names no approver. Then
+  send a new request.</li>
+</ul>
+<p>Your own change still waits like any other. You then approve it, on
+purpose: with a click in the web interface, or on the command line. The wait keeps three things: the approver sees exactly
+what will run, sees what else is affected, and the audit log records who
+approved, how and when.</p>
+<p>When the rule does not let you approve, every surface refuses with a text
+that names the rule and the roles that may approve, for example:</p>
+<div class="highlight"><pre><span></span><code>approval_group_required: operator '&lt;your-sub&gt;' may not approve approval_request
+&lt;id&gt;: You cannot approve this destructive change (rule
+approve:operator_up_to_dangerous). Only an Admin or a Platform Admin may approve
+it. They find it on the Approvals page of the web interface.
+</code></pre></div>
+<p>For your own change the REST answer starts with <code>self_approval_forbidden</code>.
+That is a REST <code>403</code> (the command line prints it), and a disabled
+<strong>Approve</strong> button in the console.</p>
+<h3 id="a-request-of-an-agent-counts-as-a-request-of-the-people-behind-it">A request of an agent counts as a request of the people behind it<a class="headerlink" href="#a-request-of-an-agent-counts-as-a-request-of-the-people-behind-it" title="Permanent link">&para;</a></h3>
+<p>An agent, an add-on (a service login) or a satellite runner does not ask
+on its own. People set it up. So MEHO treats its request as a request of
+the people behind it:</p>
+<ul>
+<li>who registered or owns the agent, add-on or runner;</li>
+<li>who gave one of its grants that are in force;</li>
+<li>who wrote or last changed its agent definition;</li>
+<li>who made one of its schedules, or an event source when a schedule waits
+  for events;</li>
+<li>who started or handed over the runbook run it works on.</li>
+</ul>
+<p>Only people count. An agent, add-on or runner login that set up, changed
+or handed over something is never one of the people behind another login.</p>
+<p>Such a person approves the request as their own agent's change: the table
+above. A change of rights always needs an admin.</p>
+<p>When MEHO knows nobody behind the login (for example a login made only in
+Keycloak, or one that only other machine logins set up), only an Admin or a
+Platform Admin may approve its requests.</p>
+<p>The request shows these people: the request card and window in the web
+interface ("Set up by ... Grant by ..."), <code>meho approvals show</code>
+("Behind it:"), and the REST answer (<code>people_behind</code>) when a person asks.
+For an agent, add-on or runner login, the REST answer leaves the two
+fields out. When MEHO knows
+nobody, they say "Set up by: not known".</p>
+<p>Use an agent to run changes on a schedule. An agent is never a way to
+approve your own change.</p>
+<p>To take back your <em>own</em> pending request, withdraw it:
+<code>meho approvals withdraw &lt;id&gt; [--reason TEXT]</code> (or
+<code>POST /api/v1/approvals/{id}/withdraw</code>). The request then shows
+"withdrawn by the sender", nobody can approve it, and the operation does
+not run. A person, an agent or a service account can each withdraw its
+own request.</p>
+<p><a id="changes-of-rights-need-another-admin"></a></p>
+<h2 id="changes-of-rights">Changes of rights<a class="headerlink" href="#changes-of-rights" title="Permanent link">&para;</a></h2>
+<p>A change of rights is a change that can give someone more rights. For
+such a change, these rules hold in every realm a Keycloak target
+manages, not only in MEHO's own login realm:</p>
+<ul>
+<li><strong>Every call follows its risk level, also an admin's own call in the
+  web console.</strong> An admin is a tenant admin (<code>MEHO-Admins</code>) or a platform
+  admin (<code>MEHO-Platform-Admins</code>). A change of rights is
+  <code>dangerous</code> on a normal target, and <code>destructive</code> on a target marked
+  high risk and inside MEHO. With the default policy every call of it
+  waits: a click in the web console, a call with a token (the command
+  line, REST and MCP), and a call of an agent, a service account or a
+  hosted agent run. An admin who started the change in the web console
+  approves the waiting request there (see the next point).</li>
+<li><strong>Only an admin approves a waiting change of rights, and only with a
+  click in the web console.</strong> The admin may be the person who asked.
+  MEHO then records it as a self-approval. In MEHO's own login realm
+  stricter rules hold (see below). The command line and REST do
+  not approve a change of rights.</li>
+<li><strong>A change of rights asked by an agent follows the rule of the person
+  behind it.</strong> An admin who stands behind the agent, add-on or runner
+  that asked (who set it up, owns it, or gave it a grant) may approve its
+  change of rights in the web console, after a fresh sign-in, the same
+  as their own change (a sign-in at most 5 minutes old). An Operator behind it never approves a change of
+  rights. In MEHO's own login realm only a platform admin behind it may.</li>
+<li>An Operator cannot approve it.</li>
+<li>A standing grant or a run approval of a service account covers it
+  only while it is <code>dangerous</code>, never on a target marked high risk or
+  inside MEHO, and never a write in MEHO's own login realm.</li>
+</ul>
+<p>Some changes of rights always wait, also for an admin in the web console:
+a change that reads, writes or makes a credential (for example a new
+password, a new user, or the realm settings with the mail password), a
+change whose values carry a credential (for example a client update
+with a new client secret), a <code>destructive</code> change, a <code>secret.move</code> with a
+<code>keycloak:</code> side, and, outside MEHO's own login realm, a Keycloak write
+that does not change one login or group (for example a new client scope
+or protocol mapper, a change of a realm or a client, or turning a login
+on).</p>
+<p>When you may not approve such a change, MEHO answers "This is a change
+of rights. Only an admin may approve it." On the command line and over
+REST it answers "This is a change of rights. Approve this change of
+rights in the web console."</p>
+<p>These Keycloak writes are changes of rights:</p>
+<ul>
+<li><strong>Who has which role or group:</strong> give a user a realm role or a role of
+  a client, add a user to a group, or change the attributes of a group.</li>
+<li><strong>Who may sign in, and how:</strong> create a user, change a user's user name
+  or email, turn a login on, set a new password, remove a passkey or a
+  one-time code, or set the steps a user must do at the next sign-in.</li>
+<li><strong>What a login token says:</strong> create or change a realm or a client,
+  create a client scope, or create or change a protocol mapper.</li>
+<li><strong>How strong a sign-in is:</strong> set up MEHO's approval sign-in, the touch
+  sign-in, or the step that skips the one-time code after a passkey.</li>
+</ul>
+<p>The exact list, with the reason for each write, is in
+<a href="https://github.com/evoila/meho/blob/main/docs/codebase/connectors-keycloak.md#writes-that-are-changes-of-rights">Writes that are changes of rights</a>.
+A Keycloak write that only takes rights away (remove a user from a
+group, turn a login off, delete) is not a change of rights. A few other
+operations are changes of rights too, for example a policy import and a
+change of an operation's category (see <a href="../policy-file/">the policy file guide</a>).</p>
+<h3 id="more-rules-for-a-change-of-one-login-or-one-group">More rules for a change of one login or one group<a class="headerlink" href="#more-rules-for-a-change-of-one-login-or-one-group" title="Permanent link">&para;</a></h3>
+<p>A change that adds a login to a group, gives a login a role, changes a
+user's details, removes a credential, or changes the attributes of a
+group has more rules. They hold for an admin's call in the web console
+and for the approval of a waiting request:</p>
+<ul>
+<li>An admin may change their own login, for example their own passkey or
+  their own group. MEHO still refuses a Keycloak write that would lock
+  out the user a target signs in with.</li>
+<li>MEHO must know which login and which group the change is for. When a
+  user name or a group name could not be looked up, the change cannot
+  run and the request cannot be approved. Send a new one.</li>
+<li>In MEHO's own login realm, the change needs a platform admin. The
+  approval card says why when the change can give platform admin rights,
+  or a role of Keycloak's <code>realm-management</code> client. For a group, MEHO
+  checks what the group gives, not its name: the attribute
+  <code>platform_admin=true</code> on the group or a parent group, a place under
+  <code>/MEHO-Platform-Admins/</code>, or the realm role in
+  <code>JWT_PLATFORM_ADMIN_ROLE_NAME</code>. A group MEHO cannot read counts too.</li>
+<li>In MEHO's own login realm, in <code>master</code> and in the target's admin realm,
+  a platform admin approves every Keycloak write, and every <code>secret.move</code>
+  that reads from or writes to one of these realms. A Keycloak admin in
+  <code>master</code> can change every realm. The target's admin realm holds the
+  login MEHO uses for that target. So the same rule holds there.
+  This holds also for a write that sets only keys from a short list that
+  cannot touch sign-in or rights: the display name of the realm
+  (<code>keycloak.realm.update</code>), the name and description of a client
+  (<code>keycloak.client.update</code>), and the first and last name of a user
+  (<code>keycloak.user.update</code>). When a param names the realm,
+  MEHO reads that realm from Keycloak and judges the name Keycloak answers
+  with. When MEHO cannot read which realm a write changes, it counts as the
+  login realm. The name of a new realm (<code>keycloak.realm.create</code>) may hold
+  only plain ASCII characters: letters <code>a</code> to <code>z</code> and <code>A</code> to <code>Z</code>, digits,
+  the space and the other ASCII signs except <code>/</code>, <code>\</code>, <code>?</code>, <code>#</code> and <code>%</code>.
+  No letters with accents. When the name of one of these protected realms
+  has a letter with an accent, every <code>secret.move</code> with a Keycloak source
+  or sink on that target needs a platform admin. The approval card
+  says why, in the row "Platform admin must approve". No standing grant
+  and no run approval clears such a write: each call waits for a person.
+  A person never approves a <code>secret.move</code> that sets the password of their
+  own login.</li>
+<li>In MEHO's own login realm, every change of rights waits, also one
+  that a platform admin asks for in the web console. This holds for every
+  Keycloak write that is a change of rights there, also one that does not
+  change one login or group, such as a protocol mapper, a client or realm
+  change, turning a login on, or setting up the approval sign-in. Only a
+  platform admin approves it. A tenant admin who is not a platform admin
+  never approves it.</li>
+<li>In MEHO's own login realm, MEHO first refuses some writes that would
+  break its own sign-in, before any wait. No approval lets them run, also
+  not the approval of another platform admin. Make them by hand in the
+  Keycloak admin console (see
+  <a href="../../install/keycloak-realm/">Keycloak realm setup</a>). MEHO refuses:</li>
+<li>a delete (<code>keycloak.client.delete</code>) of a client MEHO signs in with;</li>
+<li>a change (<code>keycloak.client.update</code>) of such a client, other than its
+    name, its description, a new address that keeps the old ones, turning
+    it on, or removing its own login flow (never on the approval clients);</li>
+<li>a new protocol mapper (<code>keycloak.protocol_mapper.create</code>) on such a
+    client, and a mapper change on a client scope that such a client uses;</li>
+<li>a realm change (<code>keycloak.realm.update</code>) of other settings than names,
+    mail, events, languages, turning the realm on and setting the browser
+    login flow back to <code>browser</code>.</li>
+<li>In MEHO's own login realm, a write that MEHO lets through and that can
+  change the sign-in MEHO asks for before an approval always waits, also
+  for a platform admin in the web console. A platform admin approves it,
+  and that may be the platform admin who asked. MEHO counts a
+  client as one of these clients unless it read that client from Keycloak.
+  These clients are the clients of the approval sign-in, the client of the
+  console login, and the client MEHO uses for the Keycloak admin API
+  (<code>KEYCLOAK_ADMIN_CLIENT_ID</code>). Such a write is:</li>
+<li>a change (<code>keycloak.client.update</code>) of one of these clients that MEHO
+    allows, or an update that sets the <code>clientId</code> of one of them on
+    another client;</li>
+<li>a new client (<code>keycloak.client.create</code>) with the <code>clientId</code> of one of
+    these clients. MEHO compares the <code>clientId</code> without letter case;</li>
+<li>a protocol mapper of the <code>acr</code>, <code>amr</code>, <code>auth_time</code> or <code>azp</code> claim or
+    of the sign-in level, on another client or on a client scope;</li>
+<li>turning the realm on, and setting the browser login flow back to
+    <code>browser</code>.</li>
+<li>In MEHO's own login realm, in <code>master</code> and in the target's admin realm,
+  one platform admin is enough. The platform admin who asked for a change
+  may approve it in the web console, after a fresh sign-in. This holds
+  whatever way they asked: in the web console, with a token (the command
+  line, REST, MCP) or through their own agent. A change asked by an agent,
+  an add-on or a runner may be approved by any platform admin, also one
+  who stands behind that login. The decision record then shows
+  <code>self_approved: true</code> and <code>approver_platform_admin: true</code>.</li>
+<li>A Keycloak write approved before this rule does not run: MEHO refuses it
+  when the run starts, in every realm. Send the request again.</li>
+</ul>
+<p>The approval is for the login and the group as they were when the request
+was made. If a user name or a group name points at another account or group
+when the approved change runs, the change does not run. The same happens
+when the change now needs a stricter approval than the one it got. Send a
+new request.</p>
+<p>The decision record in the audit log names the login the change is for and
+says whether it is the approver.</p>
+<h2 id="when-you-are-the-only-operator">When you are the only operator<a class="headerlink" href="#when-you-are-the-only-operator" title="Permanent link">&para;</a></h2>
+<p>On a team, a colleague approves your change. On a <strong>one-operator</strong>
+deploy you are both the requester and the only person who could approve.
+The approve rule lets you approve your own change: as an Operator up to
+<code>dangerous</code>, as an Admin at every level.</p>
+<ol>
+<li>Call the operation. The change waits, as every change does.</li>
+<li>Open the request in the web interface (<code>/ui/approvals</code>). Check the
+   proposed effect and, for a delete, the "what this destroys" card.</li>
+<li>Click <strong>Approve</strong>, then <strong>Confirm</strong>. The console then says that you
+   approved your own change.</li>
+</ol>
+<p>On the command line, <code>meho approvals approve &lt;id&gt;</code> does the same after
+its browser sign-in, and prints a line that says it was a self-approval. The
+decision record shows <code>self_approved: true</code> and the rule that allowed it,
+for example <code>approve:operator_up_to_dangerous</code>. A <code>destructive</code> change
+needs an Admin. A change of rights needs an Admin and the click in the
+web interface (see <a href="#changes-of-rights">Changes of rights</a>).</p>
+<p>In MEHO's own login realm, MEHO refuses some writes that would break its
+own sign-in, before any wait (see <a href="#changes-of-rights">Changes of rights</a>):
+a delete of a client MEHO signs in with, most changes of such a client, a
+new mapper on it, and most realm settings. No approval lets them run, also
+not the approval of another platform admin: make them by hand in the
+Keycloak admin console. Every other change of rights there needs a
+platform admin, and one is enough. As a platform admin you approve your
+own change of rights in these realms, also one you asked for with a
+token, the command line, MCP or your own agent, and also a write that can
+change the sign-in MEHO asks for before an approval. Only a <code>secret.move</code>
+that sets the password of your own login needs another person: change
+your own password on the login page instead. A second platform admin is
+still good practice, in case the first one loses access.</p>
+<p>To ask for a higher role at a level, make it stricter in the policy
+file with an <code>approvals.levels</code> entry. A stricter role does not ask for
+a second person: a person who has that role, for example an Admin, can
+still approve their own request.</p>
+<h3 id="no-break-glass-flag">No break-glass flag<a class="headerlink" href="#no-break-glass-flag" title="Permanent link">&para;</a></h3>
+<p>MEHO does not read the install variable <code>APPROVAL_ALLOW_SELF_APPROVAL</code>,
+and the Helm chart has no key for it. The approve rule above lets one
+person approve their own change. Take the variable out of your install
+settings: MEHO writes a warning at each start while it is set.</p>
+<h2 id="a-segregated-approver">A segregated approver<a class="headerlink" href="#a-segregated-approver" title="Permanent link">&para;</a></h2>
+<p>A different need is <strong>separation of duties</strong> — someone who may approve
+other people's changes but may never run an operation. MEHO expresses
+that in the code: a principal can carry an <strong><code>approver</code></strong> capability,
+independent of its tenant role. With the flag a <code>read_only</code> login may
+list and inspect waiting requests. It does not approve and does not
+reject: a Reader approves nothing, also with the flag, and it is refused
+<code>call_operation</code> outright. No role gives the flag today, and MEHO does
+not read it from the <code>approver</code> claim of the token. Roles that customers
+define come later. Today, put a person in <code>MEHO-Operators</code> or
+<code>MEHO-Admins</code> to let them approve.</p>
+<p>The flag gives only the read of the queue. It does not give the right to
+read the <em>result</em> of a dispatch the login did not request. See
+<a href="../../install/keycloak-realm/#approve-only-principal">Keycloak realm setup</a>.</p>
+<h2 id="permanent-deletes-are-gated-hardest">Permanent deletes are gated hardest<a class="headerlink" href="#permanent-deletes-are-gated-hardest" title="Permanent link">&para;</a></h2>
+<p>A permanent delete — a VM, a DNS record, a firewall rule, a secret —
+runs on the most restrictive tier, <code>destructive</code> (the safety order is
+<code>safe &lt; caution &lt; dangerous &lt; destructive</code>). A destructive operation
+runs in a fixed order: it is previewed, a person approves it, the
+approval is bound to that exact preview, the system states exactly what
+will be removed, and only then does it run — with the whole sequence
+written to the audit log. Concretely:</p>
+<ul>
+<li><strong>The approval is bound to the preview.</strong> The preview returns a hash
+  of the exact resolved request. That hash is presented on the call and
+  re-checked at approve time, so the approval is tied to the preview a
+  human actually saw. If the parameters changed between preview and
+  approval, the approve is refused.</li>
+<li><strong>The run checks the object again.</strong> Right before an approved delete
+  runs, MEHO reads the object once more and compares it with the approval
+  card: the same id or key, or, for an object that has none, the same
+  fields. If someone deleted the object and created a new one under the
+  same name while the request waited, the run is refused and nothing is
+  deleted. The same happens when the card said there was nothing to delete
+  and an object with that name is there now, and when MEHO cannot read the
+  object right before the run. The requester sends a new request, and the
+  approver sees the new object. If the object is simply gone, the run
+  reports it as already absent.</li>
+<li><strong>A blast-radius statement is mandatory.</strong> A destructive operation
+  cannot park without a block naming the object, its enumerated child
+  objects, and how irreversible the change is. The console renders it as
+  a "what this destroys" card above the request detail. An operation
+  that cannot produce that statement cannot be parked at all — it fails
+  closed.</li>
+<li><strong>Only an Admin approves a <code>destructive</code> delete.</strong> An Admin or a
+  Platform Admin approves it, also their own, on purpose, after checking
+  the preview; an Operator never does. There are no per-system
+  exceptions.</li>
+<li><strong>The record shows who decided.</strong> The decision names the approver, so
+  the audit answers "who signed off on this delete?" without inference.</li>
+<li><strong>An agent or an add-on can propose a delete.</strong> An agent's delete
+  waits for a person, who checks the preview and approves it. An add-on
+  that signs in as a service principal previews the delete and calls it
+  with the preview hash. The call waits for a person to
+  approve it; no standing grant can approve it in advance. After approval
+  the delete runs under the approver, and the add-on reads the result with
+  <code>GET /api/v1/approvals/{id}/result</code>. Only the caller that started the
+  delete can read that result.</li>
+</ul>
+<h2 id="no-delete-grant">No delete grant<a class="headerlink" href="#no-delete-grant" title="Permanent link">&para;</a></h2>
+<p>MEHO makes no delete grant. A delete waits by its risk level, like every
+other call, and no standing grant covers a <code>destructive</code> call. MEHO does
+not read the install variables of the old sandbox mode
+(<code>MEHO_SANDBOX_MODE</code>, <code>MEHO_SANDBOX_MODE_CONFIRM</code>,
+<code>MEHO_SANDBOX_DELETE_GRANTS_FROM_API</code>): take them out of your install
+settings, MEHO writes a warning at each start while one is set. For a
+test install, use test mode (below).</p>
+<h2 id="test-mode-one-switch-for-a-test-install">Test mode: one switch for a test install<a class="headerlink" href="#test-mode-one-switch-for-a-test-install" title="Permanent link">&para;</a></h2>
+<p>Test mode is for a test install only. It is off by default and holds for
+the whole install. With it on, one robot login approves waiting requests
+in the web console, by the robot's own rules. MEHO gets no new way to
+approve: an agent still cannot approve through MCP, REST or the CLI.</p>
+<div class="admonition danger">
+<p class="admonition-title">Never on an install that reaches real systems</p>
+<p>With test mode on, a robot decides what runs. Use it only on an
+install whose systems you can throw away.</p>
+</div>
+<p>Turn it on in the Helm values and restart:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">config</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">yoloMode</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">    </span><span class="nt">robotSub</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;the</span><span class="nv"> </span><span class="s">sub</span><span class="nv"> </span><span class="s">of</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">robot's</span><span class="nv"> </span><span class="s">Keycloak</span><span class="nv"> </span><span class="s">user&gt;"</span>
+</code></pre></div>
+<p>(environment variables <code>YOLO_MODE=true</code> and <code>YOLO_MODE_ROBOT_SUB</code>). MEHO
+refuses to start when test mode is on and no robot login is named.</p>
+<p>What changes, and what does not:</p>
+<ul>
+<li>The robot login approves and rejects every waiting request in the web
+  console with its session, also its own change of rights or of the
+  policy: no fresh sign-in is asked from it for its own change. The
+  approve of an edit that turns approval off or lowers a risk level asks the robot for a fresh
+  sign-in, as it asks every person: its session's sign-in must be at most
+  5 minutes old, else the request stays waiting and shows <strong>Sign in to
+  approve</strong>. The audit row of the approve or reject says so:
+  <code>approval_auth.test_mode_robot: true</code>,
+  <code>approval_auth.method: test_mode_robot_session</code> and
+  <code>rule: test_mode:robot_approval</code>.</li>
+<li>The robot login keeps its role. A robot login with the Reader role
+  cannot approve. The rules of <a href="#who-may-approve">Who may approve</a> hold.</li>
+<li>A direct console run of a dangerous setting (for example turning
+  approval off) still asks the
+  robot login for a fresh sign-in.</li>
+<li>Every other person keeps every sign-in rule.</li>
+<li>A decision made on someone else's instruction (<code>Instructed-by:</code>) is
+  allowed.</li>
+</ul>
+<p>How you see that test mode is on:</p>
+<ul>
+<li>The web console shows a red banner on every page.</li>
+<li><code>meho status</code> and <code>meho login</code> print a warning.
+  <code>meho status --json</code> shows <code>yolo_mode</code> only while test mode is on.</li>
+<li>MCP sessions get a warning block in the server instructions.</li>
+<li><code>GET /api/v1/health</code> shows <code>yolo_mode: "on"</code>.</li>
+<li>Each start writes one <code>test_mode.on</code> audit row and one warning log line.</li>
+</ul>
+<p>To turn test mode off, set <code>config.yoloMode.enabled: false</code> and restart.
+Nothing is stored, so you can turn it on again the same way.</p>
+<h2 id="proving-who-approved">Proving who approved<a class="headerlink" href="#proving-who-approved" title="Permanent link">&para;</a></h2>
+<p>On the audit ledger, every approval is an <code>approval.decision</code> row with:</p>
+<ul>
+<li><strong><code>self_approved</code></strong>: <code>true</code> when you asked, or you are one of the
+  people behind the agent or add-on that asked;</li>
+<li><strong><code>approval_rule</code></strong>: the rule that allowed it, for example
+  <code>approve:operator_up_to_dangerous</code>, <code>approve:admin_all</code> or
+  <code>approve:stricter_level</code>;</li>
+<li><strong><code>approver_role</code></strong> and <strong><code>approver_relation</code></strong> (<code>own</code>, <code>own_agent</code>,
+  <code>any_agent</code>, <code>other_person</code> or <code>unknown_requester</code>);</li>
+<li>the block <strong><code>approval_auth</code></strong>: how the person proved they were present,
+  <code>channel</code> (<code>web</code> or <code>rest</code>) and <code>method</code> (<code>fresh_sign_in</code> or
+  <code>one_time_code</code>).</li>
+</ul>
+<h2 id="deciding-on-someone-elses-written-instruction">Deciding on someone else's written instruction<a class="headerlink" href="#deciding-on-someone-elses-written-instruction" title="Permanent link">&para;</a></h2>
+<p>Sometimes you approve or reject a request because another person told
+you to, in writing. You still decide as yourself. MEHO records who told
+you, their exact words, and where the work is tracked.</p>
+<p>End your reason with three lines, after a blank line:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>approvals<span class="w"> </span>approve<span class="w"> </span>4b1c…<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"Ran the cleanup in the change window.</span>
+
+<span class="s2">Instructed-by: lead@example.com</span>
+<span class="s2">Instruction: \"please run the cleanup tonight\"</span>
+<span class="s2">Refs: #12, CHG-9"</span>
+</code></pre></div>
+<ul>
+<li><strong>Instructed-by:</strong> the person who told you (their login or email).</li>
+<li><strong>Instruction:</strong> their words, in quotes, exactly as they wrote them.</li>
+<li><strong>Refs:</strong> the issue or change ticket, comma-separated.</li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title">Only while test mode is on</p>
+<p>MEHO refuses a decision made on someone else's instruction unless
+test mode is on (see <a href="#test-mode-one-switch-for-a-test-install">Test mode</a>).
+You must decide on your own judgement. No request can change it.</p>
+<p>When test mode is off, MEHO answers with a 403 error whose message
+starts with <code>delegated_decision_forbidden:</code>. The request stays pending.
+Remove the three lines and decide yourself, or ask the person who
+instructed you to decide. MEHO also writes a WARNING log event named
+<code>approval_delegated_decision_refused</code>.</p>
+</div>
+<p>The same lines work in the console reason box and in the REST
+<code>reason</code> field.</p>
+<p>If you write <code>Instructed-by:</code> but leave out <code>Instruction:</code> or <code>Refs:</code>,
+MEHO refuses the decision with a 422 error and the request stays
+pending. Add the missing line and try again. A reason can be at most
+2000 characters.</p>
+<p><strong>Where it shows up afterwards:</strong></p>
+<ul>
+<li><code>meho approvals show &lt;id&gt;</code> prints <code>Instructed by</code>, <code>Instruction</code> and
+  <code>Refs</code> under <code>Reviewed by</code>.</li>
+<li>The console shows the same three lines on the decided request.</li>
+<li>The audit log keeps your full reason. The decision row also has a
+  <code>delegation</code> block with the three values, and the backplane writes a
+  WARNING log event named <code>approval_delegated_decision</code>.</li>
+</ul>
+<h2 id="which-one-should-i-use">Which one should I use?<a class="headerlink" href="#which-one-should-i-use" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Solo deploy, a change up to <code>dangerous</code></td>
+<td>You approve your own change on purpose, as an Operator or an Admin</td>
+</tr>
+<tr>
+<td>Solo deploy, a <code>destructive</code> change</td>
+<td>You approve it as an Admin</td>
+</tr>
+<tr>
+<td>Solo deploy, a change of rights</td>
+<td><strong>Admin</strong>: ask for it, then approve your own waiting request in the web console. See <a href="#changes-of-rights">Changes of rights</a></td>
+</tr>
+<tr>
+<td>More than one operator</td>
+<td>Anyone the approve rule lets; for a <code>destructive</code> change, an Admin; for a change of rights, an admin in the web console</td>
+</tr>
+</tbody>
+</table>
+<h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
+<p><strong><code>approve</code> returns <code>self_approval_forbidden</code> or
+<code>approval_group_required</code>.</strong> The approve rule does not let your role
+approve this change at its level. The text names the rule and the roles
+that may approve. Ask one of them to approve it on the Approvals page of
+the web interface. When MEHO knows nobody behind the agent or add-on that
+asked, only an Admin or a Platform Admin may approve it.</p>
+<p><strong><code>approve</code> returns <code>rights_change_required</code>.</strong> The request is a change
+of rights. When the answer says "Approve this change of rights in the web
+console.", you approved on the command line or over REST: open the request
+on the Approvals page of the web console and approve it there. When the
+answer says "Only an admin may approve it.", you are not an admin in this
+tenant: ask an admin. No role, risk level or setting changes this
+(see <a href="#changes-of-rights">Changes of rights</a>).</p>
+<p><strong>The Approve button is greyed out in the console, and there is no Deny
+button.</strong> The request window says why: you may not approve this request,
+and who may approve it. A reject asks the same checks as an approve, so
+you may not deny it either. To take back your own request, use
+<code>meho approvals withdraw &lt;id&gt;</code>.</p>
+<p><strong><code>reject</code> returns a 403 with a reason.</strong> The answer starts with the
+check that refused: <code>approval_group_required</code> or
+<code>self_approval_forbidden</code> (the approve rule; the text names the roles
+that may decide), <code>role_floor_required</code> (the operation needs a higher
+role) or <code>rights_change_required</code> (a change of rights: only an admin,
+in the web console). The request stays pending. Ask a person who may
+approve it, or take back your own request with
+<code>meho approvals withdraw &lt;id&gt;</code>.</p>
+<p><strong><code>approve</code> fails with <code>approval_sign_in_required</code>.</strong> The command line
+or REST call did not come with a person's sign-in made for approvals: a
+stored <code>meho login</code> token, an MCP token or an API token never approves.
+Run <code>meho approvals approve &lt;id&gt;</code> in a terminal where a browser can
+open, and sign in when asked. If it still fails right after you signed
+in, the realm is not set up for it yet: see
+<a href="../../install/keycloak-realm/#step-2-create-the-public-meho-cli-client">Keycloak realm setup, Step 2</a>.
+Or approve in the console.</p>
+<p><strong><code>approve</code> fails with <code>fresh_sign_in_required</code>.</strong> You approve your own
+change of rights, and your sign-in is older than 5 minutes. Sign in
+again, then approve.</p>
+<div class="admonition tip">
+<p class="admonition-title">When a guide and your deploy disagree</p>
+<p>These guides are written against the product version this site
+version documents (see the version selector). If a command or error
+message differs on your deploy, check that your CLI and backplane
+versions match the docs version you are reading — then
+<a href="https://github.com/evoila/meho/issues">file a docs issue</a>: a guide
+a fresh user cannot execute verbatim is a bug.</p>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../sensors-quickstart/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Watch your estate with sensors">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Watch your estate with sensors
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../who-is-calling/" class="md-footer__link md-footer__link--next" aria-label="Next: Who is calling: person, personal agent, service agent">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Who is calling: person, personal agent, service agent
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
