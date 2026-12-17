@@ -1712,6 +1712,65 @@ Code: `web_push/` (`keys.py`, `endpoints.py`, `models.py`, `store.py`,
 On iPhone and iPad, web push works only in the installed app (iOS 16.4 and
 newer), so the switch says to install MEHO first.
 
+## Approval passkeys
+
+The account page has an "Approval passkeys" card. A person adds a passkey
+(Touch ID, Windows Hello, a phone or a security key) for the current tenant,
+sees their passkeys (name, added date, last use) and removes one. A later
+step asks for a touch of one of these passkeys right on the approvals page;
+the touch check (`begin_assertion` / `verify_assertion`) is already in the
+service and tested, but no page uses it yet.
+
+**Routes** (console routes: session and CSRF token; the person and tenant
+always come from the session):
+
+| Route | What it does |
+|---|---|
+| `GET /ui/account/passkeys` | The list fragment. |
+| `POST /ui/account/passkeys/register/options` | A new challenge; answers the options for `navigator.credentials.create()` as JSON. |
+| `POST /ui/account/passkeys/register` | JSON `{"credential": ..., "label": "..."}`; 201 with the new id. |
+| `DELETE /ui/account/passkeys/{passkey_id}` | Removes one of the person's passkeys in this tenant; any other id is 404. |
+
+A refused answer is 422, an unknown passkey 404, and `BACKPLANE_URL` not set
+(or plain `http` on a host other than `localhost`) or a database error 503,
+each with one plain sentence. The routes live under `/ui`, not `/api/v1`: the
+browser does the passkey step with its console session, and `/api/v1` takes
+bearer tokens only.
+
+**The checks** (`auth/webauthn_service.py`, using the `webauthn` library):
+
+- The rp id is the host of `BACKPLANE_URL`; the origin is its scheme, host
+  and port. An answer for another origin or rp id is refused.
+- User verification is required (the `UV` flag). An answer without it is
+  refused, when adding and when touching.
+- A challenge is for one person, one tenant and one purpose (`register` or
+  `approve`), works for 5 minutes and only once. The first answer that names
+  it marks it used in its own commit, before the signature is checked, so a
+  replay is refused even after a failed try. An `approve` challenge carries
+  the hash of what the approver saw (`binding_hash`); a touch counts only for
+  that request.
+- A credential id MEHO has already, for anyone in any tenant, is refused.
+  The WebAuthn user handle is a hash of tenant and person, so the device never
+  stores the login id and a passkey of one tenant never replaces one of
+  another tenant on the same device.
+- A signature counter that does not go up (when the device counts) is
+  refused: the key may have been copied.
+- At most 20 passkeys per person and tenant, so the list is always complete.
+
+**Storage** (migration `0212`): `webauthn_credentials` holds only public data
+(credential id, COSE public key, counter, transports, label, `aaguid`, added,
+last used, removed). `webauthn_challenges` holds the challenges. Adding and
+removing write an `audit_log` row (`passkey.register`, `passkey.revoke`,
+class `security_event`) in the same transaction as the change. Logs and audit
+rows never hold the credential id, the key, a signature or a challenge.
+
+Code: `auth/webauthn_service.py`, `auth/webauthn_models.py`,
+`ui/routes/account_passkeys.py`, `templates/account/_passkeys.html` and
+`_passkeys_list.html`, `app/passkey-register.js`. Tests:
+`tests/test_auth_webauthn_service.py`, `tests/test_ui_account_passkeys.py`,
+`tests/test_ui_passkey_register_js.py` (answers come from a made-up device
+with a real key, `tests/_webauthn_soft_authenticator.py`).
+
 ## Your tools: sign out one tool kind
 
 With `MCP_CLIENT_PER_TOOL_KIND` on, each tool kind signs in with its own
