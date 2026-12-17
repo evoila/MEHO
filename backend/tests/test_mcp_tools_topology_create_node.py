@@ -42,10 +42,11 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import GraphEdge, GraphNode, Tenant
+from meho_backplane.db.models import ApprovalRequest, GraphEdge, GraphNode, Tenant
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.schemas import INVALID_PARAMS
 from tests.mcp_test_fixtures import (
@@ -252,8 +253,6 @@ async def test_create_node_inserts_row_and_returns_was_created_true(
 
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        from sqlalchemy import select
-
         rows = (
             (
                 await session.execute(
@@ -418,19 +417,36 @@ async def test_bootstrap_then_annotate_round_trip_via_mcp(
 
 
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
+@pytest.mark.parametrize("seed_in_other_tenant", [False, True])
 async def test_annotate_missing_endpoint_still_returns_node_not_found(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
     _seeded_tenant: None,
+    seed_in_other_tenant: bool,
 ) -> None:
     """Issue AC: the ``no graph_node matched`` error for genuine misses.
 
     With create_node available, the empty-tenant bootstrap stops being
-    a dead end. The annotate call waits for approval like every
-    topology write. Once approved, its run ends with a clear error when
-    an operator names a node that does not exist in the tenant (a typo
-    or the wrong tenant).
+    a dead end. When an operator names a node that does not exist in
+    the tenant (a typo, or a node that lives only in another tenant),
+    the annotate call is refused at once with a clear error. It never
+    waits for approval, so no approval request is made.
     """
     client, _op = client_with_operator
+    if seed_in_other_tenant:
+        other_tenant = uuid.uuid4()
+        async with get_sessionmaker()() as session, session.begin():
+            session.add(Tenant(id=other_tenant, slug="other-tenant", name="Other Tenant"))
+            await session.flush()
+            for kind, name in (("principal", "ghost-principal"), ("vault-role", "ghost-vault")):
+                session.add(
+                    GraphNode(
+                        tenant_id=other_tenant,
+                        kind=kind,
+                        name=name,
+                        properties={},
+                        discovered_by="test",
+                    )
+                )
 
     response = _annotate_call(
         client,
@@ -443,8 +459,10 @@ async def test_annotate_missing_endpoint_still_returns_node_not_found(
     )
 
     body = response.json()
-    assert body["result"]["isError"] is False, body
-    # The annotate call waits for approval; the miss shows when the approved run starts.
-    result = await approve_and_run(json.loads(body["result"]["content"][0]["text"]))
-    assert result.status == "error", result
-    assert "no graph_node matched" in result.extras["exception_message"]
+    assert "result" not in body, body
+    assert body["error"]["code"] == INVALID_PARAMS
+    assert "no graph_node matched" in body["error"]["message"]
+    async with get_sessionmaker()() as session:
+        assert await session.scalar(select(func.count()).select_from(ApprovalRequest)) == 0
+        edges = await session.scalar(select(func.count()).select_from(GraphEdge))
+    assert edges == 0

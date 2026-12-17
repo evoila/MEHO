@@ -12,7 +12,8 @@ Keycloak. The cases are every mix of:
   agent; a hosted agent run of an Admin; a service login with and without a
   stored grant row;
 * 2 realms: MEHO's own login realm, and another realm;
-* 3 admin counts: one admin, two admins, and "not known".
+* 4 admin counts: one admin who is a platform admin, one admin who is not,
+  two admins, and "not known".
 
 Two more cases run the member add on a target whose managed realm is
 ``master``, and on one whose managed realm is its ``admin_realm``. There too
@@ -24,8 +25,9 @@ agent and service callers it is another person.
 For each case the test checks whether the call runs at once or waits, that
 Keycloak got the write only when it ran, the number of waiting requests,
 and whether the note shows, with its full text. The note shows only for a
-change of rights in MEHO's own login realm, asked by the only admin of the
-tenant. Fixture values are made up.
+change of rights in MEHO's own login realm, when the tenant has no platform
+admin. One platform admin is enough, also when they asked (#7651), so the
+only platform admin who asked gets no note. Fixture values are made up.
 """
 
 from __future__ import annotations
@@ -79,8 +81,8 @@ _GUIDE = (
 _NOTE = (
     "A platform admin must approve this change. It is in MEHO's own login realm, in "
     "`master` or in the target's admin realm, or MEHO could not make sure that it is not. "
-    "You can approve it yourself only if you are a platform admin and asked for it in the "
-    f"web console. MEHO found no other platform admin in this tenant. See {_GUIDE}"
+    "A platform admin who asked for it may approve it themselves. "
+    f"MEHO found no platform admin in this tenant. See {_GUIDE}"
 )
 _WAITING = f"awaiting_approval: {_ADD!r} requires approval before execution"
 
@@ -140,11 +142,13 @@ _CALLERS = [
 
 #: The admins of the tenant for each count. ``None``: MEHO cannot count them.
 _ONE, _TWO, _UNKNOWN = "one-admin", "two-admins", "not-known"
+#: One admin, who is not a platform admin.
+_NO_PLATFORM = "no-platform-admin"
 
 
 def _admins(count: str, caller: _Caller) -> frozenset[str] | None:
     one = _ASKER if caller.admin else _OTHER_ADMIN
-    if count == _ONE:
+    if count in (_ONE, _NO_PLATFORM):
         return frozenset({one})
     if count == _TWO:
         return frozenset({one, "a-third-admin"})
@@ -156,9 +160,11 @@ def admin_count(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Set the admins MEHO reads from Keycloak; a fresh cache for every case."""
     monkeypatch.setattr(tenant_admins, "_kept", {})
 
-    def _set(ids: frozenset[str] | None) -> None:
+    def _set(ids: frozenset[str] | None, *, platform: bool = True) -> None:
         async def _read(*_args: object) -> tenant_admins._Admins | None:
-            return None if ids is None else tenant_admins._Admins(ids, ids)
+            if ids is None:
+                return None
+            return tenant_admins._Admins(ids, ids if platform else frozenset())
 
         monkeypatch.setattr(tenant_admins, "_read", _read)
 
@@ -199,7 +205,7 @@ async def _call(caller: _Caller) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("count", [_ONE, _TWO, _UNKNOWN])
+@pytest.mark.parametrize("count", [_ONE, _NO_PLATFORM, _TWO, _UNKNOWN])
 @pytest.mark.parametrize("login_realm", [True, False], ids=["login-realm", "another-realm"])
 @pytest.mark.parametrize("caller", _CALLERS, ids=[c.name for c in _CALLERS])
 async def test_every_caller_waits_and_when_the_note_shows(
@@ -212,7 +218,7 @@ async def test_every_caller_waits_and_when_the_note_shows(
 ) -> None:
     if not login_realm:
         monkeypatch.setattr(_LOGIN_REALMS, lambda: {"another-login-realm"})
-    admin_count(_admins(count, caller))
+    admin_count(_admins(count, caller), platform=count != _NO_PLATFORM)
     # An agent with no grant is refused. With this grant the call of the
     # agent and of the hosted agent run waits like every other call.
     await give_read_everything(_TENANT_ID, _ASKER, "agent:helper")
@@ -227,7 +233,7 @@ async def test_every_caller_waits_and_when_the_note_shows(
     assert result["status"] == "awaiting_approval", result
     assert not put.called
     assert len(await _requests()) == 1
-    note_shows = login_realm and count == _ONE and caller.admin
+    note_shows = login_realm and count == _NO_PLATFORM
     if note_shows:
         assert result["extras"]["approval_note"] == _NOTE
         assert result["error"] == f"{_WAITING}. {_NOTE}"
@@ -280,7 +286,7 @@ async def test_the_note_shows_in_master_and_in_the_target_s_admin_realm(
 ) -> None:
     caller = _CALLERS[0]
     await _manage(realm, admin_realm=admin_realm)
-    admin_count(frozenset({_ASKER}))
+    admin_count(frozenset({_ASKER}), platform=False)
 
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         put = _mount_realm(mock, realm)

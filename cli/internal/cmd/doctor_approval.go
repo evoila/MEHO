@@ -22,8 +22,8 @@ const approvalFlowDocs = "https://evoila.github.io/meho/install/keycloak-realm/#
 
 // approvalFlowFix is the fix for a missing flow or binding.
 const approvalFlowFix = "a platform admin runs the operation keycloak.authflow.ensure_approval_flow " +
-	"on the Keycloak target in the web console; asked with a token, a second platform admin " +
-	"approves it; with the built-in Keycloak, `helm upgrade` does it too; see " + approvalFlowDocs
+	"on the Keycloak target and approves it (the platform admin who asked may approve it); " +
+	"with the built-in Keycloak, `helm upgrade` does it too; see " + approvalFlowDocs
 
 // addApprovalSignInCheck adds one line with the state of the approval
 // sign-in that the backplane reports in /api/v1/health (approvals.sign_in).
@@ -81,20 +81,26 @@ func addApprovalSignInCheck(r *doctorReport, h *api.HealthResponse) {
 // admins who could approve a change of rights in MEHO's own login realm.
 const secondAdminCheckName = "second admin"
 
-// secondAdminWarning is the warning when the tenant has no platform admin, or only one.
-const secondAdminWarning = "Some changes of rights in MEHO's own login realm need a platform admin " +
-	"other than the person who asked."
+// secondAdminWarning is the warning when the tenant has no platform admin.
+const secondAdminWarning = "No platform admin in this tenant: nobody can approve a change of rights " +
+	"in MEHO's own login realm."
 
 // secondAdminFix is the fix for that warning. MEHO counts only the platform
 // admins who get the rights from a group, so the fix names the group.
-const secondAdminFix = "add a second person to the Keycloak group " + keycloak.PlatformAdminGroupName +
+const secondAdminFix = "add a person to the Keycloak group " + keycloak.PlatformAdminGroupName +
 	"; MEHO counts only the platform admins who get the rights from a group"
+
+// secondAdminNote is the plain line for one platform admin. One is enough:
+// the platform admin who asked for a change of rights may approve it.
+const secondAdminNote = "1 platform admin in this tenant; one is enough to approve changes of rights. " +
+	"A second platform admin is good practice, in case the first one loses access."
 
 // addSecondAdminCheck adds one line with the number of platform admins of
 // the tenant. It reads GET /api/v1/tenants/platform-admins, which only an
 // Admin or a platform admin may call. In MEHO's own login realm, in master
 // and in the target's admin realm, only a platform admin approves a change
-// of rights, so zero or one platform admin is a warning. A caller who may
+// of rights, so zero platform admins is a warning. One is enough: the
+// platform admin who asked may approve, so one gives a plain note. A caller who may
 // not read the number gets a "not checked" line. A count that is not known,
 // and a backplane without the route, give no line.
 func addSecondAdminCheck(ctx context.Context, r *doctorReport, client *api.AuthedClient) {
@@ -118,8 +124,12 @@ func addSecondAdminResult(r *doctorReport, count *int) {
 	if count == nil {
 		return
 	}
-	if *count <= 1 {
+	if *count <= 0 {
 		r.add(authed(secondAdminCheckName, doctorWarn, "", secondAdminWarning, secondAdminFix))
+		return
+	}
+	if *count == 1 {
+		r.add(authed(secondAdminCheckName, doctorOK, "", secondAdminNote, ""))
 		return
 	}
 	r.add(authed(secondAdminCheckName, doctorOK, "",
