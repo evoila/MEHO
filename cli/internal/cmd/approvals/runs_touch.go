@@ -92,7 +92,8 @@ func runTouchFirst(
 // waitForRunTouch reads the run approval every touchPollInterval until it
 // is no longer pending or deadline has passed. A failed read is tried
 // again, up to maxWaitFailures in a row. The deadline holds for the whole
-// wait, also for a read that hangs.
+// wait, also for a read that hangs; a read that hangs past it ends the wait
+// as not known, never as still waiting.
 func waitForRunTouch(ctx context.Context, client *api.AuthedClient, id uuid.UUID, deadline time.Time) (*runTouchOutcome, error) {
 	pollCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
@@ -109,11 +110,14 @@ func waitForRunTouch(ctx context.Context, client *api.AuthedClient, id uuid.UUID
 		case <-timer.C:
 		}
 		run, err := fetchRunApproval(pollCtx, client, id)
-		if pollCtx.Err() != nil {
-			return runTouchWaitEnded(ctx, id, pending)
-		}
-		if err != nil || run.Id != id || run.Status == "" {
+		if err != nil || run == nil || run.Id != id || run.Status == "" {
+			// A read that did not work, also one cut off by the deadline,
+			// leaves the CLI not knowing how the list ended: an earlier
+			// pending read no longer counts.
 			pending = nil
+			if pollCtx.Err() != nil {
+				return runTouchWaitEnded(ctx, id, nil)
+			}
 			failures++
 			if failures >= maxWaitFailures {
 				if err == nil {

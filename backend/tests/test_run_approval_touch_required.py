@@ -23,11 +23,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
+from sqlalchemy.orm import ORMExecuteState, Session
 
 from meho_backplane.auth.operator import PrincipalKind
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalPresenceChallenge, RunApproval
+from meho_backplane.operations import run_approval_touch, run_approvals
 from meho_backplane.operations.approval_presence import TouchChallengeError, use_touch
 from meho_backplane.operations.run_approval_schemas import RunApprovalCreate, RunApprovalEntry
 from meho_backplane.operations.run_approval_touch import (
@@ -352,3 +354,52 @@ async def test_a_person_who_may_not_approve_gets_no_touch() -> None:
     async with get_sessionmaker()() as session:
         rows = (await session.scalars(select(ApprovalPresenceChallenge))).all()
     assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_the_approve_locks_and_reads_the_row_again_before_it_checks_the_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lock comes before the approve rule and the touch check read the entries.
+
+    So an edit of the list that commits while the approve runs cannot slip
+    in between the check and the write (the race itself needs Postgres:
+    ``tests/integration/test_run_approval_entry_edit_race_pg.py``).
+    """
+    run_approval_id = await _pending(_WRITE_OP, _DANGEROUS_OP)
+    challenge = await _start(run_approval_id)
+    steps: list[str] = []
+
+    def _record(orm_execute_state: ORMExecuteState) -> None:
+        statement = orm_execute_state.statement
+        if (
+            orm_execute_state.is_select
+            and orm_execute_state.bind_mapper is not None
+            and orm_execute_state.bind_mapper.class_ is RunApproval
+            and getattr(statement, "_for_update_arg", None) is not None
+        ):
+            fresh = statement.get_execution_options().get("populate_existing") is True
+            steps.append("lock and read again" if fresh else "lock")
+
+    check, use = run_approvals._check_may_decide, run_approval_touch.use_run_touch
+
+    async def _check(*args: object, **kwargs: object) -> object:
+        steps.append("check")
+        return await check(*args, **kwargs)  # type: ignore[arg-type]
+
+    async def _use(*args: object, **kwargs: object) -> object:
+        steps.append("touch")
+        return await use(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(run_approvals, "_check_may_decide", _check)
+    monkeypatch.setattr(run_approval_touch, "use_run_touch", _use)
+    event.listen(Session, "do_orm_execute", _record)
+    try:
+        approved = await RunApprovalService().approve(
+            _person(), run_approval_id, touch=_proof(challenge)
+        )
+    finally:
+        event.remove(Session, "do_orm_execute", _record)
+
+    assert approved.status == "approved"
+    assert steps[:3] == ["lock and read again", "check", "touch"], steps

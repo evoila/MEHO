@@ -627,13 +627,24 @@ def _check_role_floors(operator: Operator, row: RunApproval) -> None:
 
 
 async def _load(
-    session: AsyncSession, tenant_id: uuid.UUID, run_approval_id: uuid.UUID
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    run_approval_id: uuid.UUID,
+    *,
+    lock: bool = False,
 ) -> RunApproval:
-    row = await session.scalar(
-        select(RunApproval).where(
-            RunApproval.id == run_approval_id, RunApproval.tenant_id == tenant_id
-        )
+    """The run approval in *tenant_id*; :exc:`RunApprovalNotFoundError` else.
+
+    With *lock*, the row is locked (``FOR UPDATE``) until the transaction
+    ends and read again from the database, so a change that another
+    transaction commits while it waits is seen.
+    """
+    stmt = select(RunApproval).where(
+        RunApproval.id == run_approval_id, RunApproval.tenant_id == tenant_id
     )
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = await session.scalar(stmt)
     if row is None:
         raise RunApprovalNotFoundError("run_approval_not_found")
     return row
@@ -990,13 +1001,19 @@ class RunApprovalService:
         The whole answer is built before the commit. Its notes are looked
         up before the approve is written, so a lookup that fails stores
         nothing: the request stays pending and the caller gets the error.
+
+        The row is locked first and read again, before the approve rule and
+        the touch check read its entry list, and the lock holds until the
+        commit. So an edit of the list that commits during the approve is
+        either waited for and checked, or waits for the approve: a list is
+        never approved under the entries of an older read.
         """
         from meho_backplane.operations.approval_queue import take_approval_lock
 
-        now = datetime.now(UTC)
         sessionmaker = get_sessionmaker()
         async with sessionmaker() as session:
-            row = await _load(session, operator.tenant_id, run_approval_id)
+            row = await _load(session, operator.tenant_id, run_approval_id, lock=True)
+            now = datetime.now(UTC)
             status = _status(row, now)
             if status != "pending":
                 raise RunApprovalConflictError(

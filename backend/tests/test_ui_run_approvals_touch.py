@@ -42,9 +42,11 @@ from meho_backplane.operations.run_approval_touch import RUN_BINDING_ALGORITHM, 
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.routes import SESSION_COOKIE_NAME
 from meho_backplane.ui.csrf import CSRF_HEADER_NAME
+from meho_backplane.ui.routes.approvals.step_limit import STEP_REFUSED_HEADER
 from tests._confirmed_facts import confirmed_facts
 from tests._console_app import console_app_guard
 from tests._people_behind_helpers import give_service_a_known_person
+from tests._runner_enroll_fakes import BrokenValkey
 from tests.conftest import make_rsa_keypair, mint_token, public_jwks
 from tests.test_ui_approvals import (
     _HX_HEADERS,
@@ -428,4 +430,62 @@ def test_another_tenant_sees_no_touch_card() -> None:
         )
 
     assert answer.status_code == 404, answer.text
+    assert _challenges() == []
+
+
+def test_approve_over_the_touch_limit_makes_no_new_challenge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APPROVAL_TOUCH_START_LIMIT", "2")
+    get_settings.cache_clear()
+    touch = _RunTouch()
+
+    assert touch.approve().status_code == 200
+    assert touch.approve().status_code == 200
+    refused = [touch.approve() for _ in range(3)]
+
+    for answer in refused:
+        assert answer.status_code == 429, answer.text
+        assert answer.headers[STEP_REFUSED_HEADER] == "1"
+        assert int(answer.headers["Retry-After"]) > 0
+        assert "data-run-approval-touch-start" not in answer.text
+    # Only the two counted clicks made a challenge row.
+    assert len(_challenges()) == 2
+    assert _stored(touch.run_id).approved_at is None
+
+
+def test_approve_when_meho_cannot_count_makes_no_challenge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    touch = _RunTouch()
+    monkeypatch.setattr(
+        "meho_backplane.operations.approval_rate_limit.get_broadcast_client",
+        lambda: BrokenValkey(),
+    )
+
+    answers = [touch.approve() for _ in range(2)]
+
+    for answer in answers:
+        assert answer.status_code == 503, answer.text
+        assert answer.headers[STEP_REFUSED_HEADER] == "1"
+        assert "data-run-approval-touch-start" not in answer.text
+    assert _challenges() == []
+    assert _stored(touch.run_id).approved_at is None
+
+
+def test_approve_of_a_list_with_only_caution_entries_counts_no_touch_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    touch = _RunTouch(_CAUTION_OP)
+    # A list that needs no touch starts none, so a counter that is away
+    # does not stop its approve.
+    monkeypatch.setattr(
+        "meho_backplane.operations.approval_rate_limit.get_broadcast_client",
+        lambda: BrokenValkey(),
+    )
+
+    answer = touch.approve()
+
+    assert answer.status_code == 200, answer.text
+    assert 'data-run-approval-done="approved"' in answer.text, answer.text
     assert _challenges() == []

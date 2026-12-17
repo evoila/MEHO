@@ -33,17 +33,25 @@ type runTouchServer struct {
 	opened    []string
 	// readHT, when set, is the answer of every read of the run approval.
 	readHT int
+	// stallFrom, when above 0, makes read number stallFrom (1 is the
+	// first) and every later read hang until the CLI gives up on it.
+	stallFrom int
 }
 
 func (s *runTouchServer) routes(t *testing.T) map[string]mockHandler {
 	base := "/api/v1/service-principals/run-approvals/" + runID
 	return map[string]mockHandler{
-		"GET " + base: func(w http.ResponseWriter, _ *http.Request) {
+		"GET " + base: func(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			n := min(s.nReads, len(s.statuses)-1)
 			s.nReads++
+			stall := s.stallFrom > 0 && s.nReads >= s.stallFrom
 			status := s.statuses[n]
 			s.mu.Unlock()
+			if stall {
+				<-r.Context().Done()
+				return
+			}
 			if s.readHT != 0 {
 				writeJSON(t, w, s.readHT, map[string]string{"detail": "made-up failure"})
 				return
@@ -277,6 +285,23 @@ func TestRunTouchWaitWhoseReadsFailSaysItDoesNotKnow(t *testing.T) {
 	}
 	if strings.Contains(run.stdout, "→ approved") || s.approves != 0 {
 		t.Errorf("stdout %q, approves %d; want no approve", run.stdout, s.approves)
+	}
+}
+
+func TestRunTouchReadThatHangsPastTheEndSaysItDoesNotKnow(t *testing.T) {
+	s := &runTouchServer{
+		linkHT: http.StatusOK, statuses: []string{"pending"}, stallFrom: 2,
+		linkBody: api.TouchLinkView{TouchUrl: runTouchPath, MatchCode: touchCode, ExpiresInSeconds: 1},
+	}
+	run := runRunsApprove(t, s)
+	if run.err == nil || !strings.Contains(run.stderr, "does not know if it was approved") {
+		t.Fatalf("want a non-zero exit that does not know; err %v\nstderr:\n%s", run.err, run.stderr)
+	}
+	if strings.Contains(run.stderr, "still waits") || strings.Contains(run.stdout, "→") {
+		t.Errorf("an old pending read was reported after a hung read\nstdout:\n%s\nstderr:\n%s", run.stdout, run.stderr)
+	}
+	if s.nReads < 2 || s.approves != 0 || run.signIns != 0 {
+		t.Errorf("reads %d, approves %d, sign-ins %d; want 2+ reads and nothing sent", s.nReads, s.approves, run.signIns)
 	}
 }
 

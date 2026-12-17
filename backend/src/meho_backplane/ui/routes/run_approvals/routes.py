@@ -51,6 +51,7 @@ from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_opera
 from meho_backplane.ui.csrf import mint_csrf_token
 from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
 from meho_backplane.ui.routes.approvals.sign_in import console_run_auth, fresh_sign_in_url
+from meho_backplane.ui.routes.approvals.step_limit import StepRefusal, mark_refused
 from meho_backplane.ui.routes.connectors.operator import lift_operator_from_session
 from meho_backplane.ui.templating import get_templates
 
@@ -181,7 +182,11 @@ async def _approve(
     A list that needs a passkey touch is not approved here: the card shows
     the touch (:mod:`.touch`).
     """
-    from meho_backplane.ui.routes.run_approvals.touch import touch_card, touch_required_now
+    from meho_backplane.ui.routes.run_approvals.touch import (
+        TouchStartRefusedError,
+        touch_card,
+        touch_required_now,
+    )
 
     operator = await _reader(session_ctx)
     ensure_ui_human(operator)
@@ -189,6 +194,7 @@ async def _approve(
     context: dict[str, Any] = {}
     auth = await console_run_auth(operator)
     approved_read: RunApprovalRead | None = None
+    refusal: StepRefusal | None = None
     if auth is None:
         context["sign_in_url"] = fresh_sign_in_url(f"/ui/run-approvals/{run_approval_id}")
         context["error"] = _refused("Approving a run needs a fresh sign-in. Sign in again.")
@@ -201,6 +207,9 @@ async def _approve(
             raise HTTPException(status_code=404, detail="run_approval_not_found") from exc
         except RunApprovalError as exc:
             context["error"] = _refused(exc.message)
+        except TouchStartRefusedError as exc:
+            refusal = exc.refusal
+            context["error"] = refusal.text
     if auth is not None and context.get("touch") is None and context.get("error") is None:
 
         async def _commit(session: AsyncSession) -> None:
@@ -228,7 +237,8 @@ async def _approve(
     context["ra"] = (
         approved_read if approved_read is not None else await _get(operator, run_approval_id)
     )
-    return _render(request, session_ctx, "run_approvals/_card.html", context)
+    response = _render(request, session_ctx, "run_approvals/_card.html", context)
+    return response if refusal is None else mark_refused(response, refusal)
 
 
 async def _revoke(

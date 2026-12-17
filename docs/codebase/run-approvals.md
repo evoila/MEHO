@@ -555,9 +555,16 @@ fresh sign-in in the console. With `off` or `observe` nothing changes.
   changed after the touch started (an entry changed, added, removed or
   moved), a touch of another list, of another person, of an approval
   request, or one used before is refused, and the list stays pending.
-- **Web console.** Approve on the card of such a list makes the challenge
-  and shows the match code and "Touch to approve"
-  (`ui/routes/run_approvals/touch.py`). The start counts against the touch
+  The approve locks the run row (`FOR UPDATE`) and reads it again before
+  it checks who may approve and the touch, and keeps the lock until the
+  commit. So an edit of the list that commits during the approve is waited
+  for and checked: a list is never approved under the entries of an older
+  read.
+- **Web console.** Approve on the card of such a list counts a touch start
+  for the person, makes the challenge and shows the match code and "Touch
+  to approve" (`ui/routes/run_approvals/touch.py`). Over the touch limit
+  the card answers 429 with `Retry-After`, and 503 when MEHO cannot count;
+  then no challenge row is made. The start counts against the touch
   limit of the person, then sends the browser to Keycloak. The way back
   is the one of the request touch (`handle_touch_callback`; the flow is
   marked `run_approval`), and `GET /ui/run-approvals/{id}/touch/finish`

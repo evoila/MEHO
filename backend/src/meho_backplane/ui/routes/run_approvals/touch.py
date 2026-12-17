@@ -9,10 +9,12 @@ list (:meth:`~meho_backplane.operations.run_approvals.RunApprovalService.approve
 The steps are the ones of the touch of one request
 (:mod:`meho_backplane.ui.routes.approvals.touch`):
 
-* Approve on the run approval card (:func:`touch_card`) makes the touch
-  challenge of the list and shows the card again with the 6-character
-  match code and the "Touch to approve" button. A list that needs no touch
-  is approved at once, with the fresh sign-in, as before.
+* Approve on the run approval card (:func:`touch_card`) counts a touch
+  start for the person (the limit of #6218), makes the touch challenge of
+  the list and shows the card again with the 6-character match code and
+  the "Touch to approve" button. Over the limit, or when MEHO cannot count,
+  no challenge is made (:exc:`TouchStartRefusedError`). A list that needs
+  no touch is approved at once, with the fresh sign-in, as before.
 * ``GET /ui/run-approvals/{id}?challenge=<id>`` is the link that
   ``meho approvals runs approve`` prints
   (``POST /api/v1/service-principals/run-approvals/{id}/touch-link``). It
@@ -76,10 +78,16 @@ from meho_backplane.ui.auth.verifier_store import TouchFlow
 from meho_backplane.ui.routes.approvals import touch as _touch
 from meho_backplane.ui.routes.approvals import touch_return as _touch_return
 from meho_backplane.ui.routes.approvals.sign_in import web_approval_auth
-from meho_backplane.ui.routes.approvals.step_limit import refuse_touch_start
+from meho_backplane.ui.routes.approvals.step_limit import StepRefusal, refuse_touch_start
 from meho_backplane.ui.routes.run_approvals import routes as _routes
 
-__all__ = ["build_run_touch_router", "link_card", "touch_card", "touch_required_now"]
+__all__ = [
+    "TouchStartRefusedError",
+    "build_run_touch_router",
+    "link_card",
+    "touch_card",
+    "touch_required_now",
+]
 
 log = structlog.get_logger(__name__)
 
@@ -90,6 +98,14 @@ _SESSION_KIND = "console"
 def touch_required_now() -> bool:
     """Whether a run approval list can need a passkey touch (``required`` only)."""
     return get_settings().approval_presence_touch == "required"
+
+
+class TouchStartRefusedError(Exception):
+    """The touch limit refused the start of a touch; no challenge was made."""
+
+    def __init__(self, refusal: StepRefusal) -> None:
+        super().__init__(refusal.text)
+        self.refusal = refusal
 
 
 def _touch_context(challenge: ApprovalPresenceChallenge) -> dict[str, Any]:
@@ -107,10 +123,22 @@ async def touch_card(operator: Operator, run_approval_id: uuid.UUID) -> dict[str
 
     The service runs the checks of the approve first, so it raises the
     refusals of :meth:`RunApprovalService.approve` (not found, not pending,
-    may not approve).
+    may not approve). Then it counts a touch start for the person before it
+    makes the challenge: over the limit, or when MEHO cannot count, it
+    raises :exc:`TouchStartRefusedError` and makes no challenge row.
     """
+
+    async def _count_start() -> None:
+        refusal = await refuse_touch_start(operator)
+        if refusal is not None:
+            raise TouchStartRefusedError(refusal)
+
     challenge = await RunApprovalService().start_touch(
-        operator, run_approval_id, channel="web", session_kind=_SESSION_KIND
+        operator,
+        run_approval_id,
+        channel="web",
+        session_kind=_SESSION_KIND,
+        before_start=_count_start,
     )
     return None if challenge is None else _touch_context(challenge)
 
@@ -262,7 +290,10 @@ async def _finish(
 
     async def _commit(db_session: AsyncSession) -> None:
         challenge = await db_session.get(ApprovalPresenceChallenge, touch.challenge_id)
-        assert challenge is not None and challenge.used_at is not None
+        if challenge is None or challenge.used_at is None:
+            # The approve used the challenge in this transaction; without
+            # that, nothing commits.
+            raise RuntimeError("the run approval touch challenge was not used by the approve")
         auth = replace(
             base_auth,
             method="passkey_touch",
