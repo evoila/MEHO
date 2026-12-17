@@ -4869,9 +4869,9 @@ shows at the top of
 the form. An error key with no place on the form also goes to the top, so a
 refused form is never silent. The agent grant service puts the field name in
 its message (for example a wrong target scope), so that message shows next to
-its field, the same way as on the agent-grants page. The service table lists no saved delete grant
-of sandbox mode: they are left out before the page is cut, so a page and its "Next" link count
-only ordinary grants. Principal, expiry, and service-revoked
+its field, the same way as on the agent-grants page. The service table reads only
+`service_principal_grant`; the delete grants of an older release stay in their own table
+(`sandbox_delete_grant`), which no page reads. Principal, expiry, and service-revoked
 history filters remain explicit; each table paginates independently so moving
 through service history never changes the agent cursor. The agent section
 opens the established human-only elevation modal, including its required
