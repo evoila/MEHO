@@ -3030,6 +3030,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0510-2026-12-17" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.51.0 — 2026-12-17
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0503-2026-12-16" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3844,6 +3855,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0510-2026-12-17" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.51.0 — 2026-12-17
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0503-2026-12-16" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4481,6 +4503,39 @@ which carries the full detail — every change, and the migration recipe
 for each breaking one.</p>
 <p>MEHO is under active development. Each release below links to its full
 notes.</p>
+<h2 id="v0510-2026-12-17"><a href="https://github.com/evoila/meho/releases/tag/v0.51.0">v0.51.0</a> — 2026-12-17<a class="headerlink" href="#v0510-2026-12-17" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Passkey touch can be required.</strong> Set <code>APPROVAL_PRESENCE_TOUCH</code> to
+  <code>required</code>, and a person approves a <code>dangerous</code> or <code>destructive</code> request,
+  a change of rights, a run approval list with a <code>dangerous</code> entry, and
+  every change of a standing grant only with a passkey touch made for that
+  one change. The default stays <code>off</code>. A passkey added just now can still
+  approve at once (the 24-hour wait for a new passkey comes later), so read
+  the known limit in the CHANGELOG first.</li>
+<li><strong>Approve from the command line with a phone.</strong> With <code>required</code>,
+  <code>meho approvals approve</code> and <code>meho approvals runs approve</code> print a match
+  code, a link and a QR code, and wait while you finish the touch in the
+  web console. The approvals guide shows each step.</li>
+<li><strong>Harder-to-get-around approvals.</strong> An imported change of rights is
+  <code>destructive</code>, so no grant or run approval list covers it. A call that
+  names its own secret in Vault waits for a person on every call. Who may
+  make a standing grant follows the one approve rule. One platform admin may
+  approve their own change of rights in MEHO's login realm.</li>
+<li><strong>Clearer answers.</strong> A preview gives the level in force in <code>safety_level</code>
+  and the row's level in <code>registered_level</code>, <code>requires_approval</code> says
+  whether your call waits, a refusal after an approval names its rule, and
+  policy reasons name roles in plain words.</li>
+<li><strong>Readers can read.</strong> A Reader's <code>safe</code> read runs, and a read above
+  <code>safe</code> waits for a person. A Reader's change is still refused.</li>
+<li><strong>Connector kit 1.18.</strong> A connector package declares operation classes
+  and per-call approval marks with kit names only.</li>
+<li><strong>Before the upgrade.</strong> No new database migration since <code>v0.50.3</code>
+  (schema head stays <code>0211</code>). Set <code>APPROVAL_HANDOFF_ENCRYPTION_KEY</code> if it is
+  not set, update the <code>meho</code> command line together with the server, and ask
+  again for any waiting <code>targets.probe</code>, <code>targets.mark_high_risk</code> or
+  <code>targets.unmark_high_risk</code> request. The upgrade table has 12 rows for this
+  release.</li>
+</ul>
 <h2 id="v0503-2026-12-16"><a href="https://github.com/evoila/meho/releases/tag/v0.50.3">v0.50.3</a> — 2026-12-16<a class="headerlink" href="#v0503-2026-12-16" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Container image security fix (<code>CVE-2026-150246</code>).</strong> Upgrades Debian
