@@ -61,7 +61,7 @@ def has_metrics_access(request: Request) -> bool:
     Never logs and never raises, so ``/ready`` can call it on every probe hit.
     """
     settings = get_settings()
-    token = settings.metrics_auth_token
+    token = settings.metrics_auth_token.strip()
     if not token:
         return settings.metrics_allow_unauthenticated
     header = request.headers.get("authorization", "")

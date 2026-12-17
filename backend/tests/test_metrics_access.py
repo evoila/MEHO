@@ -31,7 +31,9 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
+from meho_backplane import metrics_access
 from meho_backplane.health import ProbeResult, clear_probes, register_probe
 from meho_backplane.main import app
 from meho_backplane.settings import get_settings
@@ -126,6 +128,17 @@ def test_blank_token_counts_as_no_token(
     assert "features" not in client.get("/ready").json()
 
 
+def test_spaces_token_set_in_code_counts_as_no_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A token that skips the env loader (which strips) must not be matched
+    # by a bearer made of the same spaces.
+    spaces = get_settings().model_copy(update={"metrics_auth_token": "   "})
+    monkeypatch.setattr(metrics_access, "get_settings", lambda: spaces)
+    resp = client.get("/metrics", headers={"Authorization": "Bearer    "})
+    assert resp.status_code == 401
+
+
 @pytest.mark.parametrize("value", ["false", "0", "no", "off", "", "maybe", "disabled"])
 def test_opt_in_off_or_unclear_stays_closed(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, value: str
@@ -165,12 +178,15 @@ def test_token_never_shows_in_a_refusal(
 ) -> None:
     made_up = "made-up-metrics-token-5531"
     _set_token(monkeypatch, made_up)
-    for headers in ({}, {"Authorization": f"Bearer {made_up}x"}):
-        metrics = client.get("/metrics", headers=headers)
-        ready = client.get("/ready", headers=headers)
-        assert made_up not in metrics.text
-        assert made_up not in str(metrics.headers)
-        assert made_up not in ready.text
+    with capture_logs() as logs:
+        for headers in ({}, {"Authorization": f"Bearer {made_up}x"}):
+            metrics = client.get("/metrics", headers=headers)
+            ready = client.get("/ready", headers=headers)
+            assert made_up not in metrics.text
+            assert made_up not in str(metrics.headers)
+            assert made_up not in ready.text
+    assert any(e["event"] == "metrics_access_denied" for e in logs)
+    assert made_up not in str(logs)
 
 
 # ---------------------------------------------------------------------------
