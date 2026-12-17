@@ -35,6 +35,7 @@ _VALUES = _REPO / "deploy/charts/meho/values.yaml"
 
 _TABLE_HEADING = "## Every setting on this page"
 _CODE = re.compile(r"`([^`]+)`")
+_FENCE = re.compile(r"^```.*?^```[^\n]*$", re.MULTILINE | re.DOTALL)
 _CHART_KEY = re.compile(r"^[a-z][A-Za-z]*(?:\.[a-z][A-Za-z]*)+$")
 _VARIABLE = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 _MISSING = object()
@@ -69,6 +70,16 @@ def _table_rows(text: str) -> list[list[str]]:
             continue
         rows.append(cells)
     return rows
+
+
+def _code_tokens(text: str) -> set[str]:
+    """The inline code of *text*, outside fenced blocks.
+
+    A fenced block's three backticks would pair with the wrong inline
+    backticks and hide every setting after the block. A token like
+    ``networkPolicy.enabled: true`` names the setting before the colon.
+    """
+    return {token.split(":")[0].strip() for token in _CODE.findall(_FENCE.sub("", text))}
 
 
 def _default_matches(cell: str, value: Any) -> bool:
@@ -117,7 +128,7 @@ def _row_mistakes(rows: list[list[str]], values: dict[str, Any]) -> list[str]:
 def _text_mistakes(text: str, values: dict[str, Any]) -> list[str]:
     """Settings the text names that the chart or the backend does not have."""
     mistakes = []
-    for token in sorted(set(_CODE.findall(text))):
+    for token in sorted(_code_tokens(text)):
         if _CHART_KEY.match(token) and token.split(".")[0] in values:
             if _chart_value(values, token) is _MISSING:
                 mistakes.append(f"{token}: not a key of the chart")
@@ -133,7 +144,7 @@ def _text_mistakes(text: str, values: dict[str, Any]) -> list[str]:
 def _removed_rows_missing(text: str, rows: list[list[str]]) -> list[str]:
     """Removed variables the text names that the table does not mark as removed."""
     marked = {row[0].strip("`") for row in rows if row[1].startswith("Removed")}
-    named = {token for token in _CODE.findall(text) if token in REMOVED_VARIABLES}
+    named = {token for token in _code_tokens(text) if token in REMOVED_VARIABLES}
     return sorted(named - marked)
 
 
@@ -164,7 +175,7 @@ def test_every_setting_of_the_text_is_in_the_table() -> None:
     in_table = {row[0].strip("`") for row in _table_rows(text)}
     named = {
         token
-        for token in _CODE.findall(text)
+        for token in _code_tokens(text)
         if (_CHART_KEY.match(token) and token.split(".")[0] in values) or _VARIABLE.match(token)
     }
     assert sorted(named - in_table) == []
@@ -265,3 +276,30 @@ def test_a_removed_variable_without_its_row_is_found() -> None:
         text="Take `AGENT_GRANT_REQUIRED` out.",
     )
     assert _removed_rows_missing(text, _table_rows(text)) == ["AGENT_GRANT_REQUIRED"]
+
+
+def test_a_fenced_block_does_not_hide_the_settings_after_it() -> None:
+    text = _guide(
+        "| `networkPolicy.enabled` | Chart | `true` | `true` |",
+        text=(
+            "```bash\nmeho agent-principal register a --grants read-targets\n```\n\n"
+            "Set `config.targetSsrfAlowlist` and `VAULT_KV_TENANT_PREFIX`. "
+            "Take `AGENT_GRANT_REQUIRED` out."
+        ),
+    )
+    assert _text_mistakes(text, _VALUES_SAMPLE) == [
+        "VAULT_KV_TENANT_PREFIX: not a backend setting",
+        "config.targetSsrfAlowlist: not a key of the chart",
+    ]
+    assert _removed_rows_missing(text, _table_rows(text)) == ["AGENT_GRANT_REQUIRED"]
+
+
+def test_a_setting_in_a_fenced_block_is_not_read() -> None:
+    text = "```yaml\nconfig:\n  `config.madeUpKey`\n```\n"
+    assert _code_tokens(text) == set()
+
+
+def test_a_key_with_its_value_names_the_key() -> None:
+    text = "Keep `networkPolicy.enabled: true` and `config.madeUpKey:\nvault`."
+    assert _code_tokens(text) == {"networkPolicy.enabled", "config.madeUpKey"}
+    assert _text_mistakes(text, _VALUES_SAMPLE) == ["config.madeUpKey: not a key of the chart"]

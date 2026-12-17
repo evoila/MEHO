@@ -27,7 +27,9 @@ where the default is not enough or where you must make a choice yourself.
 | Where you change the settings | `sudo meho-host` | `sudo meho-host` | Your Helm values file |
 
 - On forms 1 and 2, only ports 443 and 80 answer every address. SSH and
-  ping answer only the admin network. SSH takes only keys.
+  ping answer only the admin network.
+- On form 1, SSH takes only keys. On form 2, MEHO does not change how SSH
+  logs in: turn off password logins on your Linux server yourself.
 - On form 3, keep `networkPolicy.enabled: true`. Turn it off only when
   your cluster has a mesh rule that does the same.
 - On form 3, deploy the image by its digest (`image.digest`) and check
@@ -162,8 +164,10 @@ Rules for a narrow list:
 
 - List only the management networks of the systems MEHO manages. Prefer
   small ranges and single addresses.
-- An entry can end in a port (`vc.example.com:443`). It then allows that
+- An entry can end in a port (`10.30.0.5:443`). It then allows that
   system on that port only.
+- Forms 1 and 2 take IPv4 ranges and addresses only. On form 3 an entry
+  can also be a host name, with or without a port (`vc.example.com:443`).
 - Never list `0.0.0.0/0`. Never list the pod or service networks of your
   cluster. On k3s, `10.0.0.0/8` holds both, so it is a bad value there.
 - On form 3, put the pod and service networks in
