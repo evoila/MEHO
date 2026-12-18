@@ -272,6 +272,9 @@
     "YamlLimitError": {
       "kind": "class"
     },
+    "YamlReadError": {
+      "kind": "class"
+    },
     "ZipReadError": {
       "kind": "class"
     },
@@ -479,7 +482,8 @@
         "max_bytes: int = 1048576",
         "max_nodes: int = 100000",
         "max_aliases: int = 100",
-        "max_depth: int = 64"
+        "max_depth: int = 64",
+        "default: Any = None"
       ],
       "kind": "function",
       "returns": "Any"

@@ -1101,6 +1101,32 @@ async def test_config_get_file_with_no_document_returns_empty_content(stdout: st
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        "a: &a [x, x, x, x, x, x, x, x, x, x]\n"
+        + "".join(
+            f"{key}: &{key} [{', '.join([f'*{prev}'] * 10)}]\n"
+            for prev, key in zip("abcde", "bcdef", strict=True)
+        ),
+        "&a [*a]\n",
+        "tls-san: " + "[" * 10_000 + "\n",
+    ],
+    ids=["alias-bomb", "alias-to-itself", "deep-nesting"],
+)
+async def test_config_get_text_over_the_limits_is_refused(stdout: str) -> None:
+    """Nested aliases or deep nesting in the file end as "not valid YAML", not a full read."""
+    connector = Rke2SshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout=stdout)
+        with pytest.raises(Rke2ConfigReadError) as excinfo:
+            await connector.config_get(_TARGET, {})
+    message = str(excinfo.value)
+    assert message.startswith("the config file /etc/rancher/rke2/config.yaml is not valid YAML")
+    assert excinfo.value.__cause__ is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stdout", ["null\n", "~\n"])
 async def test_config_get_explicit_null_is_not_a_mapping(stdout: str) -> None:
     """A file whose whole content is a YAML null ends the call as an error."""

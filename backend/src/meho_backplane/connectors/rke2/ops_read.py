@@ -72,10 +72,11 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import yaml
 
+from meho_backplane.connectors._shared.bounded_parse import safe_yaml_load
 from meho_backplane.connectors.rke2.ops import SSH_TRANSPORT_NOTE, Rke2Op
 from meho_backplane.operations import register_plain_fields
 
@@ -964,8 +965,9 @@ def _parse_config_yaml(stdout: str, path: str) -> dict[str, Any]:
 
     Text with no YAML document (empty, or only comments) is the empty
     mapping. Every error of the YAML read step -- the reader refusing a byte
-    (a NUL), a parse error or a value that cannot be converted
-    (``token: !!int ...``) -- becomes one message that names the line when the
+    (a NUL), a parse error, a value that cannot be converted
+    (``token: !!int ...``) or text over the kit's limits (nested aliases,
+    deep nesting) -- becomes one message that names the line when the
     parser has one. The parser's own message is never used: it can quote a
     value of the file, and the file can hold the cluster's join token.
     """
@@ -981,16 +983,16 @@ def _parse_config_yaml(stdout: str, path: str) -> dict[str, Any]:
     return parsed
 
 
+#: What :func:`safe_yaml_load` returns for text with no YAML document.
+_NO_DOCUMENT: Final = object()
+
+
 def _load_single_yaml_document(text: str) -> tuple[bool, Any]:
-    """Load *text* with the safe loader: ``(False, None)`` when it holds no document."""
-    loader = yaml.SafeLoader(text)
-    try:
-        node = loader.get_single_node()
-        if node is None:
-            return False, None
-        return True, loader.construct_document(node)
-    finally:
-        loader.dispose()
+    """Load *text* within the kit's limits: ``(False, None)`` when it holds no document."""
+    parsed = safe_yaml_load(text, default=_NO_DOCUMENT)
+    if parsed is _NO_DOCUMENT:
+        return False, None
+    return True, parsed
 
 
 def _yaml_error_line(exc: yaml.YAMLError) -> str:

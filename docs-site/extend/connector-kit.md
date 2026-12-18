@@ -124,8 +124,9 @@ part that starts with an underscore is private by its name too.
 | Requests | `login_request` | Name the requests sent inside it as a login, so they follow a redirect on the same address. See "Logins and redirects" below. Needs kit 1.13 or higher. |
 | Requests | `send_login_request` | Send one login request for a target through the client of `HttpConnector`, named as a login. See "Logins and redirects" below. Needs kit 1.13 or higher. |
 | Input | `safe_yaml_load` | Read one YAML document from a caller or a vendor, like `yaml.safe_load`, with limits on size, nesting, aliases and values. Use it for every YAML text. Needs kit 1.19 or higher. |
-| Input | `read_zip_member_bounded` | Read one file from a ZIP archive held in memory, with limits on archive size, entries, unpacked size and how much the file packs. Use it for every ZIP archive. Needs kit 1.19 or higher. |
-| Input | `YamlLimitError` | The refusal of `safe_yaml_load` when the text is over a limit. It is a `yaml.YAMLError`. Needs kit 1.19 or higher. |
+| Input | `read_zip_member_bounded` | Read one file from a ZIP archive held in memory, with limits on archive size, entries, unpacked size and how much the file packs. It reads only a plain file, stored or packed with deflate. Use it for every ZIP archive. Needs kit 1.19 or higher. |
+| Input | `YamlReadError` | The refusal of `safe_yaml_load` when the text is not valid YAML. It is a `yaml.YAMLError`, and its message names at most the line and column, never the text. Needs kit 1.19 or higher. |
+| Input | `YamlLimitError` | The refusal of `safe_yaml_load` when the text is over a limit. It is a `YamlReadError`. Needs kit 1.19 or higher. |
 | Input | `ZipReadError` | The refusal of `read_zip_member_bounded`: a broken archive, a missing file, or a limit. Needs kit 1.19 or higher. |
 | Audit | `compute_audit_digest_hash` | A hash made with a secret key of MEHO, for a value that lands in an audit or approval row. |
 

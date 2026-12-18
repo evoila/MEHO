@@ -909,19 +909,34 @@ one asks for it in a kit change of its own.
 
 From kit 1.19 the kit has `safe_yaml_load` and `read_zip_member_bounded`
 (`connectors/_shared/bounded_parse.py`), with their errors
-`YamlLimitError` (a `yaml.YAMLError`) and `ZipReadError` (a `ValueError`).
-A connector reads YAML text or a ZIP archive from a caller or a vendor only
-through them. `safe_yaml_load` reads one document like `yaml.safe_load`, and
-refuses text over 1 MiB, nesting deeper than 64 levels, more than 100 aliases,
-and more than 100 000 values once every alias counts as its full copy (a
-"billion laughs" text). `read_zip_member_bounded` reads one member of an
-archive in memory, and refuses an archive over 50 MiB or with more than
-1000 entries, a member that unpacks to more than 10 MiB or to more than 100
-times its packed size (from 64 KiB on), an encrypted member, a broken
-archive, and a name with no member or more than one. Each limit is an input
+`YamlReadError` (a `yaml.YAMLError`), its kind `YamlLimitError`, and
+`ZipReadError` (a `ValueError`). A connector reads YAML text or a ZIP
+archive from a caller or a vendor only through them. `safe_yaml_load`
+reads one document like `yaml.safe_load`, and refuses text over 1 MiB,
+nesting deeper than 64 levels (an alias adds the nesting of its block),
+more than 100 aliases, an alias to a block that holds it, and more than
+100 000 values once every alias counts as its full copy (a "billion
+laughs" text). Every error it raises names at most the line and column:
+PyYAML's own message quotes the bad line, and a value that its tag cannot
+read (`!!int abc`) raises a `ValueError` that quotes the value. The
+`default` input is what text with no document reads as.
+`read_zip_member_bounded` reads one member of an archive in memory, and
+refuses an archive over 50 MiB or with more than 1000 entries, a member
+that unpacks to more than 10 MiB or to more than 100 times its packed size
+(from 64 KiB on), an encrypted member, a folder, a link or a device, a name
+with a `..` part, a leading `/`, a `\` or a NUL, a member packed with a
+method other than stored or deflate, a broken archive, and a name with no
+member or more than one. It counts the entry marks before `zipfile` reads
+the entry list, and unpacks deflate itself with `zlib` and a cap on the
+output: Python's `zipfile` caps only zlib output, so a small LZMA, bzip2
+or Zstandard member can fill memory in one read, and it stops at the size
+the archive states, so a member with a false size and checksum would come
+back cut short. The unpacked data must have exactly the stated size and
+checksum. Its messages never quote a member name. Each limit is an input
 given only by name. The Semgrep rule `meho-connector-unbounded-parse`
 (`.semgrep/rules/meho-bounded-parse.yaml`) flags `yaml.safe_load`,
-`yaml.load`, their `_all` forms and `zipfile` reads in any
+`yaml.load`, `yaml.full_load`, `yaml.unsafe_load`, their `_all` forms,
+`yaml.compose`, a direct `yaml.*Loader(...)` and `zipfile` reads in any
 `meho_backplane/connectors/` folder, so also in a connector package.
 
 For three classes, the kit also promises some of their insides:

@@ -22,13 +22,27 @@ rules:
       exclude:
         # The bounded helpers themselves.
         - "**/meho_backplane/connectors/_shared/bounded_parse.py"
+        # Reviewed: the manifest apply step builds a loader only to compose
+        # nodes. It measures each document with every alias written out,
+        # and refuses one over its limit, before it builds any value.
+        - "/backend/src/meho_backplane/connectors/kubernetes/_apply_manifest.py"
     pattern-either:
       - pattern: yaml.safe_load(...)
       - pattern: yaml.safe_load_all(...)
       - pattern: yaml.load(...)
       - pattern: yaml.load_all(...)
+      - pattern: yaml.full_load(...)
+      - pattern: yaml.full_load_all(...)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.unsafe_load_all(...)
       - pattern: yaml.compose(...)
       - pattern: yaml.compose_all(...)
+      # A loader built directly: yaml.SafeLoader(text), yaml.CLoader(text), ...
+      - patterns:
+          - pattern: yaml.$LOADER(...)
+          - metavariable-regex:
+              metavariable: $LOADER
+              regex: ^\w*Loader$
       - pattern: zipfile.ZipFile(...)
       - pattern: zipfile.Path(...)
       - pattern: shutil.unpack_archive(...)

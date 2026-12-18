@@ -31,6 +31,7 @@ from meho_backplane.auth.principal_block import PrincipalBlockedStepError, check
 from meho_backplane.auth.vault import VaultClientError
 from meho_backplane.connectors._shared.bounded_parse import (
     YamlLimitError,
+    YamlReadError,
     ZipReadError,
     read_zip_member_bounded,
     safe_yaml_load,
@@ -299,6 +300,7 @@ __all__ = [
     "VaultClientError",
     "VaultCredentialsReadError",
     "YamlLimitError",
+    "YamlReadError",
     "ZipReadError",
     "build_http_client",
     "check_before_send",
