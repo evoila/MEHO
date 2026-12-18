@@ -89,8 +89,17 @@ pytestmark = pytest.mark.skipif(
 
 def _render(chart: Path, *args: str) -> list[dict[str, Any]]:
     result = subprocess.run(
-        ["helm", "template", "meho", str(chart), "--namespace", "meho", "--set", "image.tag=test"]
-        + list(args),
+        [
+            "helm",
+            "template",
+            "meho",
+            str(chart),
+            "--namespace",
+            "meho",
+            "--set",
+            "image.tag=test",
+            *args,
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -115,10 +124,7 @@ def _pods(docs: list[dict[str, Any]]) -> dict[str, tuple[bool, dict[str, str]]]:
     its labels."""
     pods = {}
     for doc in docs:
-        if doc["kind"] == "Pod":
-            template = doc
-        else:
-            template = (doc.get("spec") or {}).get("template")
+        template = doc if doc["kind"] == "Pod" else (doc.get("spec") or {}).get("template")
         if not template:
             continue
         spec = template["spec"]
@@ -136,7 +142,9 @@ def _selected_value() -> str:
     return str(value)
 
 
-def _assert_only_meho_image_pods_carry_the_label(pods: dict[str, tuple[bool, dict[str, str]]]):
+def _assert_only_meho_image_pods_carry_the_label(
+    pods: dict[str, tuple[bool, dict[str, str]]],
+) -> None:
     for name, (runs_meho, labels) in pods.items():
         if runs_meho:
             assert labels.get(_LABEL) == _selected_value(), name
