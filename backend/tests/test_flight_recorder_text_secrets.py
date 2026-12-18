@@ -38,6 +38,7 @@ from meho_backplane.flight_recorder import capture
 from meho_backplane.flight_recorder.config import reset_flight_recorder_config_cache_for_testing
 from meho_backplane.redaction.flight_recorder import classify_body_exclusion
 from meho_backplane.redaction.flight_recorder._content import scrub_content
+from meho_backplane.redaction.secret_assignments import hide_secret_assignments
 from meho_backplane.settings import get_settings
 
 _BASE_URL = "https://vendor.example.com"
@@ -48,6 +49,13 @@ _SENTINEL = "Sntl" + "Qx7v" + "Pw93" + "Made"
 _YAML_TEXT = "db:\n  host: db.example.com\n  dbPassword: " + _SENTINEL + "\n  port: 5432\n"
 _XML_TEXT = "<config><user>svc</user><password>" + _SENTINEL + "</password></config>"
 _INI_TEXT = "[database]\nhost = db.example.com\npassword = " + _SENTINEL + "\n"
+
+#: Each text above as the trace keeps it.
+_HIDDEN = {
+    _YAML_TEXT: 'db:\n  host: db.example.com\n  dbPassword: "[REDACTED:param_name]"\n  port: 5432\n',
+    _XML_TEXT: "<config><user>svc</user><password>[REDACTED:param_name]</password></config>",
+    _INI_TEXT: "[database]\nhost = db.example.com\npassword = [REDACTED:param_name]\n",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -77,7 +85,7 @@ def test_scrub_content_hides_a_secret_in_a_text_leaf(text: str) -> None:
     assert _SENTINEL not in repr(scrubbed)
     assert scrubbed["kind"] == "ConfigMap"
     # The rest of the text stays readable for debugging.
-    assert "db.example.com" in scrubbed["data"]["app.conf"] or "svc" in scrubbed["data"]["app.conf"]
+    assert scrubbed["data"]["app.conf"] == _HIDDEN[text]
 
 
 @pytest.mark.parametrize("text", [_YAML_TEXT, _XML_TEXT, _INI_TEXT], ids=["yaml", "xml", "ini"])
@@ -134,6 +142,116 @@ def test_scrub_content_hides_a_secret_in_a_text_twice_the_same() -> None:
 
     assert twice == once
     assert fired is False
+
+
+# --------------------------------------------------------------------------
+# key = value lines (INI, .env)
+# --------------------------------------------------------------------------
+
+_M = "[REDACTED:param_name]"
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        (
+            "[aws]\naws_secret_access_key = " + _SENTINEL + "\n",
+            "[aws]\naws_secret_access_key = " + _M + "\n",
+        ),
+        ("dbPassword = " + _SENTINEL, "dbPassword = " + _M),
+        (
+            "[app]\nsecretToken=" + _SENTINEL + "\nuser=svc",
+            "[app]\nsecretToken=" + _M + "\nuser=svc",
+        ),
+        ("passphrase = " + _SENTINEL, "passphrase = " + _M),
+        ('db_password = "word1 ' + _SENTINEL + ' word2"', "db_password = " + _M),
+        ("db_password = '" + _SENTINEL + "' ; rotate monthly", "db_password = " + _M),
+        ("password = " + _SENTINEL + " # rotate monthly", "password = " + _M),
+        ("password = " + _SENTINEL[:5], "password = " + _M),
+        ("Admin Password = " + _SENTINEL, "Admin Password = " + _M),
+        ("  password\t=\t" + _SENTINEL, "  password\t=\t" + _M),
+        ("# password = " + _SENTINEL + "\nhost = h", "# password = " + _M + "\nhost = h"),
+        ("; token = " + _SENTINEL + "\nhost = h", "; token = " + _M + "\nhost = h"),
+        ("export DB_PASSWORD=" + _SENTINEL + "\necho ok", "export DB_PASSWORD=" + _M + "\necho ok"),
+        (
+            "[s]\r\npassword = " + _SENTINEL + "\r\nuser = u",
+            "[s]\r\npassword = " + _M + "\r\nuser = u",
+        ),
+        (
+            "password =\n    " + _SENTINEL + "\n    more\nhost = h",
+            "password =" + _M + "\nhost = h",
+        ),
+        (
+            "password = first\n  " + _SENTINEL + "\n\nhost = h",
+            "password = " + _M + "\n\nhost = h",
+        ),
+    ],
+    ids=[
+        "aws-key",
+        "camel-case",
+        "no-spaces",
+        "passphrase",
+        "double-quoted-with-spaces",
+        "single-quoted-with-note",
+        "hash-note",
+        "short-value",
+        "key-with-space",
+        "tabs",
+        "hash-comment",
+        "semicolon-comment",
+        "export",
+        "crlf",
+        "value-on-next-lines",
+        "value-goes-on",
+    ],
+)
+def test_scrub_content_hides_a_secret_assignment(text: str, kept: str) -> None:
+    scrubbed, fired = scrub_content({"c.ini": text})
+
+    assert fired is True
+    assert scrubbed == {"c.ini": kept}
+    assert _SENTINEL[:5] not in repr(scrubbed)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "host = db.example.com\nport = 5432",
+        "password =",
+        "password = ",
+        "password = true",
+        "password = null",
+        "password = " + _M,
+        "if password == other",
+        "user=svc password",
+        "=" * 10_000,
+        "a" * 10_000 + " = b",
+    ],
+    ids=[
+        "plain-keys",
+        "empty",
+        "empty-with-space",
+        "true",
+        "null",
+        "already-hidden",
+        "comparison",
+        "secret-word-after-the-equals",
+        "only-equals",
+        "long-key",
+    ],
+)
+def test_scrub_content_keeps_an_assignment_without_a_secret(text: str) -> None:
+    scrubbed, fired = scrub_content({"c.ini": text})
+
+    assert fired is False
+    assert scrubbed == {"c.ini": text}
+
+
+def test_hiding_assignments_is_linear_in_the_text_size() -> None:
+    # Many keys with spaces and no equals sign: each line is read once.
+    text = ("password " * 50 + "\n") * 2_000 + "password = " + _SENTINEL
+
+    assert hide_secret_assignments(text).endswith("password = " + _M)
 
 
 # --------------------------------------------------------------------------
@@ -272,7 +390,12 @@ async def _stored_trace(audit_id: UUID) -> tuple[DispatchTrace, list[DispatchTra
 async def test_text_secrets_do_not_reach_the_stored_trace_of_either_tenant() -> None:
     answer = {
         "name": "app",
-        "files": {"a.yaml": _YAML_TEXT, "b.xml": _XML_TEXT, "c.ini": _INI_TEXT},
+        "files": {
+            "a.yaml": _YAML_TEXT,
+            "b.xml": _XML_TEXT,
+            "c.ini": _INI_TEXT,
+            "d.ini": "[aws]\naws_secret_access_key = " + _SENTINEL[:6] + "\n",
+        },
     }
     first_tenant = await _seed_tenant()
     second_tenant = await _seed_tenant()
@@ -285,4 +408,5 @@ async def test_text_secrets_do_not_reach_the_stored_trace_of_either_tenant() -> 
         assert header.tenant_id == tenant_id
         assert len(spans) == 1
         assert _SENTINEL not in repr(spans[0].attributes)
+        assert _SENTINEL[:6] not in repr(spans[0].attributes)
         assert spans[0].attributes["response_body"]["name"] == "app"
