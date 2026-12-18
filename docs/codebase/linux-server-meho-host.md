@@ -276,6 +276,16 @@ too. Output that is not this JSON gives one red doctor line. See
    into the sed script file, never on `sed`'s command line: every user on
    the machine can read the arguments of a running process, and a form-2
    machine is the customer's server.
+   - A private key in PEM form (`-----BEGIN ... PRIVATE KEY-----`: RSA, EC,
+     OpenSSH, PGP, PKCS#8 and its encrypted form) goes as a whole. A key
+     over many lines becomes one `[removed private key]` line; the text in
+     front of its BEGIN line, such as the time of a log line, stays. A key
+     on one line, as JSON writes it with `\n`, becomes
+     `[removed private key]` in place. Without an END line, as in a log cut
+     off inside a key, the rest of that file goes. These rules run first,
+     so the rule of a Secret's value (which holds only the first line of a
+     key) cannot take away the BEGIN line they look for. A certificate
+     stays: support needs it.
    - The value of any variable whose name holds PASSWORD, TOKEN, SECRET or
      KEY, in any case, written as `NAME=value`, `NAME: value` (with or
      without the space) or as the JSON pair `"name": "value"` (MEHO's own
@@ -1125,8 +1135,8 @@ packages later.
   two one-time files hold no spaces, and their values are removed as a
   whole.
 - **Text the scrub misses.** A secret in a shape the rules do not know is
-  not removed, for example a private key in PEM form or a session cookie.
-  Nothing in the bundle holds one today: Secret data is never read.
+  not removed, for example a session cookie. Nothing in the bundle holds
+  one today: Secret data is never read.
 - **No size limit on the logs.** A pod with a very large log makes a large
   bundle. `kubectl logs --tail` can be added when that happens.
 - **Not root is a `[FAIL]` line, not JSON.** `meho doctor` (#4740) runs

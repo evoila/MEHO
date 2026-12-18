@@ -1904,6 +1904,7 @@
   "tests/test_chart_safe_updates.py": 2.03,
   "tests/test_chart_removed_keys.py": 1.2,
   "tests/test_chart_session_store_values.py": 1.82,
+  "tests/test_chart_meho_image_pod_label.py": 0.7,
   "tests/test_chart_update_strategy_job.py": 1.7,
   "tests/test_chart_vault_addr_optional.py": 0.69,
   "tests/test_check_tested_live_claims.py": 7.82,

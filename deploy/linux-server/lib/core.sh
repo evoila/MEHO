@@ -114,7 +114,8 @@ EOF
 # pod, by the chart's rule that values-single-node.yaml turns on
 # (networkPolicy.ingressControllerEgress). An address inside the two ranges,
 # such as the one of RKE2's flannel.1 interface, is closed by the range
-# already.
+# already. The link-local range stays closed too: in a cloud, the metadata
+# service on 169.254.169.254 hands out the login data of the machine.
 render_egress_values() {
     local pod_range=$1 service_range=$2 addresses=$3 address
     cat <<EOF
@@ -126,6 +127,7 @@ networkPolicy:
             except:
               - "${pod_range}"
               - "${service_range}"
+              - "169.254.0.0/16"
 EOF
     while IFS= read -r address; do
         [[ -n $address ]] || continue
@@ -135,14 +137,27 @@ EOF
     done <<<"$addresses"
 }
 
+# dhcp_addresses: the addresses of this machine that come from DHCP, one
+# per line. ip marks them "dynamic": their lease runs out, and the next one
+# may give another address.
+dhcp_addresses() {
+    ip -4 -o addr show scope global |
+        awk '/ dynamic / { split($4, part, "/"); print part[1] }' | sort -u
+}
+
 # write_place_values <hostname> <tenant id> <admin user>
 # <pod range> <service range> <target networks>: render_place_values with
-# the addresses of this machine, into the file for root only.
+# the addresses of this machine, into the file for root only. The rule
+# holds the addresses of now, so a DHCP address gets a warning: a new one
+# from DHCP would be open to MEHO until install.sh runs again.
 write_place_values() {
-    local addresses
+    local addresses dhcp
     addresses=$(machine_addresses) || addresses=""
     [[ -n $addresses ]] ||
         warn "No IPv4 address of this machine was found, so the network rule of MEHO cannot keep the ports of this machine closed to MEHO. MEHO still reaches the systems it manages."
+    dhcp=$(dhcp_addresses) || dhcp=""
+    [[ -z $dhcp ]] ||
+        warn "This machine has ${dhcp//$'\n'/, } from DHCP. The network rule of MEHO keeps the ports of this machine closed only on its addresses of now, so a new address from DHCP would be open to MEHO. Give this machine a fixed address or a DHCP reservation. After an address change, run install.sh again from the download folder: it writes the rule with the new address."
     render_place_values "$@" "$addresses" | write_root_file "$MEHO_PLACE_VALUES" 0600
     ok "wrote the answers of this place to $MEHO_PLACE_VALUES"
 }
