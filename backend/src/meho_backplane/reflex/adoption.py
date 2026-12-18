@@ -138,12 +138,12 @@ References
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal, NamedTuple
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.broadcast.events import classify_op
@@ -173,6 +173,7 @@ __all__ = [
     "CALL_OPERATION_TOOL",
     "DEFAULT_SINCE",
     "DISPATCH_METHOD",
+    "MAX_WINDOW",
     "MCP_TOOL_PATH_PREFIX",
     "OLD_BROADCAST_RECENT_TOOL",
     "SUCCESS_STATUS",
@@ -224,6 +225,11 @@ SUCCESS_STATUS: Final[int] = 200
 #: signal, so the default is a short week rather than #444's 30-day
 #: retire-threshold window.
 DEFAULT_SINCE: Final[str] = "7d"
+
+#: The widest window one report may cover. Each fetch loads every matching
+#: row of the window into memory, so an unbounded ``since`` (``9999d``) would
+#: read the whole table. A wider window is refused, never cut short.
+MAX_WINDOW: Final[timedelta] = timedelta(days=90)
 
 #: The two surfaces the report is split by.
 _SURFACES: Final[tuple[Literal["agent", "cli_rest"], ...]] = ("agent", "cli_rest")
@@ -410,19 +416,19 @@ async def _fetch_announce_first_seen(
     can still cover an in-window op. Rows without a ``run_id`` cannot be
     session-correlated and are skipped.
     """
-    stmt = select(
-        AgentAnnouncement.run_id,
-        AgentAnnouncement.created_at,
-    ).where(AgentAnnouncement.created_at <= until)
+    # The database keeps the earliest time per session, so one row per
+    # session comes back, not every announcement ever made.
+    stmt = (
+        select(AgentAnnouncement.run_id, func.min(AgentAnnouncement.created_at))
+        .where(AgentAnnouncement.created_at <= until)
+        .where(AgentAnnouncement.run_id.is_not(None))
+        .group_by(AgentAnnouncement.run_id)
+    )
     if tenant_id is not None:
         stmt = stmt.where(AgentAnnouncement.tenant_id == tenant_id)
-
     first_seen: dict[UUID, datetime] = {}
-    for run_id, created_at in (await session.execute(stmt)).all():
-        if run_id is None:
-            continue
-        current = first_seen.get(run_id)
-        if current is None or created_at < current:
+    for run_id, created_at in (await session.execute(stmt)).tuples():
+        if run_id is not None:
             first_seen[run_id] = created_at
     return first_seen
 
