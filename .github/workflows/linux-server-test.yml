@@ -89,6 +89,9 @@ on:
       - 'backend/src/meho_backplane/policy/approvals_part.py'
       - 'backend/src/meho_backplane/policy/approve_rule.py'
       - 'docs/acceptance/policy-plan-e2e.md'
+      - 'scripts/acceptance/live_security_check.py'
+      - 'scripts/tests/test_live_security_check.py'
+      - 'docs/acceptance/live-security-check.md'
   workflow_dispatch:
 
 permissions:
@@ -119,6 +122,9 @@ jobs:
 
       - name: Run the tests of the CI tool scripts
         run: python -m unittest discover -s scripts/tests -p 'test_ci_tool_scripts.py' -v
+
+      - name: Run the tests of the live security check
+        run: python -m unittest discover -s scripts/tests -p 'test_live_security_check.py' -v
 
       - name: Install shellcheck
         # Pinned version and checksum. The checksum is the sha256 digest that
