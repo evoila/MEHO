@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/evoila/meho/cli/internal/output"
 )
 
 // ResultHandleID returns the handle_id of a result handle, or "" when there is none.
@@ -29,6 +31,7 @@ func ResultHandleID(raw json.RawMessage) string {
 // complete or not set.
 func WriteResultHandle(w io.Writer, handle json.RawMessage, delivery *string) {
 	if id := ResultHandleID(handle); id != "" {
+		id = output.SafeText(id)
 		fmt.Fprintf(w, "result handle: %s\n", id)
 		fmt.Fprintf(w, "  the result above is reduced; read all of it with: meho operation result-query %s\n", id)
 	}

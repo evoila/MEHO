@@ -1881,9 +1881,11 @@ class HttpConnector(Connector):
         :meth:`_post_json`. The trace gets one entry for each request that
         was sent, with its own method: each followed redirect and the last
         answer. Call it only for the operation's own request, never for a
-        login, so login traffic stays out of the trace. The answer is read
-        under the response-body cap (:func:`_read_capped_json_response`) and
-        returned as it is; the caller checks its status.
+        login, so login traffic stays out of the trace. The answer is
+        returned as it is; the caller checks its status. The body is read
+        with the same byte cap and the same one-coding rule as
+        :meth:`_post_json`, so an answer over the cap raises
+        :exc:`ResponseTooLargeError` before it is all in memory.
         """
         body = json if json is not None else data
         with flight_recorder_capture.request_body_values(body, path):

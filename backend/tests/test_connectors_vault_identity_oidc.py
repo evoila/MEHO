@@ -70,7 +70,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.schemas import Target
 
-from ._vault_fakes import install_fake_client
+from ._vault_fakes import empty_list_404, install_fake_client
 
 _ROLE = "ci-deployer"
 _KEY = "ci-signing"
@@ -274,8 +274,8 @@ async def test_empty_list_is_empty_keys(
     op_id: str, monkeypatch: pytest.MonkeyPatch, _registered_ops: None
 ) -> None:
     fake = install_fake_client(monkeypatch)
-    fake.secrets.identity.raise_on_list_oidc_roles = hvac.exceptions.InvalidPath("none")
-    fake.secrets.identity.raise_on_list_oidc_keys = hvac.exceptions.InvalidPath("none")
+    fake.secrets.identity.raise_on_list_oidc_roles = empty_list_404()
+    fake.secrets.identity.raise_on_list_oidc_keys = empty_list_404()
 
     result = await _dispatch_vault(op_id, {})
 

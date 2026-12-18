@@ -526,9 +526,9 @@ func printResultQueryResult(w io.Writer, r *ResultQueryResult) {
 	}
 	end := r.Offset + r.ReturnedRows
 	fmt.Fprintf(w, "%s — rows %d..%d of %d (stored %d), returned %d\n",
-		r.HandleID, r.Offset, end, r.TotalRows, r.StoredRows, r.ReturnedRows)
+		output.SafeText(r.HandleID), r.Offset, end, r.TotalRows, r.StoredRows, r.ReturnedRows)
 	if r.Coverage == "partial" && r.CoverageNote != nil {
-		fmt.Fprintf(w, "  coverage: %s\n", *r.CoverageNote)
+		fmt.Fprintf(w, "  coverage: %s\n", output.SafeText(*r.CoverageNote))
 	}
 	if r.Truncated {
 		if r.Coverage != "" {

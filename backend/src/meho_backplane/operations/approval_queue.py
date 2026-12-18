@@ -4252,18 +4252,23 @@ def asker_agent_name(request: ApprovalRequest) -> str | None:
     Read from the request's own record of who asked
     (:func:`~meho_backplane.operations.secondary_target_policy.request_asker`),
     so a block of the agent's name stops the approved run and its steps.
-    ``None`` for a person, and when the request has no readable record: such
-    a request does not run after an approval (``requester_record_missing``).
-    A card that is not an object holds no record either: the run of such a
-    request ends with an error, and nothing runs.
+    A person's request that a hosted agent asked for in a run the person
+    started gives that agent's name (``principal_act``), so a block of the
+    agent stops it too. ``None`` for a person on their own, and for an agent
+    request with no readable record: such a request does not run after an
+    approval (``requester_record_missing``). A card that is not an object
+    holds no record either: the run of such a request ends with an error,
+    and nothing runs.
     """
-    from meho_backplane.auth.principal_block_agents import agent_name_of_token
+    from meho_backplane.auth.principal_block_agents import agent_name_of_token, is_agent_name
     from meho_backplane.operations.secondary_target_policy import request_asker
 
+    act = request.principal_act if is_agent_name(request.principal_act) else None
     if not isinstance(request.proposed_effect, dict):
-        return None
+        return act
     asker = request_asker(request)
-    return None if asker is None else agent_name_of_token(asker)
+    own = None if asker is None else agent_name_of_token(asker)
+    return own or act
 
 
 async def _shutting_down_result_of(

@@ -686,7 +686,8 @@ raw answer of a call and can be many megabytes; no `AuditEntry` field uses
 it. The query sets `defer(AuditLog.raw_payload, raiseload=True)`, so code
 that reads it on a listed row fails in tests instead of running one more
 query per row. The two console cards of recent operations on a target
-(topology drawer, target page) skip it the same way. The policy replay
+(topology drawer, target page), the session replay (`replay.py`) and the
+loose-row list (`loose_rows.py`) skip it the same way. The policy replay
 (`policy_replay.py`) reads it with its own `SELECT` of one row, and that
 `SELECT` loads it also when the same session listed the row first.
 

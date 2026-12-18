@@ -12,7 +12,8 @@ workflow:
 * ``GET /api/v1/audit/reflex`` — operator's own tenant, default 7-day
   window ending now.
 * ``GET /api/v1/audit/reflex?since=30d`` / ``?since=2026-08-01`` —
-  widen the window (relative ``<N>d`` / ``<N>h`` or ISO-8601 date).
+  widen the window (relative ``<N>d`` / ``<N>h`` or ISO-8601 date), up
+  to 90 days.
 * ``GET /api/v1/audit/reflex?until=1d`` — cap the window's upper bound
   (same grammar; default is now).
 * ``GET /api/v1/audit/reflex?tenant_filter=<uuid>`` — cross-tenant view,
@@ -58,6 +59,7 @@ from meho_backplane.auth.rbac import authorize_tenant_scope, require_role
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.reflex.adoption import (
     DEFAULT_SINCE,
+    MAX_WINDOW,
     ReflexReport,
     SinceValueError,
     compute_reflex_report,
@@ -118,8 +120,11 @@ async def reflex_endpoint(
     ``cross_tenant_requires_platform_admin`` unless the caller holds the
     ``platform_admin`` capability (#1638). *since* / *until* accept
     ``<N>d`` / ``<N>h`` (relative) or an ISO-8601 date; malformed → 400.
-    *until* defaults to now. An empty window is a structured zero report
-    (both surfaces present, ``None`` ratios), not 404.
+    *until* defaults to now. A window that is empty, reversed or wider
+    than :data:`~meho_backplane.reflex.adoption.MAX_WINDOW` (90 days) → 400,
+    so one call never reads an unbounded slice of the table. A window with
+    no rows is a structured zero report (both surfaces present, ``None``
+    ratios), not 404.
     """
     target_tenant = authorize_tenant_scope(operator, tenant_filter)
 
@@ -129,6 +134,13 @@ async def reflex_endpoint(
         until_dt = parse_since(until, now=now) if until is not None else now
     except SinceValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if until_dt <= since_dt:
+        raise HTTPException(status_code=400, detail="until must be later than since")
+    if until_dt - since_dt > MAX_WINDOW:
+        raise HTTPException(
+            status_code=400,
+            detail=f"the window may cover at most {MAX_WINDOW.days} days; narrow since or until",
+        )
 
     _bind_request_audit_context(
         since=since,
