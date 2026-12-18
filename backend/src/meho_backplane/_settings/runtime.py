@@ -364,7 +364,7 @@ class RuntimeSettings(BaseModel):
     # rather than starting a loop with no credentials. ``agent_default_model``
     # is the pinned model id the loop uses when an ``AgentDefinition`` does
     # not override it (full id in config, not a moving ``-latest`` tag).
-    anthropic_api_key: str = ""
+    anthropic_api_key: str = Field(default="", repr=False)
     agent_default_model: str = Field(default="anthropic:claude-sonnet-5-5", min_length=1)
     # #3997 -- output-token limit for each Anthropic agent request. Since
     # pydantic-ai 2.52 an unset ``max_tokens`` means the model's maximum
@@ -417,7 +417,7 @@ class RuntimeSettings(BaseModel):
     # and never touch these settings. Empty defaults are fail-closed: a
     # deploy whose policy never registers an OpenAI-compat backend reads
     # none of these knobs (the bare ``Anthropic``-only path is unchanged).
-    openai_api_key: str = ""
+    openai_api_key: str = Field(default="", repr=False)
     openai_base_url: str = ""
     openai_default_model: str = Field(default="openai:gpt-4o-mini", min_length=1)
     # G11.5-T6 #1080 — pre-execution budget enforcement knobs. The

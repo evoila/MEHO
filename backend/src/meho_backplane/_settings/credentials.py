@@ -266,7 +266,7 @@ class CredentialSettings(BaseModel):
     # k=Ed25519PrivateKey.generate();
     # print(base64.b64encode(k.private_bytes_raw()).decode());
     # print(base64.b64encode(k.public_key().public_bytes_raw()).decode())'``.
-    satellite_write_signing_key: str = ""
+    satellite_write_signing_key: str = Field(default="", repr=False)
     satellite_write_verify_key: str = ""
     # Initiative #2901 (#3190) -- the runner's OWN remote-write capability
     # allowlist (mechanism 2), provisioned at enrollment beside the
@@ -283,11 +283,11 @@ class CredentialSettings(BaseModel):
     ui_session_encryption_key: SecretStr = SecretStr("")
     # Dedicated custody key for encrypted credential-write approval handoffs.
     # Unlike the optional UI key this is required only when such an approval parks.
-    approval_handoff_encryption_key: str = ""
+    approval_handoff_encryption_key: str = Field(default="", repr=False)
     # The key of the params hashes and value fingerprints in audit rows and
     # approval requests (operations/_validate.py). A secret of its own, so a
     # new database password keeps every hash. Empty = made from DATABASE_URL.
-    params_hash_key: str = ""
+    params_hash_key: str = Field(default="", repr=False)
     # The push feature (web_push/) and its key; see the docstring.
     web_push_enabled: bool = False
     web_push_vapid_private_key: str = Field(default="", repr=False)

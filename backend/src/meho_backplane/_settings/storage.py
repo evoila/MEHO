@@ -489,7 +489,7 @@ class StorageSettings(BaseModel):
     #: client connects without auth — the pre-auth default and the local-dev
     #: ``redis://localhost:6379`` path. Applied as the ``password`` kwarg on
     #: :func:`redis.asyncio.from_url` in :mod:`meho_backplane.broadcast.client`.
-    broadcast_redis_password: str | None = Field(default=None)
+    broadcast_redis_password: str | None = Field(default=None, repr=False)
     broadcast_retention_hours: int = Field(default=24, gt=0)
     # Broadcast v2 T2 (#2547) -- durable-announcement retention prune
     # knobs. ``days=0`` is the keep-forever opt-out sentinel;
@@ -514,7 +514,7 @@ class StorageSettings(BaseModel):
     # On by default; with it off no audit read shows ``secret_read_as``.
     audit_secret_read_as: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     result_cache_redis_url: str = Field(default="redis://localhost:6379", min_length=1)
-    result_cache_redis_password: str | None = Field(default=None)
+    result_cache_redis_password: str | None = Field(default=None, repr=False)
     result_cache_writer_enabled: bool = Field(default=False)
     topology_refresh_interval_seconds: int = Field(default=3600, gt=0)
     memory_user_default_ttl_days: int = Field(default=7, ge=1, le=365)

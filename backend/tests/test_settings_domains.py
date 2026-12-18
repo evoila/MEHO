@@ -126,13 +126,33 @@ def test_a_check_across_two_fields_still_runs(monkeypatch: pytest.MonkeyPatch) -
         get_settings()
 
 
+#: Env vars that carry a secret. Each value must stay out of repr and str.
+_SECRET_ENV_VARS = [
+    "KEYCLOAK_ADMIN_CLIENT_SECRET",
+    "VAULT_SCHEDULER_TOKEN",
+    "MAIL_SMTP_PASSWORD",
+    "CORPUS_SERVICE_TOKEN",
+    "SATELLITE_WRITE_SIGNING_KEY",
+    "APPROVAL_HANDOFF_ENCRYPTION_KEY",
+    "PARAMS_HASH_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "BROADCAST_REDIS_PASSWORD",
+    "RESULT_CACHE_REDIS_PASSWORD",
+]
+
+
 @pytest.mark.usefixtures("_env")
-def test_a_made_up_secret_stays_out_of_the_repr(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("env_var", _SECRET_ENV_VARS)
+def test_a_made_up_secret_stays_out_of_the_repr(
+    monkeypatch: pytest.MonkeyPatch, env_var: str
+) -> None:
     secret = "made-up-secret-7f3a9c"
-    monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_SECRET", secret)
-    monkeypatch.setenv("VAULT_SCHEDULER_TOKEN", secret)
-    monkeypatch.setenv("MAIL_SMTP_PASSWORD", secret)
-    monkeypatch.setenv("CORPUS_SERVICE_TOKEN", secret)
+    # The result-cache password is read only when its own URL is set.
+    monkeypatch.setenv("RESULT_CACHE_REDIS_URL", "redis://result-cache:6379")
+    monkeypatch.setenv(env_var, secret)
     settings = get_settings()
+    # The value was read, so a missing secret in repr is not a vacuous pass.
+    assert secret in str(settings.model_dump())
     assert secret not in repr(settings)
     assert secret not in str(settings)
