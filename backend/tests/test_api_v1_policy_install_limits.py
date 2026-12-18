@@ -76,7 +76,6 @@ from meho_backplane.operations.typed_register import (
     register_typed_operation,
 )
 from meho_backplane.policy import service
-from meho_backplane.policy.limits import install_personal_agent_limit
 from meho_backplane.policy.service import NO_CHANGE, POLICY_CHANGED
 from meho_backplane.policy.store import load_classification
 from meho_backplane.settings import get_settings
@@ -219,8 +218,6 @@ async def test_a_stored_limit_is_kept_and_shown(client: TestClient, embedding: A
     assert refused.json()["mistakes"] == []
     async with get_sessionmaker()() as session:
         taxonomy, entries = await load_classification(session, None)
-        off = await install_personal_agent_limit(session, custom_policy=False)
-    assert off == "safe"
     assert [entry.category for entry in entries] == ["network"]
     assert "network" in taxonomy.categories
     assert (await h.stored_install() or {})["limits"] == {"personal_agent_up_to": "dangerous"}

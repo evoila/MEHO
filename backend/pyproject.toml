@@ -177,6 +177,7 @@ dev = [
     # in a checkout import ``meho_connector_kit``. The image builds its
     # wheel next to MEHO's own (Dockerfile, wheelbuilder stage).
     "meho-connector-kit",
+    "hypothesis>=6.100",
 ]
 # Docs-site toolchain (#2670). Lives here — not in a separate docs
 # project — so the pins ride the existing uv.lock + Dependabot `uv`

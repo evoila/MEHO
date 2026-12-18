@@ -19,7 +19,9 @@ Read (operator-or-above; soft role probe for the affordance hints):
 * ``GET /ui/agents`` -- list page or HTMX card-list fragment.
 * ``GET /ui/agents/{name}`` -- detail page or HTMX body fragment.
 
-Write (tenant_admin only; server-side 403 via ``resolve_operator_or_403``):
+Write (a tenant_admin who is a person; server-side 403 via
+``resolve_human_admin_or_403``, so an agent, service or runner login gets
+``human_principal_required``, the same as on REST):
 
 * ``GET  /ui/agents/create`` -- HTMX-loaded create modal.
 * ``POST /ui/agents/create`` -- create submit.
@@ -204,7 +206,7 @@ async def _run_cancel_handler(
 async def _create_modal_handler(
     request: Request,
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``GET /ui/agents/create`` -- HTMX-loaded create modal fragment."""
     del operator  # gate only; render needs no operator-specific context.
@@ -226,7 +228,7 @@ async def _create_submit_handler(
     grant_set: str = Form(default="", alias="starting_grants", max_length=GRANT_SET_MAX),
     grant_targets: list[str] = _grant_targets_form,
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``POST /ui/agents/create`` -- create one agent definition.
 
@@ -254,7 +256,7 @@ async def _edit_modal_handler(
     request: Request,
     name: str,
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``GET /ui/agents/{name}/edit`` -- pre-populated edit modal fragment."""
     del operator  # gate only.
@@ -273,7 +275,7 @@ async def _edit_submit_handler(
     grant_set: str = Form(default="", alias="starting_grants", max_length=GRANT_SET_MAX),
     grant_targets: list[str] = _grant_targets_form,
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``PATCH /ui/agents/{name}`` -- update one agent definition."""
     validate_name(name)
@@ -296,7 +298,7 @@ async def _toggle_handler(
     name: str,
     enabled: bool = Form(default=False),
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``POST /ui/agents/{name}/toggle`` -- enable / disable the agent."""
     validate_name(name)
@@ -307,7 +309,7 @@ async def _delete_modal_handler(
     request: Request,
     name: str,
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``GET /ui/agents/{name}/delete`` -- HTMX-loaded delete-confirm modal."""
     del operator  # gate only.
@@ -318,7 +320,7 @@ async def _delete_modal_handler(
 async def _delete_submit_handler(
     name: str,
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``POST /ui/agents/{name}/delete`` -- delete one agent definition."""
     validate_name(name)

@@ -71,6 +71,8 @@ login).
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 from typing import Final
 
 import structlog
@@ -139,3 +141,12 @@ def ensure_human_mcp_caller(operator: Operator, tool: str, human_path: str) -> N
         f"human_principal_required: {tool} is for people only. A machine login "
         f"(agent, service or runner) cannot call it. {human_path}"
     )
+
+
+def person_only_check(tool: str, human_path: str) -> Callable[[Operator], None]:
+    """Return :func:`ensure_human_mcp_caller` as a ``caller_check`` for *tool*.
+
+    The dispatcher runs a ``caller_check`` before the input check (#5770),
+    so a machine login gets ``human_principal_required`` on the first try.
+    """
+    return partial(ensure_human_mcp_caller, tool=tool, human_path=human_path)

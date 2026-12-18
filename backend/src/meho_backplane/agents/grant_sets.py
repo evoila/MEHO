@@ -61,6 +61,7 @@ from meho_backplane.targets.resolver import (
 )
 
 __all__ = [
+    "AGENT_SETUP_PERSON_ONLY",
     "MAX_STARTING_TARGETS",
     "NOT_CHOSEN",
     "PERSON_ONLY_REMEDIATION",
@@ -169,6 +170,18 @@ PERSON_ONLY_REMEDIATION: Final[str] = (
     "Only a person may pick starting grants that add grants. Send "
     "starting_grants with set='none', or ask a person to create the agent "
     "definition."
+)
+
+
+#: Why a machine login may not create, change or delete an agent
+#: definition or a scheduled trigger. A definition names the agent login
+#: a run uses (``identity_ref``) and a trigger says when it runs, so a
+#: machine login could otherwise start runs as a sibling agent with that
+#: agent's grants. The REST routes and the MCP tools both send this text.
+AGENT_SETUP_PERSON_ONLY: Final[str] = (
+    "Only a person may create, change or delete agent definitions and "
+    "scheduled triggers, because they decide which agent login runs and "
+    "when. Ask a person to do it in the operator console or with the meho CLI."
 )
 
 

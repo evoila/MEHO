@@ -14,7 +14,9 @@ message, and the headers could hold a cookie or a token. These tests pin:
 * a body that is not JSON, JSON without a message, an empty body and a
   failure without an answer (status 0) still give a clear text;
 * a made-up secret in the headers is in no part of the result, and one in
-  the body is redacted.
+  the body is redacted;
+* a preview builder that raises the error gives the same text in the
+  "what else is affected" refusal.
 """
 
 from __future__ import annotations
@@ -30,6 +32,10 @@ from meho_backplane.connectors._shared.k8s_api_error import (
     kubernetes_status_message,
 )
 from meho_backplane.operations._errors import result_connector_error
+from meho_backplane.operations._preview import (
+    blast_radius_missing_reason,
+    preview_failure_reason,
+)
 
 # Made-up secrets, built from parts so the secret scanners do not flag them.
 _COOKIE_SECRET = "made" + "UpSessionCookie" + "0123456789"
@@ -185,3 +191,33 @@ def test_failure_without_an_answer_sets_no_http_status() -> None:
 
 def test_missing_status_and_reason() -> None:
     assert kubernetes_api_error_text(ApiException()) == "HTTP error"
+
+
+def test_preview_builder_error_shows_status_and_message_not_headers() -> None:
+    """A builder that raises the error: the refusal of the park reads like the call error."""
+    reason = preview_failure_reason(_bad_selector_error())
+
+    assert reason == f"ApiException: HTTP 400 Bad Request: {_SELECTOR_MESSAGE}"
+    refusal = blast_radius_missing_reason({"preview_unavailable": True, "preview_error": reason})
+    assert refusal == f"the preview builder failed: {reason}"
+    for text in (reason, refusal):
+        assert "HTTP response headers" not in text
+        assert _COOKIE_SECRET not in text
+        assert _HEADER_TOKEN not in text
+
+
+def test_preview_builder_error_redacts_a_secret_in_the_body() -> None:
+    body = _status_body(message="denied; header was Bearer " + _BODY_SECRET, code=403)
+    exc = ApiException(http_resp=_Answer(403, "Forbidden", body, _large_headers()))
+
+    reason = preview_failure_reason(exc)
+
+    assert reason.startswith("ApiException: HTTP 403 Forbidden: denied;")
+    assert _BODY_SECRET not in reason
+    assert _COOKIE_SECRET not in reason
+
+
+def test_preview_builder_error_without_an_answer() -> None:
+    assert preview_failure_reason(ApiException(status=0, reason="no answer")) == (
+        "ApiException: HTTP 0 no answer"
+    )

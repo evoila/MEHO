@@ -1331,30 +1331,6 @@ async def _apply_zone_change(
         return result, outcome
 
 
-async def _read_zonefile_text(
-    connector: Bind9Connector,
-    target: Any,
-    zonefile_path: str,
-    operator: Operator | None = None,
-) -> str:
-    """Read the current zonefile text via ``cat`` (no sudo needed).
-
-    bind9 zonefiles are world-readable per T2's design. Reuses the
-    same shell-quote pattern T2's ``bind9.zone.read`` uses for
-    path-safety.
-    """
-    quoted_path = "'" + zonefile_path.replace("'", "'\\''") + "'"
-    cmd = f"cat {quoted_path}"
-    # ``cat`` is non-zero on missing-file / permission-denied; a silent
-    # degrade to "" would let the dnspython parser surface the read
-    # failure as a malformed-zonefile error and lose the real root
-    # cause (the file isn't readable). Route through the typed surface
-    # so the dispatcher's connector_error envelope carries the actual
-    # remote exit status + stderr.
-    cat_proc = await connector._run_command(target, cmd, operator=operator)
-    return _require_zero_exit(cat_proc, command=cmd)
-
-
 async def _read_zonefile_text_locked(
     connector: Bind9Connector,
     target: Any,
@@ -1364,9 +1340,11 @@ async def _read_zonefile_text_locked(
 ) -> str:
     """Read the zonefile while holding the server lock that writes take.
 
-    Used by the write ops: a plain ``cat`` (:func:`_read_zonefile_text`)
+    Used by the write ops and the previews of the deletes: a plain ``cat``
     can run while another write has cut the file to zero length, and a
-    change planned on that text would fail or answer ``not_found``.
+    change planned on that text would fail or answer ``not_found``. A plain
+    ``cat`` also runs as the sign-in user, who may not be able to read the
+    zone file at all.
     """
     proc = await read_file_locked(
         connector,

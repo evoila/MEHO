@@ -19,7 +19,8 @@ transport:
 RBAC enforcement happens at two layers: the registry filter
 (``required_role`` hides write tools from ``tools/list`` for non-admins)
 and the dispatcher's call-time re-check. Reads require ``operator``;
-writes require ``tenant_admin``.
+writes require ``tenant_admin`` and a person login: an agent, service or
+runner login gets ``human_principal_required``, the same as on REST.
 
 In-process call into the service
 ================================
@@ -56,11 +57,10 @@ import structlog
 from pydantic import ValidationError
 
 from meho_backplane.agents.grant_sets import (
-    PERSON_ONLY_REMEDIATION,
+    AGENT_SETUP_PERSON_ONLY,
     STARTING_GRANTS_JSON_SCHEMA,
     StartingGrantsError,
     audit_fields,
-    writes_rows,
 )
 from meho_backplane.agents.schemas import (
     AgentDefinitionCreate,
@@ -75,11 +75,12 @@ from meho_backplane.agents.service import (
 )
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.input_refusal import refusal_text
-from meho_backplane.mcp.human_only import ensure_human_mcp_caller
+from meho_backplane.mcp.human_only import ensure_human_mcp_caller, person_only_check
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError
 
 _log = structlog.get_logger(__name__)
+
 
 #: Canonical operation identifiers bound into ``audit_op_id`` per tool.
 #: Same identifiers the REST routes use so a row's op_id is transport-
@@ -235,10 +236,7 @@ async def _create_handler(
         audit_agent_name=payload.name,
         **audit_fields(payload.starting_grants, agent=payload.identity_ref),
     )
-    if writes_rows(payload.starting_grants):
-        ensure_human_mcp_caller(
-            operator, "meho_agents_create with starting_grants", PERSON_ONLY_REMEDIATION
-        )
+    ensure_human_mcp_caller(operator, "meho_agents_create", AGENT_SETUP_PERSON_ONLY)
     service = AgentDefinitionService()
     try:
         entry = await service.create(
@@ -262,7 +260,7 @@ register_mcp_tool(
         surface=ToolSurface.OPERATOR,
         description=(
             "Create an agent definition for the operator's tenant. "
-            "Tenant-admin only. Args: name (slug), "
+            "Tenant-admin only, person login only. Args: name (slug), "
             "identity_ref (must name a registered, non-revoked agent "
             "principal in the operator's tenant -- typically "
             "'agent:<principal-name>'), model_tier (standard|fast|deep), "
@@ -333,6 +331,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=person_only_check("meho_agents_create", AGENT_SETUP_PERSON_ONLY),
     ),
     handler=_create_handler,
 )
@@ -365,10 +364,7 @@ async def _edit_handler(
         structlog.contextvars.bind_contextvars(
             **audit_fields(payload.starting_grants, agent=payload.identity_ref)
         )
-    if writes_rows(payload.starting_grants):
-        ensure_human_mcp_caller(
-            operator, "meho_agents_edit with starting_grants", PERSON_ONLY_REMEDIATION
-        )
+    ensure_human_mcp_caller(operator, "meho_agents_edit", AGENT_SETUP_PERSON_ONLY)
     service = AgentDefinitionService()
     try:
         entry = await service.update(operator.tenant_id, name, payload, updated_by_sub=operator.sub)
@@ -388,7 +384,7 @@ register_mcp_tool(
         surface=ToolSurface.OPERATOR,
         description=(
             "Apply a partial update to an agent definition by name. "
-            "Tenant-admin only. Supply name plus any "
+            "Tenant-admin only, person login only. Supply name plus any "
             "of identity_ref, model_tier, system_prompt, toolset, "
             "turn_budget, output_schema, enabled -- only supplied "
             "fields change. name itself is not renamable. A missing / "
@@ -430,6 +426,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=person_only_check("meho_agents_edit", AGENT_SETUP_PERSON_ONLY),
     ),
     handler=_edit_handler,
 )
@@ -450,6 +447,7 @@ async def _delete_handler(
         audit_op_class="write",
         audit_agent_name=name,
     )
+    ensure_human_mcp_caller(operator, "meho_agents_delete", AGENT_SETUP_PERSON_ONLY)
     service = AgentDefinitionService()
     deleted = await service.delete(operator.tenant_id, name)
     if not deleted:
@@ -464,7 +462,7 @@ register_mcp_tool(
         surface=ToolSurface.OPERATOR,
         description=(
             "Delete an agent definition by name for the operator's "
-            "tenant. Tenant-admin only. Returns "
+            "tenant. Tenant-admin only, person login only. Returns "
             "{removed: true} on success. A missing / cross-tenant name "
             "returns 'agent_not_found' -- existence is not leaked "
             "across tenant boundaries."
@@ -484,6 +482,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=person_only_check("meho_agents_delete", AGENT_SETUP_PERSON_ONLY),
     ),
     handler=_delete_handler,
 )

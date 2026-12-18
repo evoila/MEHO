@@ -18,13 +18,21 @@ import (
 )
 
 // runDecisionText runs `approve` or `reject` against a mocked backplane
-// and returns stdout and stderr. decide answers the POST; the GET after
-// it answers with an approved view.
+// and returns stdout and stderr. decide answers the POST; the GET answers
+// with a pending view before it and an approved view after it.
 func runDecisionText(t *testing.T, decide mockHandler, verb string, jsonOut bool) (string, *bytes.Buffer, error) {
 	t.Helper()
+	sent := false
 	srv := mockBackplane(t, map[string]mockHandler{
-		"POST /api/v1/approvals/" + stubID + "/decide": decide,
+		"POST /api/v1/approvals/" + stubID + "/decide": func(w http.ResponseWriter, r *http.Request) {
+			sent = true
+			decide(w, r)
+		},
 		"GET /api/v1/approvals/" + stubID: func(w http.ResponseWriter, _ *http.Request) {
+			if !sent {
+				writeJSON(t, w, http.StatusOK, newApprovalView(t, "pending", ""))
+				return
+			}
 			writeJSON(t, w, http.StatusOK, newApprovalView(t, "approved", "reviewed"))
 		},
 	})

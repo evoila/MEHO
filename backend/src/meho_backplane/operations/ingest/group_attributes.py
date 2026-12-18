@@ -71,6 +71,7 @@ __all__ = [
     "lock_connector_groups",
     "lock_group",
     "new_delete_decision",
+    "not_confirmable_reason",
     "overlay_names",
     "pack_confirmer",
     "person_marks",
@@ -386,6 +387,24 @@ def hidden_rows_reason(count: int) -> str:
         "so the group cannot be confirmed. "
         "Install the missing package, or remove the import."
     )
+
+
+def not_confirmable_reason(hidden: int, unknown_deletes: int) -> str | None:
+    """Why a group cannot be confirmed "as suggested", in one sentence; ``None`` when it can.
+
+    *hidden* counts its imported operations of a connector package that is
+    not installed; *unknown_deletes* counts its imported operations whose
+    suggestion has no delete answer. The missing package comes first, like
+    the refusal of the confirm step.
+    """
+    if hidden:
+        return hidden_rows_reason(hidden)
+    if unknown_deletes:
+        return (
+            "Needs a new import of the API file, or your own answers: MEHO does not "
+            f"know whether {unknown_deletes} operation{'' if unknown_deletes == 1 else 's'} delete."
+        )
+    return None
 
 
 def refuse_hidden_rows(group_key: str, hidden: int) -> None:

@@ -9,7 +9,7 @@ Initiative #1824 (G10.8 Autonomous execution control plane), Task #1826
 ``operator``; writes (create + cancel) are ``tenant_admin``.
 
 Rather than re-derive the JWT round-trip, this module re-exports the
-two dependencies the connectors surface already ships
+three dependencies the connectors surface already ships
 (:mod:`meho_backplane.ui.routes.connectors.operator`):
 
 * :func:`resolve_role_probe` -- the read-path dependency. Projects the
@@ -24,6 +24,10 @@ two dependencies the connectors surface already ships
   create-trigger + cancel handlers so the create / cancel writes
   re-check the role server-side even when an operator forges the POST
   past the hidden button.
+* :func:`resolve_human_admin_or_403` -- the same lift plus the person
+  check. The create and cancel pages use it: a trigger starts agent runs,
+  so an agent, service or runner login gets 403
+  ``human_principal_required``, the same as on REST.
 
 The single re-export keeps one JWT-lift implementation across the
 console (the connectors module owns it) and one mental model for the
@@ -34,12 +38,14 @@ from __future__ import annotations
 
 from meho_backplane.ui.routes.connectors.operator import (
     OperatorRoleProbe,
+    resolve_human_admin_or_403,
     resolve_operator_or_403,
     resolve_role_probe,
 )
 
 __all__ = [
     "OperatorRoleProbe",
+    "resolve_human_admin_or_403",
     "resolve_operator_or_403",
     "resolve_role_probe",
 ]

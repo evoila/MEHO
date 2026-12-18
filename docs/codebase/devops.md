@@ -3928,9 +3928,47 @@ path. Migration backward-compat (`migration-compat.yml`), dependency
 license scan (`dependency-license-check.yml`), secret scan
 (`secret-scan.yml`), and the SAST stack (`security-scan.yml`) all stay
 in their dedicated workflows. There, the `Semgrep SAST` job sends every
-finding of its four rule packs (error, warning and info) to the GitHub
-Security tab and shows new ones as annotations on pull requests, but it
-fails only on a finding from an error-level rule.
+finding of its four rule packs and the MEHO rules (error, warning and
+info) to the GitHub Security tab and shows new ones as annotations on
+pull requests, but it fails only on a finding from an error-level rule.
+
+### MEHO Semgrep rules (`.semgrep/rules/`)
+
+The `Semgrep SAST` job also runs MEHO's own rules. They check the rules of
+this codebase that the registry packs cannot know. Every rule is error
+level, so a finding fails the required check.
+
+| Rule | Reports |
+|---|---|
+| `meho-shell-command` | `shell=True`, `os.system`, `os.popen`, `asyncio.create_subprocess_shell` |
+| `meho-ssh-command-from-params` | a value from the operation's `params` in an SSH command (`_run_command`) without `shlex.quote`, `int(...)` or a check against a fixed list |
+| `meho-powershell-script-from-params` | a value from `params` in a `pwsh_run` or `encode_pwsh_command` script without `ps_single_quote`, `int(...)` or a check against a fixed list |
+| `meho-sql-string-built` | SQL text built with an f-string, `+`, `%` or `.format` in `text(...)`, `.execute(...)` and the like |
+| `meho-httpx-client-unpinned` | a connector `httpx` client with no `transport=` (use `build_http_client` or a pinned transport) |
+| `meho-tls-verify-off` | `verify=False` or `ssl=False` |
+| `meho-vault-direct-call` | `hvac.Client(...)` or a KV call outside the reviewed Vault files |
+| `meho-yaml-unsafe-load` | a YAML load that is not safe (`yaml.load` without `SafeLoader`, `unsafe_load`, `full_load`) |
+| `meho-xml-stdlib-parse` | XML parsed with the standard library or `lxml` (use `defusedxml`) |
+| `meho-route-without-login` | a route with no signed-in caller or login check in its parameters and no `dependencies=`. A login check counts only as the type (`Operator`), inside `Depends(...)`/`Security(...)`, or as a module-level name such as `_require_operator`; a plain `verify_tls: bool` or `is_admin: bool` does not |
+
+The taint rules (`params` into a command or script) treat a call to a
+helper as safe, so a helper that builds and quotes the text is trusted.
+Only string building (f-string, `+`, `.format`, `.join`) carries a value
+through.
+
+Each rule has a fixture file in `.semgrep/rules/tests/` with the same
+name: `# ruleid:` marks a line the rule must report, `# ok:` a line it
+must not. The step "Test the MEHO rules" runs
+`semgrep --test --config .semgrep/rules .semgrep/rules/tests`. Run the same
+command, and `semgrep scan --config .semgrep/rules --error .`, before you
+change a rule. Default Semgrep scans skip folders named `tests`, so the
+registry packs never read the fixtures.
+
+A reviewed exception goes in the rule, with the reason in a comment: a
+file in `paths.exclude` (the SQL, HTTP client, Vault and YAML rules) or a
+handler name and route path in the public-route list of
+`meho-route-without-login`. Do not use `# nosemgrep`: the reason then
+sits far from the rule, and some registry rules do not honour it.
 
 ### Secret scan (`secret-scan.yml`)
 
@@ -4284,6 +4322,7 @@ their isolation posture:
 | `readme-version-check.yml` | yes (inline shell over PR content) | **route** (#6325); no merge-queue trigger (#6350) |
 | `plugin-version-check.yml` | yes (runs `check_plugin_version.py`) | **route** (#6325) for pull requests; the merge-queue run uses a hosted runner (#6350) |
 | `linux-server-test.yml` | yes (shellcheck, and the unit tests run `deploy/linux-server/install.sh` against stub commands) | **route**: fork PR → disposable GitHub-hosted runner |
+| `k8s-policies.yml` | yes (runs `scripts/ci/check_k8s_policies.sh`: kubeconform, `kyverno test`, the Policy Controller tester and `falco -V` over `deploy/k8s-policies/`) | **hosted runner** for every event; path-scoped and advisory; reads no secret. See [k8s-policy-bundle.md](k8s-policy-bundle.md) |
 | `secret-scan.yml` | yes (`docker run` TruffleHog and a second scanner binary over PR content) | **hosted runner** for pull requests; both scanner jobs are skipped in the merge queue (#6350) |
 | `security-scan.yml` | yes (Semgrep over PR content) | **fork guard** on the Semgrep job (skip on fork PR — the job pulls its scan image from the internal image proxy, which a GitHub-hosted runner cannot reach; the required context still runs on `merge_group` + `push`); the `python-deps` job runs on GitHub-hosted `ubuntu-latest` for pull requests, is skipped in the merge queue (#6350), and only reads `backend/uv.lock` |
 | `private-names-check.yml` | yes (runs `scripts/ci/check_private_names.py` from the checkout of the pull request over its added lines) | **hosted runner** for every event, also the merge queue; a fork pull request gets no secrets, so the job prints a note and skips the checkout |

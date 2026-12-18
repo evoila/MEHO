@@ -16,8 +16,10 @@
   up to date. Each tick box sends ``<check value>:<group key>``. A group with
   an operation whose suggestion has no delete answer, or with an imported
   operation of a connector package that is not installed, has no tick box:
-  its row says why (``WaitingGroup.why_not_confirmable``), and a line above
-  the table counts such groups. The section loads
+  its row has a short badge, with the full reason as its tooltip
+  (``WaitingGroup.why_not_confirmable``), and one banner above the table
+  counts such groups and says once what each badge means. The confirm
+  button shows only while at least one row can be ticked. The section loads
   again after a single group is confirmed (``meho:review-group-confirmed``).
 
   One more line, at the end, holds the imported operations of the connector
@@ -81,11 +83,37 @@
       A call of an imported operation in these groups, or in no group, waits
       for a person. The counts show what "as suggested" stores.
     </p>
-    {% if unconfirmable %}
-      <p class="text-xs text-warning mt-1" data-bulk-unconfirmable>
-        {{ unconfirmable }} group{{ "" if unconfirmable == 1 else "s" }}
-        cannot be confirmed in one step; the row of each says why.
-      </p>
+    {%- set missing_package = waiting | selectattr("hidden_op_count") | list -%}
+    {%- set ungrouped_blocked = ungrouped and not ungrouped.confirmable -%}
+    {%- set any_confirmable = (waiting | selectattr("confirmable") | list) or (ungrouped and ungrouped.confirmable) -%}
+    {% if unconfirmable or ungrouped_blocked %}
+      <div role="note" class="alert alert-warning mt-2 items-start py-2 text-xs" data-bulk-unconfirmable>
+        <div>
+          <p class="font-semibold">
+            {% if unconfirmable %}
+              {{ unconfirmable }} group{{ "" if unconfirmable == 1 else "s" }}
+              cannot be confirmed in one step{% if ungrouped_blocked %}, nor the operations in no group{% endif %}.
+            {% else %}
+              The operations in no group cannot be confirmed in one step.
+            {% endif %}
+          </p>
+          {% if unconfirmable > missing_package | length or ungrouped_blocked %}
+            <p data-bulk-why-new-import>
+              <span class="badge badge-outline badge-xs">needs a new import</span>
+              MEHO does not know whether some operations delete, because they were
+              imported before MEHO stored that answer. Import the API file again, or
+              open the group and give your own answers.
+            </p>
+          {% endif %}
+          {% if missing_package %}
+            <p data-bulk-why-missing-package>
+              <span class="badge badge-outline badge-xs">missing package</span>
+              Some operations belong to a connector package that is not installed.
+              Install the missing package, or remove the import.
+            </p>
+          {% endif %}
+        </div>
+      </div>
     {% endif %}
     <form
       class="mt-2"
@@ -107,8 +135,8 @@
                          aria-label="Select all groups" data-bulk-select-all>
                 </th>
               {% endif %}
-              <th>Group</th>
-              <th class="text-right">Operations</th>
+              <th class="min-w-48">Group</th>
+              <th class="text-right">Imported operations</th>
               <th class="text-right">Switched on</th>
               <th class="text-right">Read</th>
               <th class="text-right">Change</th>
@@ -131,12 +159,18 @@
                     {% endif %}
                   </td>
                 {% endif %}
-                <td>
-                  {{ group.name }}
-                  <span class="font-mono text-subtle">{{ group.group_key }}</span>
+                <td class="min-w-48">
+                  <span class="font-medium">{{ group.name }}</span>
+                  <span class="block font-mono text-subtle">{{ group.group_key }}</span>
                   {% if not group.confirmable %}
-                    <span class="block text-xs text-warning" data-not-confirmable>
-                      {{ group.why_not_confirmable }}
+                    <span class="badge badge-warning badge-xs whitespace-nowrap"
+                          title="{{ group.why_not_confirmable }}" data-not-confirmable>
+                      {% if group.hidden_op_count %}
+                        {{ group.hidden_op_count }} from a missing package
+                      {% else %}
+                        {{ group.unknown_deletes | length }} need{{ "s" if group.unknown_deletes | length == 1 else "" }} a new import
+                      {% endif %}
+                      <span class="sr-only">: {{ group.why_not_confirmable }}</span>
                     </span>
                   {% endif %}
                 </td>
@@ -162,7 +196,7 @@
                     {% endif %}
                   </td>
                 {% endif %}
-                <td>
+                <td class="min-w-48">
                   {% with label="Operations in no group" %}
                     {% include "connectors/_review_ungrouped_details.html" %}
                   {% endwith %}
@@ -171,8 +205,10 @@
                     Leaves {{ ungrouped.kept_op_count }} operation{{ "" if ungrouped.kept_op_count == 1 else "s" }} as {{ "it is" if ungrouped.kept_op_count == 1 else "they are" }}.
                   </span>
                   {% if not ungrouped.confirmable %}
-                    <span class="block text-xs text-warning" data-not-confirmable>
-                      {{ ungrouped.why_not_confirmable }}
+                    <span class="badge badge-warning badge-xs whitespace-nowrap"
+                          title="{{ ungrouped.why_not_confirmable }}" data-not-confirmable>
+                      {{ ungrouped.unknown_deletes | length }} need{{ "s" if ungrouped.unknown_deletes | length == 1 else "" }} a new import
+                      <span class="sr-only">: {{ ungrouped.why_not_confirmable }}</span>
                     </span>
                   {% endif %}
                 </td>
@@ -188,7 +224,7 @@
           </tbody>
         </table>
       </div>
-      {% if can_confirm %}
+      {% if can_confirm and any_confirmable %}
         <button type="submit" class="btn btn-xs btn-primary mt-2" disabled
                 data-bulk-confirm-button>
           Confirm 0 groups (0 operations) as suggested
