@@ -1368,6 +1368,7 @@
   "tests/test_published_tool_schema_shape.py": 0.4,
   "tests/test_read_docs_route.py": 2.46,
   "tests/test_read_only_profile_declared_change.py": 3.84,
+  "tests/test_read_scope_under_a_cover.py": 105.0,
   "tests/test_reader_change_by_params.py": 10.59,
   "tests/test_reader_change_by_params_console.py": 58.81,
   "tests/test_reader_change_controls.py": 15.25,

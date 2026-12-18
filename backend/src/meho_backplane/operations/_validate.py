@@ -664,8 +664,10 @@ def waits_only_for_token_call(operator: Operator, descriptor: EndpointDescriptor
 async def _service_read_scope_denial(*, operator: Operator, target: Any) -> str | None:
     """The #4992 read-scope refusal for a service principal, or ``None``.
 
-    Runs only for a call that would otherwise run at once. A person can
-    limit a service principal's reads to named targets; a call on a
+    Runs for a call that would otherwise run at once, also for a read that
+    a standing grant or a run approval covers
+    (:func:`~meho_backplane.operations.decide_call._read_scope_refusal`).
+    A person can limit a service principal's reads to named targets; a call on a
     target outside that list (or without a target, when the scope has no
     "no target" entry) is denied. A principal without a scope is not
     limited. Reads one row, writes nothing.
