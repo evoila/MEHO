@@ -89,7 +89,7 @@ from collections.abc import Callable, Mapping
 from typing import Annotated, Any
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi import status as http_status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -1166,9 +1166,35 @@ async def _capture_operator_decision(
 # Routes
 # ---------------------------------------------------------------------------
 
+#: The most requests one list call returns, and the page size when the caller
+#: sends no ``limit``, so a single call can never read a tenant's whole
+#: approval history into memory.
+LIST_MAX_LIMIT = 500
 
-@router.get("", response_model=list[ApprovalRequestView])
+#: Response header set to ``true`` when more requests match than this page
+#: holds; the caller reads the next page with ``offset``.
+MORE_RESULTS_HEADER = "X-Meho-More-Results"
+
+
+@router.get(
+    "",
+    response_model=list[ApprovalRequestView],
+    responses={
+        200: {
+            "headers": {
+                MORE_RESULTS_HEADER: {
+                    "description": (
+                        "'true' when more requests match than this page holds; "
+                        "read the next page with offset. Absent on the last page."
+                    ),
+                    "schema": {"type": "string"},
+                }
+            }
+        }
+    },
+)
 async def list_approvals(
+    response: Response,
     status: str = Query(
         default="pending",
         description=(
@@ -1191,8 +1217,11 @@ async def list_approvals(
     limit: int | None = Query(
         default=None,
         ge=1,
-        le=500,
-        description="Return at most this many requests (1..500). Omit for no limit.",
+        le=LIST_MAX_LIMIT,
+        description=(
+            "Return at most this many requests (1..500). Omitted means 500. "
+            "When more match, the X-Meho-More-Results header is 'true'."
+        ),
     ),
     offset: int = Query(
         default=0,
@@ -1231,7 +1260,9 @@ async def list_approvals(
     oldest-first (``created_at ASC``, ties broken on ``id``) so a chain of
     requests under one change ticket reads in the order it was sent
     (#3596). ``limit`` / ``offset`` page through the result; no ``limit``
-    returns every match. ``?outcome_unknown=true`` lists the approved
+    returns the first 500 matches (the cap), and the
+    ``X-Meho-More-Results: true`` header says more requests match than the
+    page holds. ``?outcome_unknown=true`` lists the approved
     requests whose outcome MEHO does not know (#5026), the same list the
     console, the CLI and MCP show; ``status`` is then ignored.
     """
@@ -1240,17 +1271,20 @@ async def list_approvals(
         audit_op_class="read",
         row_is_audit_query=False,
     )
+    # No limit means the cap, never every match.
+    page_limit = LIST_MAX_LIMIT if limit is None else limit
     if outcome_unknown:
         async with get_sessionmaker()() as session:
             unknown_rows = await list_outcome_unknown(
                 session,
                 tenant_id=operator.tenant_id,
                 work_ref=work_ref,
-                limit=limit,
+                limit=page_limit + 1,
                 offset=offset,
                 order=order,
             )
             policy = await load_approve_policy(operator.tenant_id, session)
+        unknown_rows = _cut_page(unknown_rows, page_limit, response)
         return [
             _view(r, right=approve_right(operator, r, policy=policy), operator=operator)
             for r in unknown_rows
@@ -1279,17 +1313,23 @@ async def list_approvals(
         if order == "oldest":
             stmt = stmt.order_by(ApprovalRequest.created_at.asc(), ApprovalRequest.id.asc())
         else:
-            stmt = stmt.order_by(ApprovalRequest.created_at.desc())
-        stmt = stmt.offset(offset)
-        if limit is not None:
-            stmt = stmt.limit(limit)
+            stmt = stmt.order_by(ApprovalRequest.created_at.desc(), ApprovalRequest.id.desc())
+        # One row past the page tells whether more requests match.
+        stmt = stmt.offset(offset).limit(page_limit + 1)
         result = await session.execute(stmt)
-        rows = list(result.scalars().all())
+        rows = _cut_page(list(result.scalars().all()), page_limit, response)
         policy = await load_approve_policy(operator.tenant_id, session)
 
     return [
         _view(r, right=approve_right(operator, r, policy=policy), operator=operator) for r in rows
     ]
+
+
+def _cut_page(rows: list[ApprovalRequest], limit: int, response: Response) -> list[ApprovalRequest]:
+    """Return the first *limit* rows; flag the answer when more matched."""
+    if len(rows) > limit:
+        response.headers[MORE_RESULTS_HEADER] = "true"
+    return rows[:limit]
 
 
 @router.get("/{request_id}", response_model=ApprovalRequestView)

@@ -20,7 +20,7 @@ import uuid
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 from meho_backplane.api.v1.approvals import (
     WithdrawRequestBody,
@@ -282,6 +282,7 @@ def _rest_views(operator: Operator, rid: uuid.UUID) -> list[Any]:
     detail = asyncio.run(get_approval_request(rid, operator=operator))
     listed = asyncio.run(
         list_approvals(
+            response=Response(),
             status="pending",
             work_ref=None,
             limit=None,
@@ -376,6 +377,7 @@ def test_second_tenant_rest_reads_none_of_the_card(
     assert caught.value.status_code == 404
     listed = asyncio.run(
         list_approvals(
+            response=Response(),
             status="pending",
             work_ref=None,
             limit=None,

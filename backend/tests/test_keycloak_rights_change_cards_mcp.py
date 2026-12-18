@@ -23,6 +23,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import Response
 from sqlalchemy import update
 
 from meho_backplane.api.v1.approvals import _view, get_approval_request, list_approvals
@@ -262,6 +263,7 @@ def _rest_reads_by_an_agent(rid: uuid.UUID) -> list[dict[str, Any] | None]:
     detail = asyncio.run(get_approval_request(rid, operator=_agent()))
     listed = asyncio.run(
         list_approvals(
+            response=Response(),
             status="pending",
             work_ref=None,
             limit=None,
