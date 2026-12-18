@@ -92,7 +92,12 @@ _KNOWN: frozenset[str] = frozenset(
 
 #: The made-up connector of the tests that build a breaking operation.
 _FAKE = {"product": "guardbox", "version": "1.x", "impl_id": "guardbox"}
-_FAKE_OP = "guardbox.secret.set"
+
+#: The two made-up operations: a credential write and a credential read.
+_FAKE_KINDS = (
+    {"op_id": "guardbox.secret.set", "op_class": "credential_write", "effect": "change"},
+    {"op_id": "guardbox.secret.get", "op_class": "credential_read", "effect": "read"},
+)
 
 
 @dataclass(frozen=True)
@@ -212,6 +217,18 @@ async def test_every_waiting_credential_op_has_a_preview(
     )
 
 
+@pytest.mark.asyncio
+async def test_each_preview_exemption_is_still_there_and_still_has_no_preview(
+    built_in_ops: list[_CredentialOp],
+) -> None:
+    """A stale exemption would let a later op of the same name wait with no preview."""
+    by_id = {op.op_id: op for op in built_in_ops}
+    missing = sorted(_NO_PREVIEW - set(by_id))
+    assert not missing, f"exempt but not a waiting credential operation: {missing}"
+    previewed = sorted(op_id for op_id in _NO_PREVIEW if by_id[op_id].has_preview)
+    assert not previewed, f"exempt but a preview is registered now; remove them: {previewed}"
+
+
 # ---------------------------------------------------------------------------
 # A made-up operation that breaks both rules
 # ---------------------------------------------------------------------------
@@ -222,56 +239,58 @@ async def _fake_handler(target: Any, params: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-@pytest.fixture
-async def fake_credential_write(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[str]:
-    """A ``dangerous`` credential write with all nine facts, no per-call mark and no preview."""
-    monkeypatch.setitem(op_classes._DECLARED, _FAKE_OP, "credential_write")
+@pytest.fixture(params=_FAKE_KINDS, ids=lambda kind: kind["op_class"])
+async def fake_credential_op(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[str]:
+    """A ``dangerous`` credential op with all nine facts, no per-call mark and no preview."""
+    kind = request.param
+    op_id = kind["op_id"]
+    monkeypatch.setitem(op_classes._DECLARED, op_id, kind["op_class"])
     await register_typed_operation(
         **_FAKE,
-        op_id=_FAKE_OP,
+        op_id=op_id,
         handler=_fake_handler,
-        summary="Set a secret on a box.",
-        description="Sets one secret on a made-up product.",
+        summary="Use a secret on a box.",
+        description="Reads or sets one secret on a made-up product.",
         parameter_schema={"type": "object"},
         when_to_use=None,
         safety_level="dangerous",
         requires_approval=True,
         embedding_service=_embedding(),
-        effect="change",
+        effect=kind["effect"],
         deletes=False,
         cannot_be_undone=False,
         runs_caller_code=False,
         turns_off_safeguard=False,
         interrupts_service=False,
-        credential="write",
+        credential="write" if kind["effect"] == "change" else "read",
         changes_rights=False,
         caller_address=False,
     )
-    yield _FAKE_OP
+    yield op_id
     async with get_sessionmaker()() as session:
+        await session.execute(delete(EndpointDescriptor).where(EndpointDescriptor.op_id == op_id))
         await session.execute(
-            delete(EndpointDescriptor).where(EndpointDescriptor.op_id == _FAKE_OP)
-        )
-        await session.execute(
-            delete(OperationPolicyOverride).where(OperationPolicyOverride.op_id == _FAKE_OP)
+            delete(OperationPolicyOverride).where(OperationPolicyOverride.op_id == op_id)
         )
         await session.commit()
 
 
 @pytest.mark.asyncio
-async def test_a_coverable_credential_write_is_flagged(fake_credential_write: str) -> None:
+async def test_a_coverable_credential_op_is_flagged(fake_credential_op: str) -> None:
     ops = await _credential_ops(_TENANT, impl_id=_FAKE["impl_id"])
-    assert [op.op_id for op in ops] == [fake_credential_write]
-    assert _coverable_gaps(ops, _COVERED_BY_LEVEL) == [fake_credential_write]
-    assert _preview_gaps(ops, _NO_PREVIEW) == [fake_credential_write]
+    assert [op.op_id for op in ops] == [fake_credential_op]
+    assert _coverable_gaps(ops, _COVERED_BY_LEVEL) == [fake_credential_op]
+    assert _preview_gaps(ops, _NO_PREVIEW) == [fake_credential_op]
 
 
 @pytest.mark.asyncio
 async def test_the_per_call_mark_and_a_preview_clear_the_flags(
-    fake_credential_write: str, monkeypatch: pytest.MonkeyPatch
+    fake_credential_op: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(op_classes, "_PER_CALL_APPROVAL", {fake_credential_write})
-    monkeypatch.setitem(_PREVIEW_BUILDERS, fake_credential_write, AsyncMock(return_value={}))
+    monkeypatch.setattr(op_classes, "_PER_CALL_APPROVAL", {fake_credential_op})
+    monkeypatch.setitem(_PREVIEW_BUILDERS, fake_credential_op, AsyncMock(return_value={}))
     ops = await _credential_ops(_TENANT, impl_id=_FAKE["impl_id"])
     assert ops[0].refusal is not None
     assert "a person approves each call" in ops[0].refusal
@@ -280,15 +299,15 @@ async def test_the_per_call_mark_and_a_preview_clear_the_flags(
 
 
 @pytest.mark.asyncio
-async def test_a_listed_reason_or_an_exemption_clears_the_flag(fake_credential_write: str) -> None:
+async def test_a_listed_reason_or_an_exemption_clears_the_flag(fake_credential_op: str) -> None:
     ops = await _credential_ops(_TENANT, impl_id=_FAKE["impl_id"])
-    assert _coverable_gaps(ops, {fake_credential_write: "a reason"}) == []
-    assert _preview_gaps(ops, frozenset({fake_credential_write})) == []
+    assert _coverable_gaps(ops, {fake_credential_op: "a reason"}) == []
+    assert _preview_gaps(ops, frozenset({fake_credential_op})) == []
 
 
 @pytest.mark.asyncio
 async def test_one_tenants_raise_does_not_hide_the_gap_of_another(
-    fake_credential_write: str,
+    fake_credential_op: str,
 ) -> None:
     """A tenant that raised the operation to ``destructive`` is refused; the other is not."""
     async with get_sessionmaker()() as session:
@@ -296,7 +315,7 @@ async def test_one_tenants_raise_does_not_hide_the_gap_of_another(
             OperationPolicyOverride(
                 tenant_id=_OTHER_TENANT,
                 **_FAKE,
-                op_id=fake_credential_write,
+                op_id=fake_credential_op,
                 safety_level="destructive",
                 set_by_sub="admin-b",
             )
@@ -309,7 +328,7 @@ async def test_one_tenants_raise_does_not_hide_the_gap_of_another(
     assert _coverable_gaps(other, _COVERED_BY_LEVEL) == []
 
     own = await _credential_ops(_TENANT, impl_id=_FAKE["impl_id"])
-    assert _coverable_gaps(own, _COVERED_BY_LEVEL) == [fake_credential_write]
+    assert _coverable_gaps(own, _COVERED_BY_LEVEL) == [fake_credential_op]
 
 
 def test_an_op_that_runs_at_once_is_not_in_the_sweep() -> None:
