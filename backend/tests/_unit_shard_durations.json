@@ -24,6 +24,7 @@
   "tests/cross/test_broadcast_agent_intent_cutover.py": 16.53,
   "tests/cross/test_broadcast_classifier_coverage.py": 0.46,
   "tests/cross/test_connector_cache_keys_tenant_scoped.py": 3.86,
+  "tests/cross/test_connector_error_secret_hiding.py": 10.0,
   "tests/cross/test_connector_packages.py": 3.95,
   "tests/cross/test_connectors_direct_requests_named.py": 6.39,
   "tests/cross/test_connectors_no_phantom_readback_tool.py": 2.89,

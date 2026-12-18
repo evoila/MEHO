@@ -603,11 +603,10 @@ async def exchange_jwt_for_installation_token(
                 f"(install the App, copy the installation ID from the URL)."
             )
         if resp.status_code >= 400:
-            body_excerpt = _excerpt(resp.text)
             raise GitHubInstallationTokenMintError(
                 f"github_installation_token_mint_failed: "
                 f"POST {api_base_url}{path} returned HTTP "
-                f"{resp.status_code}. Body excerpt: {body_excerpt!r}. "
+                f"{resp.status_code}. GitHub said: {_github_message(resp)!r}. "
                 f"See docs/cross-repo/github-app-credential.md for App "
                 f"permission scoping; common causes are a revoked App "
                 f"private key or a permission-mismatch between the App "
@@ -649,11 +648,11 @@ def _build_installation_token_from_response(
         # Surface it through the same ``github_installation_token_mint_failed``
         # T11 envelope rather than letting ``ValueError`` escape — the
         # caller's failure handling is shape-stable on this code.
-        body_excerpt = _excerpt(resp.text)
+        # The body is left out: a broken answer to this call can hold the token.
         raise GitHubInstallationTokenMintError(
             f"github_installation_token_mint_failed: "
-            f"POST {api_base_url}{path} returned a non-JSON 2xx body. "
-            f"Body excerpt: {body_excerpt!r}. Upstream contract violation.",
+            f"POST {api_base_url}{path} returned a non-JSON 2xx body "
+            f"({len(resp.content)} bytes). Upstream contract violation.",
             status_code=resp.status_code,
         ) from exc
     token_value = payload.get("token") if isinstance(payload, dict) else None
@@ -712,17 +711,23 @@ def _raise_for_rate_limit(resp: httpx.Response) -> None:
     )
 
 
-def _excerpt(body: str, *, limit: int = 200) -> str:
-    """Truncate a response body for safe inclusion in an error message.
+def _github_message(resp: httpx.Response, *, limit: int = 200) -> str | None:
+    """The ``message`` field of GitHub's JSON error answer, cut to *limit* characters.
 
-    GitHub's error bodies are typically small JSON envelopes, but a
-    malformed proxy could return a multi-KB HTML page. Cap at 200 chars
-    to keep the audit row readable; the structured log carries the full
-    response body when needed for forensics.
+    Only this one field goes into the error, never the raw body: a proxy
+    page or a broken answer can hold anything, a secret too. ``None`` when
+    the answer has no such field.
     """
-    if len(body) <= limit:
-        return body
-    return body[:limit] + "...<truncated>"
+    try:
+        payload = resp.json()
+    except (ValueError, httpx.StreamError):
+        return None
+    message = payload.get("message") if isinstance(payload, dict) else None
+    if not isinstance(message, str) or not message:
+        return None
+    if len(message) <= limit:
+        return message
+    return message[:limit] + "...<truncated>"
 
 
 # Re-export :class:`VaultCredentialsReadError` for symmetric error

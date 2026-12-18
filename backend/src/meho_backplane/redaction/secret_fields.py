@@ -36,6 +36,11 @@ broadcast scrub and the approval echo already use.
   that is a secret name looks for the ``value`` member of the same object:
   the two may come in either order, with other members between them
   (:func:`_pair_value_field`).
+* Both know the validation error shape too, ``{"loc": ["body",
+  "password"], "msg": "...", "input": "..."}``: a FastAPI or pydantic API
+  repeats the refused value in ``input``. The ``input`` of an object whose
+  ``loc`` list holds a secret name is hidden, in data and in text, with
+  ``loc`` before or after ``input`` (:func:`_validation_input_field`).
 * A name is checked by what it says, not by how it is written. JSON may
   write a character as an escape (``"\\u0050ASSWORD"`` is ``"PASSWORD"``),
   so each name is decoded before the check (:func:`_decode_name`): the key
@@ -67,6 +72,7 @@ fields inside each text value (``docs/codebase/redaction.md``).
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -389,6 +395,52 @@ def _pair_value_field(
     return None if name is None else field._replace(name=name)
 
 
+def _secret_loc_name(text: str, match: re.Match[str], opener: str, *, escaped: bool) -> str | None:
+    """The first secret name in the ``loc`` list that opens at the end of *match*; else ``None``."""
+    if opener != "[":
+        return None
+    raw = _field_of(text, match, "loc", opener, escaped=escaped).value
+    try:
+        parts = json.loads(json.loads(f'"{raw}"') if escaped else raw)
+    except ValueError:
+        if escaped:
+            return None
+        try:  # Python's form: ['body', 'password']
+            parts = ast.literal_eval(raw)
+        except (ValueError, SyntaxError, MemoryError, RecursionError):
+            return None
+    if not isinstance(parts, list):
+        return None
+    return next((p for p in parts if isinstance(p, str) and _is_secret_name(p)), None)
+
+
+def _validation_input_field(
+    text: str, match: re.Match[str], key: str, opener: str, *, escaped: bool
+) -> QuotedSecretField | None:
+    """The ``input`` of a validation error object whose ``loc`` holds a secret name.
+
+    *match* is the ``loc`` or the ``input`` member (*key* says which); the
+    other member is looked up after it in the same object, as
+    :func:`_pair_value_field` does for a name/value pair. ``None`` when the
+    object is not such an error.
+    """
+    field = _field_of(text, match, key, opener, escaped=escaped)
+    after = _after_field(text, field)
+    if key == "loc":
+        name = _secret_loc_name(text, match, opener, escaped=escaped)
+        if name is None:
+            return None
+        member = _sibling_member(text, after, want="input", stop="loc", escaped=escaped)
+        if member is None:
+            return None
+        return _field_of(text, member, name, member.group("open"), escaped=escaped)
+    member = _sibling_member(text, after, want="loc", stop="input", escaped=escaped)
+    if member is None:
+        return None
+    name = _secret_loc_name(text, member, member.group("open"), escaped=escaped)
+    return None if name is None else field._replace(name=name)
+
+
 def _find_secret_fields(text: str) -> Iterator[QuotedSecretField]:
     """Every secret-named field of *text*, in the order of the keys that find them.
 
@@ -408,6 +460,11 @@ def _find_secret_fields(text: str) -> Iterator[QuotedSecretField]:
             pair_value = _pair_value_field(text, match, name, opener, escaped=escaped)
             if pair_value is not None:
                 yield pair_value
+            continue
+        if name in ("loc", "input"):
+            input_field = _validation_input_field(text, match, name, opener, escaped=escaped)
+            if input_field is not None:
+                yield input_field
             continue
         if not _is_secret_name(name):
             continue
@@ -469,7 +526,8 @@ def scrub_secret_fields(node: Any, *, hide_numbers: bool = False) -> Any:
     A dict entry whose key is a secret name and whose value is a string, a
     dict or a list gets :data:`SECRET_FIELD_MARKER`; so does the ``value``
     of a name/value pair whose ``name`` is a secret name
-    (:func:`~meho_backplane.broadcast.events.is_secret_name_value_pair`).
+    (:func:`~meho_backplane.broadcast.events.is_secret_name_value_pair`),
+    and the ``input`` of a validation error whose ``loc`` holds a secret name.
     With *hide_numbers* a number there is replaced too; booleans and
     ``None`` stay. Every other string goes through
     :func:`scrub_secret_fields_in_text`. Other values stay as they are.
@@ -484,6 +542,7 @@ def _scrub(node: Any, *, hide_numbers: bool, in_snmp: bool) -> Any:
         return scrub_secret_fields_in_text(node)
     if isinstance(node, Mapping):
         hide_pair_value = _is_secret_pair(node)
+        hide_input = _has_secret_loc(node)
         return {
             key: (
                 SECRET_FIELD_MARKER
@@ -491,6 +550,7 @@ def _scrub(node: Any, *, hide_numbers: bool, in_snmp: bool) -> Any:
                     _is_secret_name(str(key))
                     or _is_snmp_community(node, key, in_snmp=in_snmp)
                     or (hide_pair_value and key == "value")
+                    or (hide_input and key == "input")
                 )
                 and _can_hold_secret(value, hide_numbers)
                 else _scrub(
@@ -502,6 +562,14 @@ def _scrub(node: Any, *, hide_numbers: bool, in_snmp: bool) -> Any:
     if isinstance(node, Sequence) and not isinstance(node, (bytes, bytearray)):
         return [_scrub(item, hide_numbers=hide_numbers, in_snmp=in_snmp) for item in node]
     return node
+
+
+def _has_secret_loc(node: Mapping[Any, Any]) -> bool:
+    """True when *node* is a validation error whose ``loc`` list holds a secret name."""
+    loc = node.get("loc")
+    if not isinstance(loc, Sequence) or isinstance(loc, (str, bytes, bytearray)):
+        return False
+    return any(isinstance(part, str) and _is_secret_name(part) for part in loc)
 
 
 def _can_hold_secret(value: Any, hide_numbers: bool) -> bool:

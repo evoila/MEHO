@@ -178,6 +178,18 @@ def robot_form_fields(body: Any) -> dict[str, str | list[str]]:
     return fields
 
 
+def _non_json_text(path: str, resp: httpx.Response) -> str:
+    """The error text for an answer that is not JSON. It leaves the body out.
+
+    Some Robot answers hold a password, so a broken body must not reach the
+    error, the audit row or the log.
+    """
+    return (
+        f"Non-JSON response from {path}: HTTP {resp.status_code}, "
+        f"{len(resp.content)} bytes. The body is left out: it may hold a secret."
+    )
+
+
 class RobotLoginRefusedError(RuntimeError):
     """The Robot Webservice answered 401: it refused the login."""
 
@@ -354,9 +366,7 @@ class HetznerRobotConnector(HttpConnector):
         try:
             return resp.json()
         except ValueError as exc:
-            raise RuntimeError(
-                f"Non-JSON response from {path}: {resp.status_code} {resp.text[:200]}"
-            ) from exc
+            raise RuntimeError(_non_json_text(path, resp)) from exc
 
     async def _post_form(
         self,
@@ -387,9 +397,7 @@ class HetznerRobotConnector(HttpConnector):
         try:
             return resp.json()
         except ValueError as exc:
-            raise RuntimeError(
-                f"Non-JSON response from {path}: {resp.status_code} {resp.text[:200]}"
-            ) from exc
+            raise RuntimeError(_non_json_text(path, resp)) from exc
 
     async def _post_json(
         self,

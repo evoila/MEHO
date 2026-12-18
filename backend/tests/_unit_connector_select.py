@@ -128,6 +128,8 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_op_class_readers.py",
     # Direct requests that are not a read, read from every connector module.
     "tests/cross/test_connectors_direct_requests_named.py",
+    # Error texts that read a raw answer body, read from every connector module.
+    "tests/cross/test_connector_error_secret_hiding.py",
     # Every function in the package that writes an approval decision.
     "tests/cross/test_people_behind_doors_guard.py",
     # Every call in the package that asks the gateway for a run command.
