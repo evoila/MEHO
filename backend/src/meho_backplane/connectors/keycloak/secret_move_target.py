@@ -3,6 +3,7 @@
 
 """The Keycloak target of a ``keycloak:`` side of ``secret.move``, as the approval card shows it.
 
+The same holds for the ``keycloak:`` source of ``secret.handoff.export``.
 When a ``secret.move`` waits for approval, the card names, for each
 ``keycloak:`` side (a user password sink or a client secret source), the
 target the name points to (``target_id``, ``target_name``), how MEHO
@@ -51,7 +52,8 @@ __all__ = [
     "keycloak_target_card",
 ]
 
-_MOVE_OP_ID: Final = "secret.move"
+#: The operations whose approval card names their Keycloak sides.
+_CARD_OP_IDS: Final = ("secret.move", "secret.handoff.export")
 _AGAIN: Final = "Nothing was read or written. Send a new request"
 
 #: The fields of the card that say how MEHO connects to the target, with the
@@ -127,14 +129,24 @@ async def keycloak_side_card(target_name: str, operator: Operator) -> dict[str, 
         return {}
 
 
-def check_approved_keycloak_target(side_name: str, target_name: str, row: TargetORM) -> None:
-    """Refuse an approved ``secret.move`` whose Keycloak target is not the one on its card.
+def _approved_card() -> dict[str, Any] | None:
+    """The approved card of the ``secret.move`` or ``secret.handoff.export`` that runs now."""
+    for op_id in _CARD_OP_IDS:
+        card = approved_preview(op_id)
+        if card is not None:
+            return card
+    return None
 
+
+def check_approved_keycloak_target(side_name: str, target_name: str, row: TargetORM) -> None:
+    """Refuse an approved run whose Keycloak target is not the one on its card.
+
+    The run is a ``secret.move`` or a ``secret.handoff.export``.
     *side_name* is ``"source"`` or ``"sink"``; *target_name* is the name as
     the ref names it; *row* is the target it finds now. No card (an
     ordinary run) checks nothing.
     """
-    card = approved_preview(_MOVE_OP_ID)
+    card = _approved_card()
     if card is None:
         return
     found = card.get(side_name)
