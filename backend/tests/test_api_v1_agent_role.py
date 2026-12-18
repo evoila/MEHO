@@ -253,8 +253,9 @@ async def test_agent_token_is_refused_on_tenant_admin_writes(
     response = await _send(ac, method, path, body, _admin_token(key, principal_kind="agent"))
 
     assert response.status_code == 403, response.text
-    if path.startswith(_PERSON_FIRST_PREFIXES):
-        assert response.json()["detail"].startswith("human_principal_required:")
+    if path.startswith(_PERSON_FIRST_PREFIXES) or path.endswith("/write-allowlist"):
+        # Only a person may do these writes; that check runs before the role check.
+        assert response.json()["detail"].startswith("human_principal_required")
     else:
         assert response.json()["detail"] == "insufficient_role"
 

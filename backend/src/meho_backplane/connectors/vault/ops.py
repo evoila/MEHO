@@ -71,6 +71,7 @@ because the local name would still point at the original object.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import hvac.exceptions
@@ -92,6 +93,7 @@ from meho_backplane.connectors.vault.ops_userpass_lifecycle import (
 )
 from meho_backplane.connectors.vault.target_auth import vault_client_for_target
 from meho_backplane.connectors.vault.tenant_scope import enforce_tenant_scope
+from meho_backplane.operations.effect_sentence import register_effect_sentence
 from meho_backplane.operations.reveal_console_only import REVEAL_OUTSIDE_CONSOLE_TEXT
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.retrieval.embedding import EmbeddingService
@@ -1829,3 +1831,16 @@ async def register_vault_typed_operations(
     # single-registrar-entry discipline as the read group above.
     await register_vault_auth_write_operations(embedding_service=embedding_service)
     await register_vault_userpass_lifecycle_operations(embedding_service=embedding_service)
+
+
+def _kv_read_sentence(params: Mapping[str, Any]) -> str:
+    return (
+        f"MEHO reads the KV secret {params.get('path')!r} on the Vault mount "
+        f"{params.get('mount')!r}. It changes nothing in Vault."
+    )
+
+
+# The approver sees which secret the call reads (the card shows no value).
+register_effect_sentence(
+    "vault.kv.read", _kv_read_sentence, defaults=lambda _params: {"mount": _DEFAULT_KV_MOUNT}
+)

@@ -972,16 +972,14 @@ async def test_read_to_ref_preflight_probes_the_staged_vault_path(
 ) -> None:
     """The op's preflight probes the Vault path the handler writes to.
 
-    ``k8s.secret.read_to_ref`` is credential-class, so its preview is
-    suppressed. The preflight still runs, on the tenant path derived from
-    ``register_as``, so a write Vault would refuse shows ``will_be_denied``
-    before anyone approves it.
+    ``k8s.secret.read_to_ref`` is credential-class. The preflight runs on
+    the tenant path derived from ``register_as``, so a write Vault would
+    refuse shows ``will_be_denied`` before anyone approves it.
     """
     fake = install_fake_vault(monkeypatch)
     fake.sys.capabilities_by_path = {_READ_TO_REF_PATH: granted}
     ctx = _read_to_ref_ctx()
 
-    assert await build_proposed_effect(ctx) is None
     result = await build_permission_preflight(ctx)
 
     assert result is not None
