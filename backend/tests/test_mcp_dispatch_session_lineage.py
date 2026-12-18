@@ -35,6 +35,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AgentPermission, AuditLog
 from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
+from meho_backplane.mcp.session_binding import issue_session_id
 from meho_backplane.operations import register_typed_operation, reset_dispatcher_caches
 from meho_backplane.operations.ingest.boot_stamp import BOOT_STAMP_OPERATOR_SUB
 from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
@@ -221,8 +222,8 @@ async def test_operation_row_carries_the_mcp_session_id(
     mcp_client: tuple[TestClient, dict[str, Operator]],
 ) -> None:
     """A call that ran: the operation row has the tool row's session id, column and payload."""
-    client, _holder = mcp_client
-    session_id = uuid.uuid4()
+    client, holder = mcp_client
+    session_id = issue_session_id(holder["op"])
 
     body = _call_operation(client, _OK_OP, session_id=session_id)
     assert body["result"]["isError"] is False, body
@@ -241,8 +242,8 @@ async def test_failed_operation_row_carries_the_mcp_session_id(
     mcp_client: tuple[TestClient, dict[str, Operator]],
 ) -> None:
     """A call whose handler raised: the ``error`` row has the session id too."""
-    client, _holder = mcp_client
-    session_id = uuid.uuid4()
+    client, holder = mcp_client
+    session_id = issue_session_id(holder["op"])
 
     _call_operation(client, _FAILING_OP, session_id=session_id)
 
@@ -261,7 +262,7 @@ async def test_refused_operation_row_carries_the_mcp_session_id(
     client, holder = mcp_client
     holder["op"] = _agent_operator()
     await _seed_deny_grant(_AGENT_CLIENT_ID)
-    session_id = uuid.uuid4()
+    session_id = issue_session_id(holder["op"])
 
     body = _call_operation(client, _OK_OP, session_id=session_id)
     assert "denied" in str(body), body
@@ -278,8 +279,8 @@ async def test_operation_an_mcp_tool_runs_inside_carries_the_mcp_session_id(
     mcp_client: tuple[TestClient, dict[str, Operator]],
 ) -> None:
     """``meho_status`` reads from Vault through the dispatcher; that row has the session id."""
-    client, _holder = mcp_client
-    session_id = uuid.uuid4()
+    client, holder = mcp_client
+    session_id = issue_session_id(holder["op"])
 
     _call_tool(client, "meho_status", {}, session_id=session_id)
 
@@ -319,9 +320,9 @@ async def test_without_the_header_the_operation_row_has_no_session_id(
 async def test_tool_row_and_operation_row_share_the_request_id(
     mcp_client: tuple[TestClient, dict[str, Operator]],
 ) -> None:
-    client, _holder = mcp_client
+    client, holder = mcp_client
 
-    _call_operation(client, _OK_OP, session_id=uuid.uuid4())
+    _call_operation(client, _OK_OP, session_id=issue_session_id(holder["op"]))
 
     rows = await _audit_rows()
     tool_row = _one(rows, method="MCP", path=_TOOL_ROW_PATH)
@@ -340,8 +341,8 @@ async def test_session_replay_returns_the_operation_rows(
     mcp_client: tuple[TestClient, dict[str, Operator]],
 ) -> None:
     """``meho audit replay <session-id>`` builds on ``replay_session``; it now sees both rows."""
-    client, _holder = mcp_client
-    session_id = uuid.uuid4()
+    client, holder = mcp_client
+    session_id = issue_session_id(holder["op"])
 
     _call_operation(client, _OK_OP, session_id=session_id)
     _call_operation(client, _FAILING_OP, session_id=session_id)
