@@ -2272,9 +2272,11 @@ job such as the image build (#4626, step 3).
 
 Step 3 measured it first: on 2026-11-07, after steps 1 and 2, 172 hosted
 jobs of pull request runs waited a median of 0.9 minutes (90% under 3
-minutes). The pull request image build (`image.yml` `build` job) then
-moved to `ubuntu-latest`. On main and on tags it still runs on
-`meho-runners-ci`, because those runs push and sign the image. GitHub
+minutes). The pull request image build then moved to `ubuntu-latest`. It
+is now its own `image.yml` job, `build-pr`, with a read-only token. On main
+and on tags the `build` job runs on `meho-runners-ci`, because those runs
+push and sign the image; only that job gets `packages: write`,
+`id-token: write` and `security-events: write`. GitHub
 promises only 14 GB of disk on a hosted runner, so the pull request build
 prints `df -h /` right after the build step. On the first hosted run
 (#4626, step 3) the build waited 3 seconds, took 2 minutes 20 seconds
@@ -4334,12 +4336,12 @@ their isolation posture:
 | Workflow | Runs untrusted PR code? | Isolation mechanism |
 | --- | --- | --- |
 | `ci.yml` | yes (build/test/lint) | fork guard on every job that can use an own pool (skip on fork PR). Six jobs run on a fork PR (#4835): `changes`, `python-lint`, `go-lint-test`, `cli-api-snapshot-freshness`, `helm-lint-template` and the fan-in `python-unit-lane`. They use hosted runners on a pull request and read no secret. The fan-in says in its step summary that the unit shards did not run. `CONTRIBUTING.md`, "Pull requests from forks", has the maintainer steps |
-| `image.yml` | yes (Docker build) | fork guard (skip on fork PR) on the `build` job, which runs on GitHub-hosted `ubuntu-latest` for pull requests and on `meho-runners-ci` only for `main` and tag pushes |
+| `image.yml` | yes (Docker build) | fork guard (skip on fork PR) on the `build-pr` job, which runs on GitHub-hosted `ubuntu-latest` with a read-only token; the `build` job (push, sign) is `push`-only and runs on `meho-runners-ci` |
 | `chart.yml` | yes (helm template) | fork guard on the `validate` job, which runs on GitHub-hosted `ubuntu-latest`; publish/verify jobs are `push`-only |
 | `pr-smoke.yml` | yes (`pull_request_target`), but turned off for now: only `workflow_dispatch` (see "Turned off for now") | fork guard + `environment: rke2-ci` + PR-head-SHA checkout + isolated `pr-smoke` cache scope |
 | `migration-compat.yml` | yes (runs `check_migration_compat.py`) | **route**: fork PR → disposable GitHub-hosted runner |
 | `migration-heads.yml` | yes (runs `check_migration_heads.py`) | **hosted runner** for every event, also the merge queue (#6350); the `recheck-open-prs` job is `push`-only, runs on `ubuntu-latest` from a checkout of `main`, and only reads PR migration files (never runs PR code) |
-| `dependency-license-check.yml` | yes (`pip install -e ./backend` runs the build backend) | **route**, all 3 jobs (#6325); the jobs are skipped in the merge queue (#6350) |
+| `dependency-license-check.yml` | yes (`uv sync --locked` runs the build backend; every tool and dependency comes from a lock file or a hash-pinned list) | **route**, all 3 jobs (#6325); the jobs are skipped in the merge queue (#6350) |
 | `readme-version-check.yml` | yes (inline shell over PR content) | **route** (#6325); no merge-queue trigger (#6350) |
 | `plugin-version-check.yml` | yes (runs `check_plugin_version.py`) | **route** (#6325) for pull requests; the merge-queue run uses a hosted runner (#6350) |
 | `advisory-ledger-check.yml` | yes (runs `scripts/release/check_advisory_ledger.py` over the CHANGELOG and the advisory ledger) | **route**; no merge-queue trigger. On a `v*` tag push it also fails a GA tag (v1.0.0 and later) with an *Owed* ledger row; `image.yml` runs the same check on a tag before it builds |

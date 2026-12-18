@@ -34,6 +34,7 @@ because the shim runs on a machine already on the VPN.
 | `server/index.mjs` | The bundle's entry point. A thin stdio launcher that runs the vendored `mcp-remote` in-process (imports its CLI entry — spawns nothing), and presents the pre-registered `meho-mcp` OAuth client. |
 | `../claude-code-plugin/lib/*.mjs` | The login guard and its helper files (the sign-in lock, the renewal rules), shared with the Claude Code plugin. `build.sh` copies them into `server/` in the bundle. See [When the login expires or is not finished](#when-the-login-expires-or-is-not-finished). |
 | `package.json` + `package-lock.json` | Pin `mcp-remote@0.1.39` and its full, integrity-checked dependency tree. `build.sh` runs `npm ci --omit=dev` from the lock to vendor `node_modules` into the bundle. Never committed: `node_modules/`. |
+| `tools/package.json` + `tools/package-lock.json` | Pin the `@anthropic-ai/mcpb` CLI and its full, integrity-checked dependency tree. `build.sh` installs it from the lock with `npm ci --ignore-scripts` into a temporary folder. It never ships in the bundle. |
 | `test/index.test.mjs` | Behavioral suite (`node --test`) for the launcher's in-process invocation contract, the in-process CA injection, and the guards. Runs on every PR (`mcpb-bundle.yml`); not shipped in the bundle. |
 | `test/login-guard.test.mjs` | Tests for the login guard in the bundle: stub tests, plus end-to-end tests with the real pinned `mcp-remote` against a fake MEHO and Keycloak on `127.0.0.1`. Run on every PR (`mcpb-bundle.yml`); not shipped in the bundle. |
 | `build.sh` | Vendors dependencies, then validates + packs the bundle via the pinned `@anthropic-ai/mcpb` CLI. |
@@ -46,7 +47,9 @@ because the shim runs on a machine already on the VPN.
 ```
 
 Requires Node.js / `npm` (`build.sh` runs `npm ci --omit=dev` to vendor
-`mcp-remote`, and `npx` for the pinned `@anthropic-ai/mcpb` CLI) and `jq`.
+`mcp-remote`, and `npm ci` in `tools/` for the pinned `@anthropic-ai/mcpb`
+CLI) and `jq`. To bump the mcpb CLI, change its version in
+`tools/package.json` and run `npm install --package-lock-only` in `tools/`.
 The `@anthropic-ai/mcpb` CLI validates `manifest.json` against the
 MANIFEST 0.3 schema before zipping, so a malformed manifest fails the
 build.
