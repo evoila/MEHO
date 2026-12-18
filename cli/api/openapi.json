@@ -11189,7 +11189,7 @@
           "runner-principals"
         ],
         "summary": "Grant Runner Write Capability",
-        "description": "Grant one ``remote-write`` capability to a runner (#3190).\n\nThe **separate human step** a write capability requires after enrollment:\n``tenant_admin`` only, and never reachable by a runner's own read-only,\nroute-caged token \u2014 so a runner cannot widen its own allowlist (threat T7,\ndecision recommendation 2). Programmatic enrollment grants no write\ncapability at birth; this route is the only path that adds one. The grant\nis bound at issuance (``created_by_sub`` records the operator) and\nidempotent on ``(op_pattern, target_scope)``. 404 when the runner is\nunknown or revoked.",
+        "description": "Grant one ``remote-write`` capability to a runner (#3190).\n\nThe **separate human step** a write capability requires after enrollment:\na person with ``tenant_admin`` only (a service or agent login gets 403\n``human_principal_required``), and never reachable by a runner's own read-only,\nroute-caged token \u2014 so a runner cannot widen its own allowlist (threat T7,\ndecision recommendation 2). Programmatic enrollment grants no write\ncapability at birth; this route is the only path that adds one. The grant\nis bound at issuance (``created_by_sub`` records the operator) and\nidempotent on ``(op_pattern, target_scope)``. 404 when the runner is\nunknown or revoked.",
         "operationId": "grant_runner_write_capability_api_v1_runner_principals__name__write_allowlist_post",
         "parameters": [
           {

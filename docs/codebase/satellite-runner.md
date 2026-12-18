@@ -310,7 +310,8 @@ allowlist — and fail-closed when either is absent.
   **no** rows here: programmatic enrollment can never grant write capability at
   birth. A capability requires the **separate human step**
   `RunnerWriteAllowlistService.grant`, reachable only over the operator-gated
-  route `POST /api/v1/runner-principals/{name}/write-allowlist` (`tenant_admin`).
+  route `POST /api/v1/runner-principals/{name}/write-allowlist` (a person with
+  `tenant_admin`; a service or agent login gets 403 `human_principal_required`).
   A runner's own read-only, route-caged token cannot reach that path, so a
   runner cannot self-widen its allowlist. Read back with the `GET` sibling.
 - **Shared matcher (single source of truth).**
