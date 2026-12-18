@@ -439,10 +439,14 @@ also need a person login: an agent, service or runner login gets 403
 `human_principal_required`, even with `tenant_admin`.
 `may_confirm` is `False` for every machine login, so a machine login
 saves `status: confirmed` as `candidate`.
+`POST /api/v1/kb/import` admits a `kb_import_only` login, or a person
+who is `tenant_admin`; a machine `tenant_admin` gets the same 403.
 A header with a YAML anchor (`&`) or alias (`*`) is refused as a parse
-error, so a small header cannot stand for a huge value.
-Only a `tenant_admin` may set the curation keys
-(`may_set_curation_keys`). For every other caller the service:
+error, so a small header cannot stand for a huge value. A YAML header
+over 64 KiB, nested more than 32 levels, or with more than 2000 values
+is refused too, and so is a JSON header too deep to read.
+Only a person who is `tenant_admin` may set the curation keys
+(`may_set_curation_keys`), on REST and in `add_to_knowledge`. For every other caller the service:
 
 - refuses to overwrite an entry whose `created_by_sub` is missing or
   is another principal (`KbEntryNotOwnedError`; the tool answers with

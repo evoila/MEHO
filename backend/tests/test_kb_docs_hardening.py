@@ -34,10 +34,12 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.kb import KbIngestionResult, KbIngestRootError, KbService
 from meho_backplane.kb.directory_ingest import tenant_ingest_root
 from meho_backplane.kb.file_walker import KbFileParseError, parse_front_matter, walk_kb_directory
+from meho_backplane.kb.page_import import KbImportResult
 from meho_backplane.lesson_header import may_confirm
 from meho_backplane.main import app
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.server import McpPermissionDeniedError
+from meho_backplane.mcp.tools.knowledge import _add_to_knowledge_handler
 from meho_backplane.settings import get_settings
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
@@ -106,6 +108,47 @@ def test_walker_counts_an_alias_bomb_and_keeps_the_other_files(tmp_path: Path) -
     assert [r.slug for r in records] == ["good"]
     assert len(errors) == 1
     assert errors[0].startswith("bomb.md:")
+
+
+def test_deeply_nested_header_is_refused_not_a_crash() -> None:
+    raw = "---\nx: " + "[" * 500 + "]" * 500 + "\n---\nBody.\n"
+    with pytest.raises(KbFileParseError, match="nested more than 32 levels"):
+        parse_front_matter(raw, "deep.md")
+
+
+def test_header_nested_32_levels_still_parses() -> None:
+    # The mapping is level 1, so 31 lists fit under the limit.
+    header, _body = parse_front_matter("---\nx: " + "[" * 31 + "]" * 31 + "\n---\nB\n", "ok.md")
+    assert "x" in header
+
+
+def test_header_with_too_many_values_is_refused() -> None:
+    raw = "---\nx: [" + ", ".join(["1"] * 2500) + "]\n---\nBody.\n"
+    with pytest.raises(KbFileParseError, match="more than 2000 values"):
+        parse_front_matter(raw, "many.md")
+
+
+def test_oversized_header_is_refused() -> None:
+    raw = "---\ntitle: '" + "x" * (65 * 1024) + "'\n---\nBody.\n"
+    with pytest.raises(KbFileParseError, match="larger than 65536 bytes"):
+        parse_front_matter(raw, "big.md")
+
+
+def test_deeply_nested_json_header_is_refused_not_a_crash() -> None:
+    # A JSON header is a `{` line, the fields, and a `}` line.
+    raw = '{\n"x": ' + "[" * 100_000 + "]" * 100_000 + "\n}\nBody.\n"
+    with pytest.raises(KbFileParseError, match=r"front-matter parse error in deep\.md"):
+        parse_front_matter(raw, "deep.md")
+
+
+def test_walker_counts_a_deep_header_and_keeps_the_other_files(tmp_path: Path) -> None:
+    (tmp_path / "deep.md").write_text("---\nx: " + "[" * 500 + "\n---\nB\n", encoding="utf-8")
+    (tmp_path / "good.md").write_text("Plain body.", encoding="utf-8")
+    errors: list[str] = []
+    records = list(walk_kb_directory(tmp_path, errors=errors))
+    assert [r.slug for r in records] == ["good"]
+    assert len(errors) == 1
+    assert errors[0].startswith("deep.md:")
 
 
 # ---------------------------------------------------------------------------
@@ -273,6 +316,126 @@ async def test_corpus_broken_gzip_is_unavailable(monkeypatch: pytest.MonkeyPatch
         await _dial()
 
 
+class _CountingStream(httpx.AsyncByteStream):
+    """Yield *chunks* one by one and count how many were read."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self.chunks = chunks
+        self.read = 0
+
+    async def __aiter__(self) -> Any:
+        for chunk in self.chunks:
+            self.read += 1
+            yield chunk
+
+
+@pytest.mark.asyncio
+async def test_corpus_bomb_in_one_small_chunk_never_decodes_past_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 32 KiB on the wire stands for 32 MiB decoded. Each decode step may give
+    # at most the bytes left under the cap, so the largest piece MEHO holds
+    # is the cap plus one byte.
+    monkeypatch.setattr(corpus_mod, "_MAX_CORPUS_RESPONSE_BYTES", 64 * 1024)
+    bomb = gzip.compress(b"\0" * (32 * 1024 * 1024))
+    assert len(bomb) < 64 * 1024
+    sizes: list[int] = []
+    real = corpus_mod.zlib.decompressobj
+
+    class _Spy:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def decompress(self, data: bytes, max_length: int = 0) -> bytes:
+            assert max_length > 0
+            out = self._inner.decompress(data, max_length)
+            sizes.append(len(out))
+            return out
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(corpus_mod.zlib, "decompressobj", lambda *a: _Spy(real(*a)))
+    _answer_with(monkeypatch, 200, bomb, {"Content-Encoding": "gzip"})
+    with pytest.raises(CorpusUnavailable, match="larger than MEHO accepts"):
+        await _dial()
+    assert max(sizes) <= 64 * 1024 + 1
+
+
+@pytest.mark.asyncio
+async def test_corpus_raw_bytes_over_the_cap_stop_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(corpus_mod, "_MAX_CORPUS_RESPONSE_BYTES", 1024)
+    stream = _CountingStream([b"x" * 600] * 10)
+
+    def _client(timeout: httpx.Timeout) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, stream=stream)),
+            timeout=timeout,
+        )
+
+    monkeypatch.setattr(corpus_mod, "_corpus_client", _client)
+    with pytest.raises(CorpusUnavailable, match="larger than MEHO accepts"):
+        await _dial()
+    assert stream.read == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut", [1, 4, 8])
+async def test_corpus_gzip_without_its_end_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, cut: int
+) -> None:
+    whole = gzip.compress(b'{"chunks": []}')
+    _answer_with(monkeypatch, 200, whole[:-cut], {"Content-Encoding": "gzip"})
+    with pytest.raises(CorpusUnavailable, match="stops before the end"):
+        await _dial()
+
+
+@pytest.mark.asyncio
+async def test_corpus_data_after_the_gzip_end_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = gzip.compress(b'{"chunks": []}') + b"extra"
+    _answer_with(monkeypatch, 200, body, {"Content-Encoding": "gzip"})
+    with pytest.raises(CorpusUnavailable, match="after the end"):
+        await _dial()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", ["deflate", "br", "zstd", "compress"])
+async def test_corpus_answer_with_another_encoding_is_refused(
+    monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    _answer_with(monkeypatch, 200, b"{}", {"Content-Encoding": encoding})
+    with pytest.raises(CorpusUnavailable, match="does not accept"):
+        await _dial()
+
+
+@pytest.mark.asyncio
+async def test_corpus_gzip_split_over_many_chunks_is_decoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = gzip.compress(b'{"chunks": ["a", "b"]}')
+    stream = _CountingStream([body[i : i + 3] for i in range(0, len(body), 3)])
+
+    def _client(timeout: httpx.Timeout) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _r: httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=stream)
+            ),
+            timeout=timeout,
+        )
+
+    monkeypatch.setattr(corpus_mod, "_corpus_client", _client)
+    response = await _dial()
+    assert response.json() == {"chunks": ["a", "b"]}
+    assert "content-encoding" not in response.headers
+
+
+def test_corpus_client_asks_for_gzip_only() -> None:
+    client = corpus_mod._corpus_client(httpx.Timeout(1.0))
+    assert client.headers["accept-encoding"] == "gzip"
+
+
 # ---------------------------------------------------------------------------
 # Knowledge and doc-collection writes need a person
 # ---------------------------------------------------------------------------
@@ -292,14 +455,16 @@ def _call(
     body: dict[str, Any] | None = None,
     kind: str | None = None,
     tenant_id: uuid.UUID = _TENANT_A,
+    role: TenantRole = TenantRole.TENANT_ADMIN,
+    **extra: Any,
 ) -> httpx.Response:
-    claims: dict[str, Any] = {"principal_kind": kind}
+    claims: dict[str, Any] = {"principal_kind": kind, "extra_claims": extra or None}
     if kind == "runner":
         claims["runner_id"] = str(uuid.uuid4())
     token = mint_token(
         _KEY,
         sub=f"{kind or 'person'}-admin",
-        tenant_role=TenantRole.TENANT_ADMIN.value,
+        tenant_role=role.value,
         tenant_id=str(tenant_id),
         **claims,
     )
@@ -429,3 +594,88 @@ def test_person_may_confirm_by_role_or_approver() -> None:
     read_only = _operator(PrincipalKind.USER, TenantRole.READ_ONLY)
     assert may_confirm(read_only) is False
     assert may_confirm(read_only.model_copy(update={"approver": True})) is True
+
+
+# ---------------------------------------------------------------------------
+# Page import and add_to_knowledge: machine tenant_admin gets no person rights
+# ---------------------------------------------------------------------------
+
+_IMPORT_BODY = {
+    "pages": [{"path": "notes/ingress.md", "content": "---\nstatus: confirmed\n---\nB"}]
+}
+
+
+def _import_result() -> KbImportResult:
+    return KbImportResult(
+        dry_run=False,
+        created_count=1,
+        updated_count=0,
+        unchanged_count=0,
+        skipped_count=0,
+        pages=[],
+        conflicts=[],
+    )
+
+
+@pytest.mark.parametrize("kind", _MACHINE_KINDS)
+def test_machine_tenant_admin_may_not_import_pages(client: TestClient, kind: str) -> None:
+    fake = AsyncMock(return_value=_import_result())
+    with patch("meho_backplane.api.v1.kb.import_pages", fake):
+        response = _call(client, "POST", "/api/v1/kb/import", body=_IMPORT_BODY, kind=kind)
+    assert response.status_code == 403, response.text
+    if kind == "service":
+        assert response.json()["detail"].startswith(_DENIED)
+    fake.assert_not_awaited()
+
+
+def test_import_login_and_person_admin_may_import_pages(client: TestClient) -> None:
+    fake = AsyncMock(return_value=_import_result())
+    with patch("meho_backplane.api.v1.kb.import_pages", fake):
+        ci = _call(
+            client,
+            "POST",
+            "/api/v1/kb/import",
+            body=_IMPORT_BODY,
+            kind="service",
+            role=TenantRole.READ_ONLY,
+            kb_import_only=True,
+        )
+        person = _call(client, "POST", "/api/v1/kb/import", body=_IMPORT_BODY, tenant_id=_TENANT_B)
+    assert ci.status_code == 200, ci.text
+    assert person.status_code == 200, person.text
+    assert [c.kwargs["tenant_id"] for c in fake.await_args_list] == [_TENANT_A, _TENANT_B]
+
+
+class _StopError(Exception):
+    pass
+
+
+async def _curation_flags(operator: Operator) -> tuple[bool, bool]:
+    """Run add_to_knowledge as *operator*; return the curation flag of the check and the save."""
+    check = AsyncMock(return_value=None)
+    create = AsyncMock(side_effect=_StopError)
+    with (
+        patch("meho_backplane.mcp.tools.knowledge.check_new_entry", check),
+        patch.object(KbService, "create_entry", create),
+        pytest.raises(_StopError),
+    ):
+        await _add_to_knowledge_handler(
+            operator, {"slug": "ingress-notes", "body": "B", "metadata": {"shared": True}}
+        )
+    return (
+        check.await_args.kwargs["may_set_curation_keys"],
+        create.await_args.kwargs["may_set_curation_keys"],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [PrincipalKind.SERVICE, PrincipalKind.RUNNER, PrincipalKind.AGENT])
+async def test_mcp_machine_tenant_admin_may_not_set_curation_keys(kind: PrincipalKind) -> None:
+    assert await _curation_flags(_operator(kind)) == (False, False)
+
+
+@pytest.mark.asyncio
+async def test_mcp_person_tenant_admin_may_set_curation_keys() -> None:
+    assert await _curation_flags(_operator(PrincipalKind.USER)) == (True, True)
+    operator = _operator(PrincipalKind.USER, TenantRole.OPERATOR)
+    assert await _curation_flags(operator) == (False, False)

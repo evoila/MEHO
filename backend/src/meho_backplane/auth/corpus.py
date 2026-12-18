@@ -86,7 +86,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import AsyncIterator, Mapping
+import zlib
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Final, Literal, get_args
@@ -357,6 +358,8 @@ def _corpus_client(timeout: httpx.Timeout) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         transport=build_pinned_async_transport(_pin_corpus_addresses),
         timeout=timeout,
+        # _read_capped decodes gzip itself and refuses any other encoding.
+        headers={"Accept-Encoding": "gzip"},
     )
 
 
@@ -366,38 +369,12 @@ def _corpus_client(timeout: httpx.Timeout) -> httpx.AsyncClient:
 _MAX_CORPUS_RESPONSE_BYTES: Final[int] = 8 * 1024 * 1024
 
 
-class _CorpusWireCap(httpx.AsyncByteStream):
-    """Count the raw bytes of a corpus answer before httpx decodes them.
+def _gzip_decoder(response: httpx.Response) -> zlib._Decompress | None:
+    """Return a gzip decoder for *response*, or ``None`` for a plain answer.
 
-    A chunk that decodes to no output still counts, so the wire total is
-    bounded even when the decoded loop sees nothing.
-    """
-
-    def __init__(self, inner: httpx.AsyncByteStream) -> None:
-        self._inner = inner
-
-    async def __aiter__(self) -> AsyncIterator[bytes]:
-        total = 0
-        async for chunk in self._inner:
-            total += len(chunk)
-            if total > _MAX_CORPUS_RESPONSE_BYTES:
-                raise CorpusUnavailable("corpus answer is larger than MEHO accepts")
-            yield chunk
-
-    async def aclose(self) -> None:
-        await self._inner.aclose()
-
-
-async def _read_capped(response: httpx.Response) -> httpx.Response:
-    """Read a streamed corpus answer within :data:`_MAX_CORPUS_RESPONSE_BYTES`.
-
-    Refuses an answer that names more than one ``Content-Encoding``
-    (httpx would decode all layers of a chunk in one step, before the size
-    check runs), a declared ``Content-Length`` over the cap, more raw bytes
-    than the cap, or more decoded bytes than the cap (a compression bomb).
-    Each refusal is :class:`CorpusUnavailable`. The returned answer holds
-    the decoded body without the encoding headers, so it is not decoded
-    a second time.
+    MEHO asks the corpus for ``gzip`` only (:func:`_corpus_client`). An
+    answer that names more than one ``Content-Encoding``, or any encoding
+    but ``gzip``, is refused with :class:`CorpusUnavailable`.
     """
     codings = [
         coding.strip().lower()
@@ -406,19 +383,78 @@ async def _read_capped(response: httpx.Response) -> httpx.Response:
     ]
     if len(codings) > 1:
         raise CorpusUnavailable("corpus answer names more than one content encoding")
+    if not codings:
+        return None
+    if codings[0] not in ("gzip", "x-gzip"):
+        raise CorpusUnavailable("corpus answer uses a content encoding MEHO does not accept")
+    return zlib.decompressobj(16 + zlib.MAX_WBITS)
+
+
+async def _read_capped(response: httpx.Response) -> httpx.Response:
+    """Read a streamed corpus answer within :data:`_MAX_CORPUS_RESPONSE_BYTES`.
+
+    Reads the raw bytes from the wire and decodes gzip here, step by step:
+    each step may give at most the bytes left under the cap, so a
+    compression bomb is stopped before it fills memory. Refuses, with
+    :class:`CorpusUnavailable`, an encoding other than one ``gzip``
+    (:func:`_gzip_decoder`), a declared ``Content-Length`` over the cap,
+    more raw or decoded bytes than the cap, broken gzip, data after the
+    end of the gzip stream, and a gzip stream that stops before its end.
+    The returned answer holds the decoded body without the encoding
+    headers, so it is not decoded a second time.
+    """
+    decoder = _gzip_decoder(response)
     declared = response.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > _MAX_CORPUS_RESPONSE_BYTES:
         raise CorpusUnavailable("corpus answer is larger than MEHO accepts")
-    if not isinstance(response.stream, httpx.AsyncByteStream):
-        raise RuntimeError("an async client returned a sync response stream")
-    response.stream = _CorpusWireCap(response.stream)
+    if response.is_stream_consumed:
+        # The transport read and decoded the body already (httpx.MockTransport
+        # does); only the size check is left.
+        if len(response.content) > _MAX_CORPUS_RESPONSE_BYTES:
+            raise CorpusUnavailable("corpus answer is larger than MEHO accepts")
+        return _decoded_response(response, response.content)
     chunks: list[bytes] = []
+    wire = 0
     total = 0
-    async for chunk in response.aiter_bytes():
-        total += len(chunk)
+    async for raw in response.aiter_raw():
+        wire += len(raw)
+        if wire > _MAX_CORPUS_RESPONSE_BYTES:
+            raise CorpusUnavailable("corpus answer is larger than MEHO accepts")
+        if decoder is None:
+            chunks.append(raw)
+        else:
+            total = _gunzip_step(decoder, raw, chunks, total)
+    if decoder is not None and wire and not decoder.eof:
+        raise CorpusUnavailable("corpus answer stops before the end of the gzip stream")
+    return _decoded_response(response, b"".join(chunks))
+
+
+def _gunzip_step(decoder: zlib._Decompress, raw: bytes, chunks: list[bytes], total: int) -> int:
+    """Decode *raw* into *chunks*; return the decoded total so far.
+
+    Each decode call may give at most the bytes left under the cap plus
+    one, so MEHO never holds much more than the cap. Data after the end
+    of the gzip stream, broken gzip and a total over the cap are
+    :class:`CorpusUnavailable`.
+    """
+    data = raw
+    while data:
+        if decoder.eof:
+            raise CorpusUnavailable("corpus answer has data after the end of the gzip stream")
+        try:
+            out = decoder.decompress(data, _MAX_CORPUS_RESPONSE_BYTES - total + 1)
+        except zlib.error as exc:
+            raise CorpusUnavailable("corpus answer is not valid gzip") from exc
+        total += len(out)
         if total > _MAX_CORPUS_RESPONSE_BYTES:
             raise CorpusUnavailable("corpus answer is larger than MEHO accepts")
-        chunks.append(chunk)
+        chunks.append(out)
+        data = decoder.unconsumed_tail or decoder.unused_data
+    return total
+
+
+def _decoded_response(response: httpx.Response, body: bytes) -> httpx.Response:
+    """Return *response* with the decoded *body* and without its encoding headers."""
     headers = response.headers.copy()
     for name in ("content-encoding", "content-length"):
         if name in headers:
@@ -426,7 +462,7 @@ async def _read_capped(response: httpx.Response) -> httpx.Response:
     return httpx.Response(
         status_code=response.status_code,
         headers=headers,
-        content=b"".join(chunks),
+        content=body,
         request=response.request,
     )
 

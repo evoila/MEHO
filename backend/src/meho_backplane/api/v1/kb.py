@@ -765,8 +765,16 @@ async def ingest_kb(
 
 
 def _require_importer(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
-    """Admit a ``tenant_admin`` or a ``kb_import_only`` login; 403 for anyone else."""
-    if operator.kb_import_only or operator.effective_tenant_role is TenantRole.TENANT_ADMIN:
+    """Admit a ``kb_import_only`` login or a person who is ``tenant_admin``; 403 for anyone else.
+
+    A machine login with ``tenant_admin`` but without ``kb_import_only``
+    gets 403 ``human_principal_required``: an import overwrites entries
+    and may save them as ``confirmed``.
+    """
+    if operator.kb_import_only:
+        return operator
+    if operator.effective_tenant_role is TenantRole.TENANT_ADMIN:
+        ensure_human_principal(operator, remediation=KNOWLEDGE_ADMIN_PERSON_ONLY)
         return operator
     structlog.get_logger(__name__).warning(
         "insufficient_role",
@@ -788,7 +796,8 @@ async def import_kb_pages(
     """Import knowledge pages sent in the request into the caller's tenant (#5728).
 
     The tenant wiki's CI job calls this after each merge, with the
-    ``kb_import_only`` login. A ``tenant_admin`` may call it too. Every
+    ``kb_import_only`` login. A person who is ``tenant_admin`` may call it
+    too; a machine login needs ``kb_import_only``. Every
     page gets one row in the answer: ``create``, ``update``,
     ``unchanged`` or ``skip`` with the reason. ``dry_run`` writes
     nothing. The rules are in :mod:`meho_backplane.kb.page_import`.

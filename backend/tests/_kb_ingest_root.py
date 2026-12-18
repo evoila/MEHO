@@ -6,7 +6,7 @@
 Bulk ingest reads only from ``<KB_INGEST_ROOT>/<tenant_id>``. Most ingest
 tests write their files straight into ``KB_INGEST_ROOT`` and make up a
 tenant per test, so they call :func:`use_shared_ingest_root` to keep the
-root check without the tenant folder. ``test_kb_ingest_tenant_root.py``
+root check without the tenant folder. ``test_kb_docs_hardening.py``
 checks the tenant folder itself.
 """
 
