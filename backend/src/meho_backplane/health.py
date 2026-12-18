@@ -31,10 +31,10 @@ operator's single GET answers "which features will work out of the
 box on my deploy?". The block is emitted on both the 200 and 503
 branches and is independent of the probe-registry verdict: a probe
 failure surfaces under ``checks``, a feature gate surfaces under
-``features``, and the two never mask each other. When
-``METRICS_AUTH_TOKEN`` is set, the block is left out unless the caller
-presents the matching bearer token (#3594); the verdict itself is
-always served, so a kubelet readiness probe needs no header.
+``features``, and the two never mask each other. The block is left out
+unless the caller presents the ``METRICS_AUTH_TOKEN`` bearer token, or no
+token is set and ``METRICS_ALLOW_UNAUTHENTICATED`` is on; the verdict
+itself is always served, so a kubelet readiness probe needs no header.
 
 Usage::
 
@@ -545,10 +545,11 @@ async def ready(request: Request) -> JSONResponse:
     caller must not be able to make them run on every call.
     ``features`` is added per call, never cached.
 
-    The body depends on the opt-in ``METRICS_AUTH_TOKEN`` guard (#3499,
-    #3594). When the token is unset, every caller gets the full body. When
-    it is set, only a caller with the matching bearer token gets the
-    ``features`` block; every other caller (for example a kubelet
+    The body depends on the ``METRICS_AUTH_TOKEN`` guard.
+    When the token is unset, no caller gets the ``features`` block unless
+    ``METRICS_ALLOW_UNAUTHENTICATED`` is on. When it is set, only a caller
+    with the matching bearer token gets the ``features`` block; every other
+    caller (for example a kubelet
     readiness probe, which cannot send a header from a Secret) gets just
     ``status`` + ``checks`` with the same 200 / 503 status code. ``/ready``
     never answers 401. See

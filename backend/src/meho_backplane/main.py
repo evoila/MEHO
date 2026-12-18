@@ -1870,10 +1870,11 @@ async def metrics() -> Response:
     the legacy ``text/plain; version=0.0.4`` format that every
     Prometheus scraper understands.
 
-    Guarded by :func:`~meho_backplane.metrics_access.verify_metrics_access`
-    (#3499): open by default, but when ``METRICS_AUTH_TOKEN`` is set the
-    caller must present a matching bearer token or the request is refused
-    401 before any registry content is rendered.
+    Guarded by :func:`~meho_backplane.metrics_access.verify_metrics_access`:
+    the caller must present the ``METRICS_AUTH_TOKEN`` bearer
+    token or the request is refused 401 before any registry content is
+    rendered. With no token set it is refused too, unless
+    ``METRICS_ALLOW_UNAUTHENTICATED`` is on.
     """
     body, content_type = render_metrics()
     return Response(content=body, media_type=content_type)

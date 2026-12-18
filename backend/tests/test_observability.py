@@ -65,12 +65,14 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     default-open short-circuit is reached, so this file — which drives both
     endpoints against the bare production ``app`` — must pin them just like
     every other test file does (see ``tests/conftest.py`` and
-    ``tests/test_metrics_access.py``). ``METRICS_AUTH_TOKEN`` stays unset so
-    the guard is default-open and behaviour is unchanged.
+    ``tests/test_metrics_access.py``). ``METRICS_AUTH_TOKEN`` stays unset and
+    ``METRICS_ALLOW_UNAUTHENTICATED`` is on, so these tests read the
+    endpoints without a token.
     """
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.delenv("METRICS_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("METRICS_ALLOW_UNAUTHENTICATED", "true")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

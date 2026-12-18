@@ -1029,7 +1029,10 @@ each lives inline in
   to such a caller; the verdict and the checks on `/ready`, and `/healthz`,
   stay open, so the probes need no header. The chart's ServiceMonitor sends
   the token by itself. For your own scrape config, read the token from the
-  Secret; for your own token, set `metricsAuth.existingSecret`. See
+  Secret; for your own token, set `metricsAuth.existingSecret`.
+  `metricsAuth.enabled: false` sets `METRICS_ALLOW_UNAUTHENTICATED=true`
+  and opens both; without that setting and without a token, the backplane
+  refuses them to every caller. See
   `docs/codebase/metrics-ready-access.md`.
 - **`webPush.*`** → `WEB_PUSH_ENABLED` and `WEB_PUSH_VAPID_PRIVATE_KEY`.
   Approval notifications in the browser. Off by default (`webPush.enabled:

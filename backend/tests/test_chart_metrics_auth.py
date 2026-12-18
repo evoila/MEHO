@@ -48,6 +48,7 @@ def test_backplane_reads_the_token_by_secret_key_ref() -> None:
     assert env["valueFrom"]["secretKeyRef"] == {"name": "test-metrics-auth", "key": "token"}
     annotations = deployment["spec"]["template"]["metadata"]["annotations"]
     assert "checksum/metrics-auth" in annotations
+    assert "METRICS_ALLOW_UNAUTHENTICATED" not in _backplane_env(deployment)
 
 
 def test_service_monitor_sends_the_token() -> None:
@@ -86,3 +87,17 @@ def test_disabled_renders_no_token() -> None:
     for doc in yaml.safe_load_all(rendered):
         if doc and doc.get("kind") == "ServiceMonitor":
             assert "authorization" not in doc["spec"]["endpoints"][0]
+
+
+def test_disabled_keeps_the_endpoints_open() -> None:
+    # With no token the backplane refuses every caller; the chart opts in so
+    # `metricsAuth.enabled: false` still means open, as values.yaml says.
+    deployment = _render_show_only(
+        "templates/deployment.yaml", "--set", "metricsAuth.enabled=false"
+    )
+    env = _backplane_env(deployment)
+    assert env["METRICS_ALLOW_UNAUTHENTICATED"] == {
+        "name": "METRICS_ALLOW_UNAUTHENTICATED",
+        "value": "true",
+    }
+    assert "METRICS_AUTH_TOKEN" not in env

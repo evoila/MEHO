@@ -69,10 +69,14 @@ def _default_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     Tests that need different values (e.g. the features-block
     behavioural tests below) re-setenv inside their own body — the
     last-write semantics of ``monkeypatch.setenv`` keep that working.
+    ``METRICS_ALLOW_UNAUTHENTICATED`` is on so ``/ready`` shows ``features``
+    without a token; ``tests/test_metrics_access.py`` covers the closed default.
     """
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
+    monkeypatch.delenv("METRICS_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("METRICS_ALLOW_UNAUTHENTICATED", "true")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
