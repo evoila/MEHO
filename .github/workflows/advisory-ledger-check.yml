@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Security advisory ledger check (v1.0 gate 2).
+#
+# `scripts/release/check_advisory_ledger.py` fails when:
+#   - `CHANGELOG.md` has a `### Security` heading without a row in
+#     `docs/security/advisory-ledger.md` (or the other way round),
+#   - a ledger row is malformed or has a disposition that is not admitted, or
+#   - a GA tag (v1.0.0 and later, no -rc) is pushed while a row still reads
+#     "Owed — decision pending".
+#
+# A pull request that changes the CHANGELOG or the ledger gets the count and
+# shape check. A v* tag push gets the GA rule as well. image.yml runs the same
+# check on a tag before it builds, so a GA tag with an Owed row publishes no
+# image; this workflow shows the result on the tag on its own.
+
+name: Advisory Ledger Check
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'CHANGELOG.md'
+      - 'docs/security/advisory-ledger.md'
+      - 'scripts/release/check_advisory_ledger.py'
+      - '.github/workflows/advisory-ledger-check.yml'
+  push:
+    tags: ['v*']
+  # No `merge_group` trigger: the check reads two files the pull request run
+  # already checked, and it is not a required check.
+  workflow_dispatch:
+
+concurrency:
+  # Same shape as readme-version-check.yml.
+  group: advisory-ledger-check-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+permissions:
+  contents: read
+
+jobs:
+  advisory-ledger:
+    name: Advisory Ledger Check
+    # Own pool, except a fork pull request (hosted runner). The job runs a
+    # repo script over two files and needs nothing internal. See
+    # docs/codebase/devops.md.
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || 'meho-runners-ci' }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Check the advisory ledger
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TAG}" ]; then
+            python scripts/release/check_advisory_ledger.py --tag "${TAG}"
+          else
+            python scripts/release/check_advisory_ledger.py
+          fi

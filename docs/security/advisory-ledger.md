@@ -12,10 +12,10 @@ rc-series release step reconciles against.
 
 | Measurement | Value | How measured |
 |---|---|---|
-| Date | 2026-12-14 (row 104 added; row 103 added 2026-11-29; row 102 added 2026-11-18; row 101 added 2026-11-17; row 100 added 2026-11-09; row 99 added 2026-11-06; row 98 added 2026-11-04; rows 96–97 added 2026-11-02; rows 94–95 added 2026-11-01; rows 92–93 added 2026-10-30; rows 90–91 added 2026-10-24; rows 85–89 added 2026-10-23; rows 82–84 added 2026-10-13; row 81 added 2026-10-12; rows 79–80 added 2026-10-07; row 78 added 2026-10-04; rows 1–77 measured 2026-09-22) | — |
-| CHANGELOG revision | rows 1–77: `64d1ad28` (`main`, v0.35.12 + `[Unreleased]`); row 78: the v0.35.17 release-cutting PR (`[0.35.17]`); rows 79–80: the v0.35.19 release-cutting PR (`[0.35.19]`); row 81: the v0.35.20 release-cutting PR (`[0.35.20]`); rows 82–83: the v0.35.21 release-cutting PR (`[0.35.21]`); row 84: the v0.35.22 release-cutting PR (`[0.35.22]`); rows 85–89: the v0.36.0 release-cutting PR (`[0.36.0]`); row 90: the v0.37.0 release-cutting PR (`[0.37.0]`); row 91: the follow-up notes PR for #4865 (`[0.37.0]`); rows 92–93: the v0.39.0 release-cutting PR (`[0.39.0]`, and row 92 for the `[0.38.0]` heading that the v0.38.0 cut shipped without a row); row 94: the v0.40.0 release-cutting PR (`[0.40.0]`); row 95: the v0.41.0 release-cutting PR (`[0.41.0]`); row 96: the v0.42.0 release-cutting PR (`[0.42.0]`); row 97: the v0.43.0 release-cutting PR (`[0.43.0]`); row 98: the v0.44.0 release-cutting PR (`[0.44.0]`); row 99: the v0.45.0 release-cutting PR (`[0.45.0]`); row 100: the v0.46.0 release-cutting PR (`[0.46.0]`); row 101: the v0.47.0 release-cutting PR (`[0.47.0]`); row 102: the v0.48.0 release-cutting PR (`[0.48.0]`); row 103: the v0.49.0 release-cutting PR (`[0.49.0]`); row 104: the v0.50.0 release-cutting PR (`[0.50.0]`) | `git log -1 --oneline` |
-| `### Security` headings | **104** | `grep -cE "^### Security" CHANGELOG.md` |
-| Ledger rows below | **104** | must equal the heading count |
+| Date | 2026-12-17 (row 105 added; row 104 added 2026-12-14; row 103 added 2026-11-29; row 102 added 2026-11-18; row 101 added 2026-11-17; row 100 added 2026-11-09; row 99 added 2026-11-06; row 98 added 2026-11-04; rows 96–97 added 2026-11-02; rows 94–95 added 2026-11-01; rows 92–93 added 2026-10-30; rows 90–91 added 2026-10-24; rows 85–89 added 2026-10-23; rows 82–84 added 2026-10-13; row 81 added 2026-10-12; rows 79–80 added 2026-10-07; row 78 added 2026-10-04; rows 1–77 measured 2026-09-22) | — |
+| CHANGELOG revision | rows 1–77: `64d1ad28` (`main`, v0.35.12 + `[Unreleased]`); row 78: the v0.35.17 release-cutting PR (`[0.35.17]`); rows 79–80: the v0.35.19 release-cutting PR (`[0.35.19]`); row 81: the v0.35.20 release-cutting PR (`[0.35.20]`); rows 82–83: the v0.35.21 release-cutting PR (`[0.35.21]`); row 84: the v0.35.22 release-cutting PR (`[0.35.22]`); rows 85–89: the v0.36.0 release-cutting PR (`[0.36.0]`); row 90: the v0.37.0 release-cutting PR (`[0.37.0]`); row 91: the follow-up notes PR for #4865 (`[0.37.0]`); rows 92–93: the v0.39.0 release-cutting PR (`[0.39.0]`, and row 92 for the `[0.38.0]` heading that the v0.38.0 cut shipped without a row); row 94: the v0.40.0 release-cutting PR (`[0.40.0]`); row 95: the v0.41.0 release-cutting PR (`[0.41.0]`); row 96: the v0.42.0 release-cutting PR (`[0.42.0]`); row 97: the v0.43.0 release-cutting PR (`[0.43.0]`); row 98: the v0.44.0 release-cutting PR (`[0.44.0]`); row 99: the v0.45.0 release-cutting PR (`[0.45.0]`); row 100: the v0.46.0 release-cutting PR (`[0.46.0]`); row 101: the v0.47.0 release-cutting PR (`[0.47.0]`); row 102: the v0.48.0 release-cutting PR (`[0.48.0]`); row 103: the v0.49.0 release-cutting PR (`[0.49.0]`); row 104: the v0.50.0 release-cutting PR (`[0.50.0]`); row 105: the pull request that added the ledger check (`[0.50.3]`, a heading the v0.50.3 cut shipped without a row) | `git log -1 --oneline` |
+| `### Security` headings | **105** | `grep -cE "^### Security" CHANGELOG.md` |
+| Ledger rows below | **105** | must equal the heading count |
 | Published GHSAs on `evoila/meho` | **1** (GHSA-v2v2-4gh2-m4q8, row 82, published 2026-10-13) | `gh api /repos/evoila/meho/security-advisories --jq 'length'` |
 | Externally reported vulnerabilities cited in CHANGELOG | 0 | every entry cites an internal tracker item, an internal review finding, or a scanner alert |
 | Age of `SECURITY.md` policy | since the first commit (`1684c8ca`, 2026-05-09) | `git log --diff-filter=A -- SECURITY.md` |
@@ -88,6 +88,7 @@ the finding detail stays there.
 
 | # | Version | Line | Summary | Class | Disposition |
 |---|---|---|---|---|---|
+| 105 | 0.50.3 | 328 | The runtime image takes Debian's fixed `shadow` packages (`login.defs` and `passwd`, `shadow >= 1:4.17.5-0+deb13u1`) for CVE-2026-150246, so the image scan passes and the image can be promoted (#8195). | dep | N/A — upstream advisory |
 | 104 | 0.50.0 | 719 | Twenty-two bullets with sixty pull request numbers; the bullet texts are in the `[0.50.0]` Security section. Nineteen (*vuln*): #6913, #7418, #7436, #7466, #7506, #7520, #7534, #7628, #7697, #8089, #8093, #8097, #8111, #8123, #8124, #8125, #8126, #8128, #8134. Three (*dep*): the image's OpenSSL and glibc packages (#7829, #8069) and Go 1.26.12 (#8091). Thirty-eight (*hardening*): #6775, #6948, #7015, #7044, #7131, #7245, #7246, #7262, #7267, #7415, #7416, #7430, #7431, #7433, #7440, #7463, #7467, #7468, #7470, #7486, #7491, #7514, #7516, #7529, #7542, #7597, #7603, #7637, #7638, #7640, #7693, #7799, #7817, #8001, #8063, #8072, #8104, #8137. | vuln (+ hardening, dep) | Owed — decision pending (the 19 *vuln* numbers: #6913, #7418, #7436, #7466, #7506, #7520, #7534, #7628, #7697, #8089, #8093, #8097, #8111, #8123, #8124, #8125, #8126, #8128, #8134); N/A — hardening (the 38 *hardening* numbers); N/A — upstream advisory (#7829, #8069, #8091) |
 | 103 | 0.49.0 | 554 | Eighty-one bullets; the bullet texts are in the `[0.49.0]` Security section. Thirty-five (*vuln*): #6616, #6667, #6672, #6673, #6674, #6683, #6690, #6700, #6704, #6720, #6722, #6723, #6724, #6726, #6728, #6731, #6733, #6746, #6752, #6756, #6831, #7003, #7011, #7079, #7149, #7199, #7216, #7224, #7249, #7257, #7268, #7272, #7274, #7277, #7278. One (*dep*): the base image and `libzstd1` update (#7050). Forty-five (*hardening*): #6425, #6578, #6648, #6654, #6656, #6669, #6682, #6701, #6725, #6727, #6734, #6735, #6737, #6738, #6739, #6741, #6754, #6757, #6771, #6779, #6780, #6781, #6801, #6802, #6894, #6897, #6900, #6949, #6953, #6999, #7014, #7022, #7034, #7037, #7041, #7043, #7096, #7153, #7171, #7172, #7178, #7194, #7195, #7219, #7307. | vuln (+ hardening, dep) | Owed — decision pending (the 35 *vuln* bullets: #6616, #6667, #6672, #6673, #6674, #6683, #6690, #6700, #6704, #6720, #6722, #6723, #6724, #6726, #6728, #6731, #6733, #6746, #6752, #6756, #6831, #7003, #7011, #7079, #7149, #7199, #7216, #7224, #7249, #7257, #7268, #7272, #7274, #7277, #7278); N/A — hardening (the 45 *hardening* bullets); N/A — upstream advisory (#7050) |
 | 102 | 0.48.0 | 192 | Five bullets (*hardening*): before MEHO sends an approved change, it signs in to the target again (#6680); a change whose login was refused after MEHO sent it is stored as "outcome unknown" and cannot run again (#6680); the pass that hides secret values in a script or a command line runs in a worker thread (#6681); the own-change refusal says only who may approve and where to ask (#6606); an admin can name the tenants that may use the shared Vault login role (#6666). | hardening | N/A — hardening |
@@ -202,10 +203,10 @@ no exception.
 | Class | Rows | Disposition today |
 |---|---|---|
 | vuln — MEHO-code vulnerability | **52** (rows 2–5, 7–9, 12, 15, 20, 21, 24–26, 30–33, 35, 37, 38, 40, 43, 47, 59, 62, 64, 65, 67–69, 71, 73, 74, 76, 77, 79, 80, 82, 84–88, 90, 92, 93, 99–101, 103, 104; rows 4, 79, 99, 100, 103 and 104 also carry a dependency bump; rows 92, 93, 99, 100, 101, 103 and 104 also carry hardening or docs bullets) | 51 × Owed — decision pending; 1 published (row 82); 0 exempt |
-| dep — dependency / base-image CVE patch | **10** (rows 34, 44, 45, 46, 51, 78, 81, 83, 89, 91) | N/A — upstream advisory |
+| dep — dependency / base-image CVE patch | **11** (rows 34, 44, 45, 46, 51, 78, 81, 83, 89, 91, 105) | N/A — upstream advisory |
 | hardening — no demonstrated vulnerability | **38** (rows 1, 6, 10, 11, 13, 14, 16–18, 22, 23, 27–29, 36, 41, 42, 48, 50, 52, 53, 55–58, 60, 61, 63, 66, 70, 72, 75, 94–98, 102; rows 94 and 95 also carry a dependency bump) | N/A — hardening |
 | docs — docs-only or non-vulnerability | **4** (rows 19, 39, 49, 54) | N/A — no vulnerability |
-| **Total** | **104** | |
+| **Total** | **105** | |
 
 **Gate 2 status at this snapshot: open.** 51 rows await **publication**
 (`security-advisories` returns 1: GHSA-v2v2-4gh2-m4q8, published for
@@ -216,15 +217,17 @@ dated statement is posted on #2661.
 
 ## Reconciling before an rc / GA tag
 
-Run from the repo root; the first two numbers must match, and no
-*Owed — decision pending* row may remain at the GA tag.
+Run from the repo root. The check fails when a `### Security` heading has
+no row, and at a GA tag when any *Owed — decision pending* row remains.
 
 ```bash
-grep -cE "^### Security" CHANGELOG.md                            # headings
-grep -cE '^\| [0-9]+ \|' docs/security/advisory-ledger.md         # ledger rows
-gh api /repos/evoila/meho/security-advisories --jq 'length'      # published GHSAs
-grep -cE '^\| [0-9]+ \|.*Owed — decision pending' docs/security/advisory-ledger.md  # undecided rows
+python3 scripts/release/check_advisory_ledger.py --tag vX.Y.Z   # headings == rows; at a GA tag, zero Owed rows
+gh api /repos/evoila/meho/security-advisories --jq 'length'     # published GHSAs
 ```
+
+CI runs the same script (`advisory-ledger-check.yml` on pull requests that
+change the CHANGELOG or this file, and `image.yml` on every `v*` tag), so a
+GA tag (v1.0.0 and later, no `-rc`) with an *Owed* row publishes no image.
 
 A heading count ahead of the row count means a release shipped a
 `### Security` entry without a ledger row: add the row (class +

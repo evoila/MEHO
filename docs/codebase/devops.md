@@ -4321,6 +4321,7 @@ their isolation posture:
 | `dependency-license-check.yml` | yes (`pip install -e ./backend` runs the build backend) | **route**, all 3 jobs (#6325); the jobs are skipped in the merge queue (#6350) |
 | `readme-version-check.yml` | yes (inline shell over PR content) | **route** (#6325); no merge-queue trigger (#6350) |
 | `plugin-version-check.yml` | yes (runs `check_plugin_version.py`) | **route** (#6325) for pull requests; the merge-queue run uses a hosted runner (#6350) |
+| `advisory-ledger-check.yml` | yes (runs `scripts/release/check_advisory_ledger.py` over the CHANGELOG and the advisory ledger) | **route**; no merge-queue trigger. On a `v*` tag push it also fails a GA tag (v1.0.0 and later) with an *Owed* ledger row; `image.yml` runs the same check on a tag before it builds |
 | `linux-server-test.yml` | yes (shellcheck, and the unit tests run `deploy/linux-server/install.sh` against stub commands) | **route**: fork PR → disposable GitHub-hosted runner |
 | `k8s-policies.yml` | yes (runs `scripts/ci/check_k8s_policies.sh`: kubeconform, `kyverno test`, the Policy Controller tester and `falco -V` over `deploy/k8s-policies/`) | **hosted runner** for every event; path-scoped and advisory; reads no secret. See [k8s-policy-bundle.md](k8s-policy-bundle.md) |
 | `secret-scan.yml` | yes (`docker run` TruffleHog and a second scanner binary over PR content) | **hosted runner** for pull requests; both scanner jobs are skipped in the merge queue (#6350) |
@@ -4359,7 +4360,8 @@ their isolation posture:
   Trusted refs (same-repo PR, `push`, `merge_group`) stay on the internal
   pool. `migration-compat.yml`, `linux-server-test.yml`, `compat-gates.yml`,
   `dependency-license-check.yml`, `migration-heads.yml`,
-  `plugin-version-check.yml` and `readme-version-check.yml` use this
+  `plugin-version-check.yml`, `readme-version-check.yml` and
+  `advisory-ledger-check.yml` use this
   expression. (#4626 step 2 had moved the last five to plain
   `ubuntu-latest`; #6325 moved them back, so a busy evening of hosted jobs
   does not stop them.)
