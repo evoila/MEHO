@@ -3000,6 +3000,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#https-before-the-credential" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HTTPS before the credential
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3438,6 +3449,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#https-before-the-credential" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HTTPS before the credential
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3583,7 +3605,7 @@ tests and its <code>pyproject.toml</code>.</p>
 <p>Your package imports MEHO only through one module:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">meho_connector_kit</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">kit</span>
 </code></pre></div>
-<p>The kit version this page describes: <strong>1.18</strong>.</p>
+<p>The kit version this page describes: <strong>1.19</strong>.</p>
 <p>The names below are the promise. Every other MEHO module is private. It
 can change in any MEHO release, without notice. A module whose path has a
 part that starts with an underscore is private by its name too.</p>
@@ -3833,6 +3855,21 @@ part that starts with an underscore is private by its name too.</p>
 </tr>
 <tr>
 <td>Requests</td>
+<td><code>require_authenticated_tls</code></td>
+<td>Check that a target is reached over HTTPS with a checked certificate, before you read its secret. It returns an <code>AuthenticatedTls</code>. See "HTTPS before the credential" below. Needs kit 1.19 or higher.</td>
+</tr>
+<tr>
+<td>Requests</td>
+<td><code>AuthenticatedTls</code></td>
+<td>The answer of <code>require_authenticated_tls</code>: an SSL context that checks the certificate, and the name the certificate must match. Needs kit 1.19 or higher.</td>
+</tr>
+<tr>
+<td>Requests</td>
+<td><code>InsecureTransportError</code></td>
+<td>The refusal of <code>require_authenticated_tls</code>: the target would send its secret in plain text or without a certificate check. Let it pass. Needs kit 1.19 or higher.</td>
+</tr>
+<tr>
+<td>Requests</td>
 <td><code>login_request</code></td>
 <td>Name the requests sent inside it as a login, so they follow a redirect on the same address. See "Logins and redirects" below. Needs kit 1.13 or higher.</td>
 </tr>
@@ -3848,7 +3885,7 @@ part that starts with an underscore is private by its name too.</p>
 </tr>
 </tbody>
 </table>
-<p>Inside six classes, the kit also promises some parts:</p>
+<p>Inside seven classes, the kit also promises some parts:</p>
 <ul>
 <li><code>HttpConnector</code>: <code>__init__</code>, <code>auth_headers</code>, <code>aclose</code>,
   <code>trace_response_body</code>, <code>_get_json</code> and <code>_post_json</code>. The last two
@@ -3863,6 +3900,7 @@ part that starts with an underscore is private by its name too.</p>
 <li><code>CredentialWay</code>: <code>key</code>, <code>label</code> and <code>fields</code>.</li>
 <li><code>CredentialField</code>: <code>name</code>, <code>label</code>, <code>help</code>, <code>required</code>, <code>hidden</code> and
   <code>multiline</code>.</li>
+<li><code>AuthenticatedTls</code>: <code>ssl_context</code> and <code>server_name</code>.</li>
 </ul>
 <p>For every other class, the kit promises only the name.</p>
 <h2 id="4-write-the-connector">4. Write the connector<a class="headerlink" href="#4-write-the-connector" title="Permanent link">&para;</a></h2>
@@ -4044,6 +4082,41 @@ For a client your package builds itself:</p>
   test that runs them.</li>
 </ul>
 <p>Outside a running call the check does nothing.</p>
+<h3 id="https-before-the-credential">HTTPS before the credential<a class="headerlink" href="#https-before-the-credential" title="Permanent link">&para;</a></h3>
+<p>A client your package builds sends the target's secret. Call
+<code>kit.require_authenticated_tls(target)</code> first, before
+<code>kit.load_vault_secret_data</code>. It reads no secret and opens no connection.
+It raises <code>kit.InsecureTransportError</code> when:</p>
+<ul>
+<li>the target is set to plain HTTP (<code>extras.scheme</code> is not <code>https</code>);</li>
+<li>the target turns the certificate check off (<code>verify_tls</code> is not <code>true</code>);</li>
+<li>the host or the TLS server name is not a bare host name or IP address
+  (it holds a scheme, a port, a path, a user name, a query, a space or a
+  sign that is not ASCII);</li>
+<li>the port is set but is not a whole number from 1 to 65535;</li>
+<li>the CA pin is not text or not a PEM certificate bundle.</li>
+</ul>
+<p>There is no switch to turn the check off. Otherwise you get an
+<code>AuthenticatedTls</code>. Its <code>ssl_context</code> checks the certificate chain and
+the host name. A CA pin on the target (<code>tls_ca_pin</code>) adds the pinned CA to
+the system trust store; it turns no check off. <code>server_name</code> is the name
+the certificate must match: the target's TLS server name
+(<code>tls_server_name</code>) when it is set, else its host. So a target reached by
+IP address keeps its host name check:</p>
+<div class="highlight"><pre><span></span><code><span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">auth_headers</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">target</span><span class="p">:</span> <span class="n">kit</span><span class="o">.</span><span class="n">Target</span><span class="p">,</span> <span class="n">operator</span><span class="p">:</span> <span class="n">kit</span><span class="o">.</span><span class="n">Operator</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+    <span class="n">tls</span> <span class="o">=</span> <span class="n">kit</span><span class="o">.</span><span class="n">require_authenticated_tls</span><span class="p">(</span><span class="n">target</span><span class="p">)</span>
+    <span class="n">data</span> <span class="o">=</span> <span class="k">await</span> <span class="n">kit</span><span class="o">.</span><span class="n">load_vault_secret_data</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="n">operator</span><span class="p">)</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="n">kit</span><span class="o">.</span><span class="n">build_http_client</span><span class="p">(</span>
+        <span class="n">base_url</span><span class="o">=</span><span class="sa">f</span><span class="s2">"https://</span><span class="si">{</span><span class="n">target</span><span class="o">.</span><span class="n">host</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">verify</span><span class="o">=</span><span class="n">tls</span><span class="o">.</span><span class="n">ssl_context</span>
+    <span class="p">)</span> <span class="k">as</span> <span class="n">client</span><span class="p">:</span>
+        <span class="n">resp</span> <span class="o">=</span> <span class="k">await</span> <span class="n">client</span><span class="o">.</span><span class="n">post</span><span class="p">(</span>
+            <span class="s2">"/api/login"</span><span class="p">,</span>
+            <span class="n">json</span><span class="o">=</span><span class="p">{</span><span class="s2">"user"</span><span class="p">:</span> <span class="n">data</span><span class="p">[</span><span class="s2">"username"</span><span class="p">],</span> <span class="s2">"password"</span><span class="p">:</span> <span class="n">data</span><span class="p">[</span><span class="s2">"password"</span><span class="p">]},</span>
+            <span class="n">extensions</span><span class="o">=</span><span class="p">{</span><span class="s2">"sni_hostname"</span><span class="p">:</span> <span class="n">tls</span><span class="o">.</span><span class="n">server_name</span><span class="p">},</span>
+        <span class="p">)</span>
+    <span class="o">...</span>
+</code></pre></div>
+<p>Needs kit 1.19 or higher: <code>meho-connector-kit&gt;=1.19,&lt;2</code>.</p>
 <h2 id="5-add-operations">5. Add operations<a class="headerlink" href="#5-add-operations" title="Permanent link">&para;</a></h2>
 <p>Your folder's <code>__init__.py</code> calls <code>kit.register_typed_op_registrar</code> with
 one function. MEHO runs that function when it starts. The function calls
