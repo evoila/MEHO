@@ -48,6 +48,7 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors._shared.pwsh import PwshRunError
 from meho_backplane.connectors.windows_dns import WindowsDnsConnector
 from meho_backplane.connectors.windows_dns.ops_record_remove_preview import (
+    _build_read_script,
     _windns_record_remove_preview,
 )
 from meho_backplane.db.engine import get_sessionmaker
@@ -82,6 +83,7 @@ _TARGET_NAME = "test-windns"
 # Two A values at the same name — the RRset the -Force clear removes together.
 _GET_TWO_A = json.dumps(
     {
+        "ok": True,
         "rows": [
             {"type": "A", "rdata": "192.0.2.30"},
             {"type": "A", "rdata": "192.0.2.31"},
@@ -89,7 +91,9 @@ _GET_TWO_A = json.dumps(
         "total": 2,
     }
 )
-_GET_EMPTY = json.dumps({"rows": [], "total": 0})
+_GET_EMPTY = json.dumps({"ok": True, "rows": [], "total": 0})
+# The read's catch for any error other than "name does not exist" (WIN32 9714).
+_GET_DENIED = json.dumps({"ok": False, "category": "PermissionDenied"})
 _REMOVE_OK = json.dumps({"ok": True})
 
 
@@ -314,6 +318,63 @@ async def test_preview_declines_on_read_failure() -> None:
     assert preview is None
 
 
+def test_read_script_stops_on_errors_and_keeps_only_9714_as_empty() -> None:
+    """The read never swallows errors: only "name does not exist" is an empty set."""
+    script = _build_read_script(zone=_ZONE, name="web", record_type="A")
+    assert "SilentlyContinue" not in script
+    assert script.startswith("$ErrorActionPreference = 'Stop'; try { ")
+    assert "-like 'WIN32 9714,*'" in script
+    assert "ok = $false" in script
+    # The catch answers the error category only, never the error text.
+    assert "Exception.Message" not in script
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(_GET_DENIED, id="host-error"),
+        pytest.param(json.dumps({"rows": [], "total": 0}), id="no-ok-field"),
+        pytest.param(json.dumps({"ok": "true", "rows": [], "total": 0}), id="ok-not-bool"),
+        pytest.param(json.dumps({"ok": True, "rows": "192.0.2.30"}), id="rows-wrong-type"),
+        pytest.param(
+            json.dumps({"ok": True, "rows": [{"type": "A", "rdata": "192.0.2.30"}, "x"]}),
+            id="row-not-object",
+        ),
+        pytest.param(json.dumps([]), id="bare-list"),
+        pytest.param("null", id="null"),
+    ],
+)
+async def test_preview_declines_on_a_failed_or_malformed_read(answer: str) -> None:
+    """A read the host could not do never becomes a "0 records affected" preview."""
+    recorder = _RecordingWindowsDnsConnector(get_output=answer)
+    preview = await _windns_record_remove_preview(
+        _preview_ctx(recorder, params={"zone": _ZONE, "name": "web", "type": "A"})
+    )
+    assert preview is None
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        pytest.param(None, [], id="null-rows"),
+        pytest.param(
+            {"type": "A", "rdata": "192.0.2.30"},
+            [{"kind": "record_value", "type": "A", "rdata": "192.0.2.30"}],
+            id="single-row-as-object",
+        ),
+    ],
+)
+async def test_preview_reads_convertto_json_shapes(rows: Any, expected: list[Any]) -> None:
+    """``ConvertTo-Json`` gives null for no rows and a bare object for one row."""
+    recorder = _RecordingWindowsDnsConnector(get_output=json.dumps({"ok": True, "rows": rows}))
+    preview = await _windns_record_remove_preview(
+        _preview_ctx(recorder, params={"zone": _ZONE, "name": "web", "type": "A"})
+    )
+    assert preview is not None
+    assert preview["blast_radius"]["children"] == expected
+    assert preview["blast_radius"]["match_count"] == len(expected)
+
+
 async def test_preview_declines_on_unsupported_type() -> None:
     recorder = _RecordingWindowsDnsConnector()
     preview = await _windns_record_remove_preview(
@@ -468,6 +529,7 @@ async def test_approved_remove_is_refused_when_the_values_changed() -> None:
     # While the request waited, one value under the name was changed.
     recorder._get_output = json.dumps(
         {
+            "ok": True,
             "rows": [
                 {"type": "A", "rdata": "192.0.2.30"},
                 {"type": "A", "rdata": "192.0.2.99"},
@@ -522,6 +584,24 @@ async def test_dispatch_refused_without_preview_hash() -> None:
 async def test_park_refused_without_blast_radius_on_read_failure() -> None:
     """A read failure → preview builder declines → park refused (fail-closed)."""
     recorder = _RecordingWindowsDnsConnector(get_raises=True)
+    await _bootstrap(recorder)
+    await _seed_target()
+
+    requester = _make_operator(sub="op-requester")
+    args = _args()
+    preview = await preview_operation(requester, args)
+    assert preview["status"] == "ok"
+
+    call = await call_operation(requester, {**args, "preview_hash": preview["preview_hash"]})
+    assert call["status"] == "denied", call
+    assert call["extras"]["error_code"] == "blast_radius_required"
+    assert recorder.remove_calls == []
+    assert await _pending_count() == 0
+
+
+async def test_park_refused_when_the_host_read_fails() -> None:
+    """A host error answered by the read's catch refuses the park, no approval row."""
+    recorder = _RecordingWindowsDnsConnector(get_output=_GET_DENIED)
     await _bootstrap(recorder)
     await _seed_target()
 

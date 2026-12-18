@@ -36,9 +36,16 @@ cannot park without the approver seeing *exactly which records die*:
 Declines (returns ``None`` → identifier-only default → the park is refused
 ``blast_radius_required``, fail-closed) when the connector/target is unresolved,
 when ``type`` is out of the removable set, or when the read fails (a
-:class:`~meho_backplane.connectors._shared.pwsh.PwshRunError` — the "cannot see
+:class:`~meho_backplane.connectors._shared.pwsh.PwshRunError`, a cmdlet error
+other than "name does not exist", or a malformed answer — the "cannot see
 current state → refuse at park time" contract, matching bind9's decline on a
 zonefile read failure).
+
+The read runs under ``$ErrorActionPreference = 'Stop'``. Only the DNS Server
+error for a name that does not exist (``WIN32 9714``) counts as "no record
+currently"; a missing zone, missing rights or a stopped DNS service answers
+``ok = $false`` and the builder declines. It never reports ``match_count: 0``
+for a read it could not do.
 """
 
 from __future__ import annotations
@@ -82,27 +89,45 @@ _PROJECTION_BODY = (
     "} "
     '@{ type = $_.RecordType.ToString(); rdata = "$val" } '
     "}); "
-    "ConvertTo-Json -Depth 4 -InputObject @{ rows = $rows; total = $rows.Count }"
+    "ConvertTo-Json -Depth 4 -InputObject @{ ok = $true; rows = $rows; total = $rows.Count }"
+)
+
+#: The ``catch`` of the read. ``WIN32 9714`` is the DNS Server error for a name
+#: that does not exist: the record set is really empty. Any other error answers
+#: ``ok = $false`` with the error category only, never the error text.
+_READ_CATCH = (
+    " } catch { "
+    "if (\"$($_.FullyQualifiedErrorId)\" -like 'WIN32 9714,*') { "
+    "ConvertTo-Json -InputObject @{ ok = $true; rows = @(); total = 0 } "
+    "} else { "
+    "ConvertTo-Json -InputObject @{ ok = $false; "
+    "category = $_.CategoryInfo.Category.ToString() } "
+    "} }"
 )
 
 
 def _build_read_script(*, zone: str, name: str, record_type: str) -> str:
     """Compose the read-only ``Get-DnsServerResourceRecord`` projection script.
 
-    A ``SilentlyContinue`` preference so a missing zone / no-match read yields an
-    empty array rather than a terminating error. Operator-supplied scalars are
-    single-quoted PowerShell literals (:func:`ps_single_quote`).
+    A ``Stop`` preference inside ``try`` so every cmdlet error reaches the
+    ``catch`` (:data:`_READ_CATCH`) instead of turning into an empty read.
+    Operator-supplied scalars are single-quoted PowerShell literals
+    (:func:`ps_single_quote`).
     """
     get_expr = (
-        "$ErrorActionPreference = 'SilentlyContinue'; "
+        "$ErrorActionPreference = 'Stop'; try { "
         f"$recs = @(Get-DnsServerResourceRecord -ZoneName {ps_single_quote(zone)} "
         f"-Name {ps_single_quote(name)} -RRType {ps_single_quote(record_type)}); "
     )
-    return get_expr + _PROJECTION_BODY
+    return get_expr + _PROJECTION_BODY + _READ_CATCH
 
 
-def _child_values(payload: Any, *, record_type: str) -> list[dict[str, Any]]:
+def _child_values(payload: Any, *, record_type: str) -> list[dict[str, Any]] | None:
     """Normalise the projection payload into the ``children`` list.
+
+    Returns ``None`` (the caller declines) unless the answer says ``ok: true``
+    and every row is a record object: a failed or malformed read is never an
+    empty record set.
 
     ``ConvertTo-Json`` renders a single-element array as a bare object and a
     zero-element array as ``null`` inside the envelope, so the rows field is
@@ -110,15 +135,19 @@ def _child_values(payload: Any, *, record_type: str) -> list[dict[str, Any]]:
     ``str`` and its ``type`` defaulted to the requested ``record_type`` (the
     read is already RRType-scoped, so every row is that type).
     """
-    rows = payload.get("rows") if isinstance(payload, dict) else payload
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        return None
+    rows = payload.get("rows")
     if rows is None:
         rows = []
-    elif isinstance(rows, dict) or not isinstance(rows, list):
+    elif isinstance(rows, dict):
         rows = [rows]
+    if not isinstance(rows, list):
+        return None
     children: list[dict[str, Any]] = []
     for row in rows:
         if not isinstance(row, dict):
-            continue
+            return None
         rdata = row.get("rdata")
         children.append(
             {
@@ -162,6 +191,10 @@ async def _windns_record_remove_preview(ctx: PreviewContext) -> dict[str, Any] |
         return None
 
     children = _child_values(payload, record_type=record_type)
+    if children is None:
+        # The read failed on the host or answered in a wrong shape → decline
+        # (fail-closed), never a "no record" blast radius.
+        return None
     return {
         "blast_radius": {
             "object": {
