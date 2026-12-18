@@ -3439,7 +3439,14 @@ directory. Passwords stay in the directory.</p>
   <code>https://&lt;meho-host&gt;/auth/admin/master/console/#/meho</code>, then pick
   realm <code>meho</code>. The console needs
   <code>coreKeycloak.ingress.exposeAdmin: true</code>. See
-  <a href="../../keycloak-realm/#the-console-admin">The console admin</a>.</li>
+  <a href="../../keycloak-realm/#the-console-admin">The console admin</a>.
+  On a Linux server (install form 2), open the console with
+  <code>sudo meho-host keycloak-console on</code>. The command prints the address
+  and writes the user name and the temporary password of the console
+  admin to <code>/var/lib/meho/console-admin-password</code>, for root only. Close
+  the console with <code>sudo meho-host keycloak-console off</code> when you are
+  done. See
+  <a href="../../form-2-linux-server/#add-more-people">Add more people</a>.</li>
 <li>You have a read-only bind account in the directory.</li>
 <li>Keycloak can reach the directory (LDAPS on port 636, or LDAP with
   StartTLS).</li>

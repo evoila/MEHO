@@ -5464,6 +5464,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.51.2</strong></td>
+<td>Install form 2 (the Linux server) has a new command: <code>sudo meho-host keycloak-console on</code>. It opens the Keycloak admin console on the MEHO address. There you add people, connect an AD or LDAP directory and put people in their groups. The command also writes the login of the console admin to <code>/var/lib/meho/console-admin-password</code>, for root only. <code>sudo meho-host keycloak-console off</code> closes the console and deletes that file. <code>sudo meho-host check</code> shows a warning while the console is open. An update writes the key <code>keycloak_console</code> to <code>/etc/meho/install.json</code> and <code>coreKeycloak.ingress.exposeAdmin</code> to <code>/etc/meho/values-place.yaml</code>. It keeps the console open or closed, as it was. The first update with this version keeps it closed. See https://evoila.github.io/meho/latest/install/form-2-linux-server/#add-more-people.</td>
+<td>None.</td>
+</tr>
+<tr>
+<td><strong>v0.51.2</strong></td>
 <td>An MCP session id now works only for the login, and the tenant, MEHO gave it to. A request with the <code>Mcp-Session-Id</code> of another login or from another tenant, or with an id MEHO did not give out, gets HTTP 404 and does not run, so no call shows up in the audit replay of another person's session. Session ids given out before the upgrade are refused once: the client gets HTTP 404 on its next call and starts a new session with <code>initialize</code>, as the MCP spec says. A new <code>PARAMS_HASH_KEY</code> (or, without it, a new <code>DATABASE_URL</code>) does the same. The <code>Meho-Session-Id</code> header of the CLI is no longer read on <code>/mcp</code>.</td>
 <td>None. A client that does not start a new session after HTTP 404 needs a restart.</td>
 </tr>

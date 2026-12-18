@@ -3393,6 +3393,12 @@ name and temporary password in the Secret
 <code>https://&lt;meho-host&gt;/auth/admin/master/console/#/meho</code>. The console
 needs <code>coreKeycloak.ingress.exposeAdmin: true</code>. See
 <a href="../../keycloak-realm/#the-console-admin">The console admin</a>.</p>
+<p>On a Linux server (install form 2), open the console with
+<code>sudo meho-host keycloak-console on</code>. The command prints the address and
+writes the user name and the temporary password of the console admin to
+<code>/var/lib/meho/console-admin-password</code>, for root only. Close the console
+with <code>sudo meho-host keycloak-console off</code> when you are done. See
+<a href="../../form-2-linux-server/#add-more-people">Add more people</a>.</p>
 <h2 id="create-a-person">Create a person<a class="headerlink" href="#create-a-person" title="Permanent link">&para;</a></h2>
 <p>In the Keycloak admin console, pick the realm <code>meho</code>.</p>
 <ol>

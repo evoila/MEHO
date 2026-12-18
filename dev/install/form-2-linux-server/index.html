@@ -4244,7 +4244,7 @@ is the network from which your users open the console.</p>
   MEHO. You add them after the install (see
   <a href="#step-6-set-up-meho-for-your-team">Step 6</a>).</li>
 </ul>
-<p><strong>Plan for a second platform admin.</strong> One platform admin is enough: as a platform admin you approve your own changes of rights, also in MEHO's own login realm. A second platform admin is good practice, in case the first one loses access, and for the one change only another person approves: a new password for your own login. MEHO refuses some changes in its own login realm completely. The approvals guide lists them. See <a href="../../guides/approvals-and-break-glass/#changes-of-rights-need-another-admin">who approves a change of rights</a>. On this form you cannot add the second person yourself yet (see <a href="#add-more-people">Add more people</a>).</p>
+<p><strong>Plan for a second platform admin.</strong> One platform admin is enough: as a platform admin you approve your own changes of rights, also in MEHO's own login realm. A second platform admin is good practice, in case the first one loses access, and for the one change only another person approves: a new password for your own login. MEHO refuses some changes in its own login realm completely. The approvals guide lists them. See <a href="../../guides/approvals-and-break-glass/#changes-of-rights-need-another-admin">who approves a change of rights</a>. You add the second person after the install (see <a href="#add-more-people">Add more people</a>).</p>
 <p>MEHO runs on your management network only, never on the internet. Users
 reach it on ports 80 and 443 from the management network. The MEHO
 firewall leaves these two ports open to every address, so only the place
@@ -4751,21 +4751,69 @@ your targets. Fix each red line. With the install's own certificate, the
 They connect Claude Code or Claude Desktop to MEHO, and you ask MEHO one
 read-only question.</p>
 <h3 id="add-more-people">Add more people<a class="headerlink" href="#add-more-people" title="Permanent link">&para;</a></h3>
-<p>On this form you cannot add people yourself yet. The install made one
-login, the admin. More people, a company login and a second tenant all
-need changes in Keycloak, the login server of MEHO:</p>
+<p>The install made one login, the admin. You add more people in the
+Keycloak admin console. Keycloak is the login server of MEHO. In the
+console you also connect your AD or LDAP directory and put people in
+their groups. The install keeps the console closed. Open it only while
+you need it.</p>
+<ol>
+<li>
+<p>Open the console:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>meho-host<span class="w"> </span>keycloak-console<span class="w"> </span>on
+</code></pre></div>
+<p>The command prints the address of the console,
+<code>https://meho.example.com/auth/admin/master/console/#/meho</code>. It also
+writes the user name and the temporary password of the console admin
+to <code>/var/lib/meho/console-admin-password</code>. Only root can read the
+file.</p>
+</li>
+<li>
+<p>Read the login:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>cat<span class="w"> </span>/var/lib/meho/console-admin-password
+</code></pre></div>
+</li>
+<li>
+<p>Open the address in a browser and log in with this user name and
+   password. The console admin is a user of the realm <code>master</code>. A realm is
+   one set of users in Keycloak. At the first login, Keycloak asks for a
+   new password and sets up a one-time code app. Keep the new password in
+   your password safe. The password in the file then no longer works.</p>
+</li>
+<li>Pick the realm <code>meho</code> and add the people. The steps are in
+   <a href="../login/local-users/">Local users</a>, or in
+   <a href="../login/ad-ldap/">AD / LDAP</a> for the people of your directory.
+   For a second admin, join the person to the group <strong>MEHO-Admins</strong>. In
+   MEHO's own login realm only a platform admin approves a change of
+   rights. If this person should do that, also join them to the group
+   <strong>MEHO-Platform-Admins</strong>. The rule is in
+   <a href="../../guides/approvals-and-break-glass/#more-rules-for-a-change-of-one-login-or-one-group">More rules for a change of one login or one group</a>.</li>
+<li>The person logs in with <code>meho login https://meho.example.com</code>.
+   <code>meho status</code> then shows their tenant and role.</li>
+<li>
+<p>Close the console when you are done:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>meho-host<span class="w"> </span>keycloak-console<span class="w"> </span>off
+</code></pre></div>
+<p>The command also deletes <code>/var/lib/meho/console-admin-password</code>.</p>
+</li>
+</ol>
+<p>While the console is open, <code>sudo meho-host check</code> shows a <code>[WARN]</code> line
+<code>keycloak-console</code>. An update keeps the console open or closed, as it
+was. The next time, open the console the same way, and log in with the
+password and the one-time code you set at the first login.</p>
+<p>An install made before MEHO 0.44.0 has no console admin. The command then
+opens the console without the file, and says so. Make a console admin
+once by hand, as
+<a href="../keycloak-realm/#console-admin-on-an-older-install">Console admin on an older install</a>
+says.</p>
+<p>Two more changes of the login need more than the console:</p>
 <ul>
-<li><a href="../login/local-users/">Local users</a> and <a href="../login/ad-ldap/">AD / LDAP</a>
-  use the Keycloak admin console. The install keeps it closed, and the
-  login for it is inside the built-in Kubernetes.</li>
-<li><a href="../login/entra-id/">Entra ID</a> and
-  <a href="../company-login-authentik/">authentik</a> use Helm values. This form
-  has no command that changes them.</li>
-<li><a href="../../guides/tenant-bootstrap/">Add a tenant</a> needs the built-in
-  Keycloak as a target, with a Keycloak admin login. That login is also
-  inside the built-in Kubernetes.</li>
+<li>A company login through <a href="../login/entra-id/">Entra ID</a> or
+  <a href="../company-login-authentik/">authentik</a> uses Helm values. This form
+  has no command that changes them. Ask evoila when you need one.</li>
+<li><a href="../../guides/tenant-bootstrap/">Add a tenant</a> works through MEHO's own
+  Keycloak as a target, with a Keycloak admin login. The install of this
+  form registers no such target.</li>
 </ul>
-<p>Ask evoila when you need more people.</p>
 <p><strong>MEHO is now ready for work.</strong>
 <a href="../../guides/first-operations/">Run your first operations</a> and the
 other guides in <a href="../../guides/">Do real work</a> show what comes next.
@@ -4885,6 +4933,10 @@ exception: in keyholder mode, a keyholder runs it during an update.
 <tr>
 <td><code>connector-packages</code></td>
 <td>Only information, never red: evoila's connector packages in this MEHO, or <code>none</code>.</td>
+</tr>
+<tr>
+<td><code>keycloak-console</code></td>
+<td>A warning while the Keycloak admin console is open. Close it with <code>sudo meho-host keycloak-console off</code> (see <a href="#add-more-people">Add more people</a>).</td>
 </tr>
 </tbody>
 </table>
@@ -5114,6 +5166,10 @@ folders of the machine. The exceptions of RKE2 itself stay as they are:
 <li>Only root can read <code>/var/lib/meho/first-login-passwords</code> and
   <code>/var/lib/meho/unseal-key</code>. Delete both after the first login
   (<a href="#step-4-first-login">Step 4</a>).</li>
+<li>Only root can read <code>/var/lib/meho/console-admin-password</code>, the login
+  of the console admin. <code>sudo meho-host keycloak-console on</code> writes it,
+  and <code>sudo meho-host keycloak-console off</code> deletes it
+  (<a href="#add-more-people">Add more people</a>).</li>
 <li>Only root can open the folders <code>/etc/meho</code> and <code>/var/lib/meho</code>.</li>
 <li><code>/var/lib/meho/console-ca.crt</code> holds only the CA certificate of the
   console. It is not secret.</li>
