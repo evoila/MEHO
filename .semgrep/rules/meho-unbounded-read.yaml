@@ -112,12 +112,35 @@ rules:
                       ...
               - pattern: $FILE
     pattern-sanitizers:
-      # The length is checked, and the check raises, before the parse.
+      # The length is checked against an upper bound, and the check
+      # raises, before the parse. A check for an empty or short text
+      # (len(text) == 0, len(text) < 10) is not a cap.
       - patterns:
-          - pattern-inside: |
-              if <... len($TEXT) ...>:
-                  raise $ERR
-              ...
+          - pattern-either:
+              - pattern-inside: |
+                  if <... len($TEXT) > $MAX ...>:
+                      raise $ERR
+                  ...
+              - pattern-inside: |
+                  if <... len($TEXT) >= $MAX ...>:
+                      raise $ERR
+                  ...
+              - pattern-inside: |
+                  if <... $MAX < len($TEXT) ...>:
+                      raise $ERR
+                  ...
+              - pattern-inside: |
+                  if <... $MAX <= len($TEXT) ...>:
+                      raise $ERR
+                  ...
+              - pattern-inside: |
+                  if <... len($TEXT.encode(...)) > $MAX ...>:
+                      raise $ERR
+                  ...
+              - pattern-inside: |
+                  if <... len($TEXT.encode(...)) >= $MAX ...>:
+                      raise $ERR
+                  ...
           - pattern: $TEXT
     pattern-sinks:
       - patterns:
@@ -151,13 +174,19 @@ rules:
       - pattern: zlib.decompress(...)
       - pattern: bz2.decompress(...)
       - pattern: lzma.decompress(...)
-      # decompress(data) with no max_length unpacks all of it.
+      # decompress(data) with no max_length, or max_length 0, unpacks all
+      # of it.
       - pattern: zlib.decompressobj(...).decompress($DATA)
+      - pattern: zlib.decompressobj(...).decompress($DATA, 0)
+      - pattern: zlib.decompressobj(...).decompress($DATA, max_length=0)
       - patterns:
           - pattern-inside: |
               $INFLATER = zlib.decompressobj(...)
               ...
-          - pattern: $INFLATER.decompress($DATA)
+          - pattern-either:
+              - pattern: $INFLATER.decompress($DATA)
+              - pattern: $INFLATER.decompress($DATA, 0)
+              - pattern: $INFLATER.decompress($DATA, max_length=0)
       - patterns:
           - pattern-either:
               - pattern-inside: |
@@ -185,6 +214,15 @@ rules:
               - pattern: $ZIP.read(...)
               - pattern: $ZIP.extract(...)
               - pattern: $ZIP.open(...).read()
+              - pattern: $ZIP.open(...).read(-1)
+              - patterns:
+                  - pattern-inside: |
+                      with $ZIP.open(...) as $MEMBER:
+                          ...
+                  - pattern-either:
+                      - pattern: $MEMBER.read()
+                      - pattern: $MEMBER.read(-1)
+                      - pattern: $MEMBER.readlines()
       - patterns:
           - pattern-either:
               - pattern-inside: |

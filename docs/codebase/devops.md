@@ -3935,10 +3935,10 @@ level, so a finding fails the required check.
 | `meho-yaml-unsafe-load` | a YAML load that is not safe (`yaml.load` without `SafeLoader`, `unsafe_load`, `full_load`) |
 | `meho-xml-stdlib-parse` | XML parsed with the standard library or `lxml` (use `defusedxml`) |
 | `meho-route-without-login` | a route with no signed-in caller or login check in its parameters and no `dependencies=`. A login check counts only as the type (`Operator`), inside `Depends(...)`/`Security(...)`, or as a module-level name such as `_require_operator`; a plain `verify_tls: bool` or `is_admin: bool` does not |
-| `meho-url-path-from-params` | in a connector, a value from `params` in a URL path (an f-string, `+`, `.format` or `%` that starts with `/` or `http(s)://`) without `quote(...)` or a checking helper. `str()` and `.strip()`-like methods are not a check |
+| `meho-url-path-from-params` | in a connector, a value from `params` in a URL path (an f-string, `+`, `.format` or `%` that starts with `/` or `http(s)://`) without `quote(value, safe="")` or a checking helper. `str()`, `.strip()`-like methods and `quote(value)` with no `safe=` (it keeps `/`) are not a check |
 | `meho-limit-without-max` | a page size (`limit`, `page_size`, `per_page`, `max_results`, `max_rows`, `max_items`, `top_k`, `batch_size`) declared with `Query`, `Form`, `Body` or `Field` without `le=` or `lt=` |
-| `meho-yaml-read-unbounded` | YAML parsed from a whole read with no size cap (`read_text()`, `read()`, `request.body()`, `response.text`/`.content`, an open file) unless a `len(...)` check raises first |
-| `meho-archive-read-unbounded` | `extractall`, `shutil.unpack_archive`, `gzip`/`zlib`/`bz2`/`lzma.decompress`, `decompressobj().decompress(data)` without a max length, `read()` with no size on a gzip/bz2/lzma stream, and zip or tar member reads or extracts |
+| `meho-yaml-read-unbounded` | YAML parsed from a whole read with no size cap (`read_text()`, `read()`, `request.body()`, `response.text`/`.content`, an open file) unless a check of `len(...)` against an upper bound raises first. A check for an empty or short text is not a cap |
+| `meho-archive-read-unbounded` | `extractall`, `shutil.unpack_archive`, `gzip`/`zlib`/`bz2`/`lzma.decompress`, `decompressobj().decompress(data)` without a max length (or with 0), `read()` with no size on a gzip/bz2/lzma stream or a zip member, and zip or tar member reads or extracts |
 
 The taint rules (`params` into a command or script) treat a call to a
 helper as safe, so a helper that builds and quotes the text is trusted.

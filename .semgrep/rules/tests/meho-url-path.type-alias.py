@@ -15,3 +15,7 @@ async def raw_value(client, target: Target, params: dict[str, Any]):
     await client.get("/api/traces/" + trace_id)
     # ok: meho-url-path-from-params
     await client.get(f"/api/traces/{quote(trace_id, safe='')}")
+    # ruleid: meho-url-path-from-params
+    await client.get(f"/api/traces/{quote(trace_id)}")
+    # ruleid: meho-url-path-from-params
+    await client.get(f"/api/traces/{str(trace_id)}")

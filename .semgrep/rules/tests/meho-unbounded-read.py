@@ -125,6 +125,37 @@ def yaml_bounded_reads(resp, stream, text: str):
     yaml.safe_load(raw)
 
 
+def yaml_other_upper_bounds(resp, upload_text: str):
+    raw = resp.text
+    if len(raw) >= _MAX:
+        raise ValueError("the YAML text is too large")
+    # ok: meho-yaml-read-unbounded
+    yaml.safe_load(raw)
+    body = resp.text
+    if _MAX < len(body.encode("utf-8")) or _MAX < len(body):
+        raise ValueError("the YAML text is too large")
+    # ok: meho-yaml-read-unbounded
+    yaml.safe_load(body)
+
+
+def yaml_check_for_empty_is_not_a_cap(resp):
+    raw = resp.text
+    if len(raw) == 0:
+        raise ValueError("empty")
+    # ruleid: meho-yaml-read-unbounded
+    yaml.safe_load(raw)
+    short = resp.content
+    if len(short) < 10:
+        raise ValueError("too short")
+    # ruleid: meho-yaml-read-unbounded
+    yaml.safe_load(short)
+    text = resp.text
+    if not len(text):
+        raise ValueError("empty")
+    # ruleid: meho-yaml-read-unbounded
+    yaml.safe_load(text)
+
+
 def yaml_check_that_does_not_raise(resp):
     raw = resp.text
     if len(raw) > _MAX:
@@ -160,7 +191,7 @@ def archive_unbounded(data: bytes, path):
     shutil.unpack_archive(path, "/tmp/out")
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         # ruleid: meho-archive-read-unbounded
-        archive.extractall("/tmp/out")
+        archive.extractall("/tmp/out", filter="data")
         # ruleid: meho-archive-read-unbounded
         archive.extract("a.txt")
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -170,9 +201,20 @@ def archive_unbounded(data: bytes, path):
         zf.extractall("/tmp/out")
         # ruleid: meho-archive-read-unbounded
         zf.open("a.txt").read()
+        # ruleid: meho-archive-read-unbounded
+        zf.open("a.txt").read(-1)
+        with zf.open("a.txt") as member:
+            # ruleid: meho-archive-read-unbounded
+            member.read()
+            # ok: meho-archive-read-unbounded
+            member.read(_MAX + 1)
     other = zipfile.ZipFile(path)
     # ruleid: meho-archive-read-unbounded
     other.read("b.txt")
+    # ruleid: meho-archive-read-unbounded
+    zlib.decompressobj().decompress(data, 0)
+    # ruleid: meho-archive-read-unbounded
+    inflater.decompress(data, max_length=0)
 
 
 def archive_bounded(data: bytes, text: str):

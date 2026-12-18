@@ -1,5 +1,6 @@
 # Fixtures for meho-url-path.yaml. "ruleid" lines must be reported, "ok"
 # lines must not, "todoruleid" lines are known misses.
+import urllib.parse
 from typing import Any
 from urllib.parse import quote
 
@@ -102,6 +103,43 @@ async def empty_params(client):
 
 async def str_of_a_variable(client, params: dict[str, Any]):
     vm_id = params["vm_id"]
-    # Semgrep treats str() on a variable as a helper call. Known miss.
-    # todoruleid: meho-url-path-from-params
+    # str() keeps "../admin" as it is, also on a variable.
+    # ruleid: meho-url-path-from-params
     await client.get(f"/api/vcenter/vm/{str(vm_id)}")
+    host = vm_id.lower()
+    # ruleid: meho-url-path-from-params
+    await client.get(f"/api/vcenter/host/{host}")
+
+
+async def quote_keeps_slashes(client, params: dict[str, Any]):
+    # quote() with no safe= keeps "/", so "../../admin" stays as it is.
+    # ruleid: meho-url-path-from-params
+    await client.get(f"/api/items/{quote(params['id'])}")
+    # ruleid: meho-url-path-from-params
+    await client.get("/api/items/" + urllib.parse.quote(params["id"]))
+    item_id = params["id"]
+    # ruleid: meho-url-path-from-params
+    await client.get(f"/api/items/{quote(item_id)}")
+    quoted = quote(str(item_id))
+    # ruleid: meho-url-path-from-params
+    await client.get(f"/api/items/{quoted}")
+    # safe="" also turns "/" into %2F.
+    # ok: meho-url-path-from-params
+    await client.get(f"/api/items/{quote(params['id'], safe='')}")
+    # ok: meho-url-path-from-params
+    await client.get(f"/api/items/{urllib.parse.quote(item_id, '')}")
+    # ok: meho-url-path-from-params
+    await client.get(f"/api/items/{quote(item_id, safe='')}")
+    # A fixed value in quote() is not from the caller.
+    # ok: meho-url-path-from-params
+    await client.get(f"/api/items/{quote('a b')}")
+
+
+async def other_f_string_prefixes(client, params: dict[str, Any]):
+    name = params["name"]
+    # ruleid: meho-url-path-from-params
+    await client.get(rf"/api/items/{name}")
+    # ruleid: meho-url-path-from-params
+    await client.get(F"/api/items/{name}")
+    # ok: meho-url-path-from-params
+    await client.get(rf"/api/items/{quote(name, safe='')}")

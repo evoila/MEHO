@@ -6,8 +6,8 @@ rules:
     severity: ERROR
     mode: taint
     options:
-      # A helper call (quote, quote_segment, path_param, int, a check that
-      # raises) is trusted. Only string building carries a value into the
+      # A helper call (quote(value, safe=""), quote_segment, path_param,
+      # int, a check that raises) is trusted. Only string building carries a value into the
       # URL.
       taint_assume_safe_functions: true
       taint_assume_safe_indexes: true
@@ -36,9 +36,38 @@ rules:
               - metavariable-regex:
                   metavariable: $METHOD
                   regex: ^(strip|lstrip|rstrip|lower|upper|casefold|removeprefix|removesuffix|replace)$
+          # quote(value) with no safe= keeps "/" (the default is safe="/"),
+          # so "../../admin" stays as it is. Only safe="" is a check.
+          - pattern: urllib.parse.quote(<... params ...>)
+          - patterns:
+              - pattern-inside: |
+                  $VALUE = <... params ...>
+                  ...
+              - pattern: urllib.parse.quote(<... $VALUE ...>)
+    pattern-propagators:
+      # str() and the string methods keep the value as it is.
+      - patterns:
+          - pattern: $TO
+          - pattern: str($FROM)
+        from: $FROM
+        to: $TO
+      - patterns:
+          - pattern: $TO
+          - pattern: $FROM.$METHOD(...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(strip|lstrip|rstrip|lower|upper|casefold|removeprefix|removesuffix|replace)$
+        from: $FROM
+        to: $TO
+      # Only for an assignment: a propagator on the call itself makes
+      # every quote(...) call pass the value on, safe="" too.
+      - pattern: $TO = urllib.parse.quote($FROM)
+        from: $FROM
+        to: $TO
     pattern-sinks:
-      # The whole f-string: its text starts with "/" or "http(s)://" and has
-      # no space, so it is a URL and not a message. Semgrep reads files with
+      # The whole f-string (also rf"", fr"" and F""): its text starts with
+      # "/" or "http(s)://" and has no space, so it is a URL and not a
+      # message. Semgrep reads files with
       # a "type X = ..." line with an older parser that cannot match a
       # pattern inside an f-string, so the sink is the whole string.
       - patterns:
@@ -46,7 +75,7 @@ rules:
           - pattern: f"..."
           - metavariable-regex:
               metavariable: $URL
-              regex: ^f(["'])(/|https?://)([^\s{}]|\{[^{}]*\})*\1$
+              regex: ^(?i:f|rf|fr)(["'])(/|https?://)([^\s{}]|\{[^{}]*\})*\1$
       # The older parser drops the quotes of a plain string, so they are
       # optional here.
       - patterns:
