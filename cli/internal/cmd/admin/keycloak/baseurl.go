@@ -4,6 +4,7 @@
 package keycloak
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -20,7 +21,7 @@ import (
 // same rule `meho login` applies to the backplane URL.
 func checkKeycloakBaseURL(raw string, allowHTTPLoopback bool) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Hostname() == "" {
 		return fmt.Errorf(
 			"--keycloak-base-url %q is not a full URL like https://keycloak.example.com",
 			raw)
@@ -48,19 +49,48 @@ func checkKeycloakBaseURL(raw string, allowHTTPLoopback bool) error {
 	}
 }
 
+// errRedirect is the fixed error for any 3xx answer from Keycloak. It
+// names neither the redirect target nor the answer body, since either
+// can carry a password or token.
+var errRedirect = errors.New(
+	"keycloak answered with a redirect; not following it, so the admin " +
+		"password and token stay with the URL you gave. Put the final " +
+		"Keycloak URL in --keycloak-base-url")
+
 // withoutRedirects returns a copy of c that never follows a redirect.
 // A 307/308 redirect would resend the form with the admin password to
-// wherever Keycloak (or something in between) points, so a redirect
-// stops the run instead. The operator then puts the final Keycloak URL
-// in --keycloak-base-url.
+// wherever Keycloak (or something in between) points, so any 3xx answer
+// stops the run with errRedirect instead.
+//
+// CheckRedirect alone is not enough: an error from it comes back wrapped
+// with the raw Location URL. So CheckRedirect hands the 3xx answer back
+// unread, and the transport turns it into errRedirect.
 func withoutRedirects(c *http.Client) *http.Client {
-	cp := *c
-	cp.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
-		return fmt.Errorf(
-			"keycloak answered with a redirect to %s; not following it, "+
-				"so the admin password and token stay with the URL you gave. "+
-				"Put the final Keycloak URL in --keycloak-base-url",
-			req.URL.Host)
+	var cp http.Client
+	if c != nil {
+		cp = *c
+	}
+	next := cp.Transport
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	cp.Transport = noRedirectTransport{next: next}
+	cp.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
 	return &cp
+}
+
+type noRedirectTransport struct{ next http.RoundTripper }
+
+func (t noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		_ = resp.Body.Close()
+		return nil, errRedirect
+	}
+	return resp, nil
 }

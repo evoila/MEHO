@@ -85,14 +85,20 @@ func TestFallbackStoreKeyringSaveMakesNoFile(t *testing.T) {
 	}
 }
 
-// A file that can't be cleaned up does not fail a save that worked in
-// the keyring, and the keyring stays the backend named to the operator.
-func TestFallbackStoreKeyringSaveIgnoresEvictionError(t *testing.T) {
+// A file that can't be cleaned up fails the save, so the operator learns
+// the old login is still on disk. The keyring still holds the new token
+// and is the backend named to the operator. The error carries no token.
+func TestFallbackStoreKeyringSaveReportsEvictionError(t *testing.T) {
 	keyring := &fakeStore{label: "OS keyring"}
 	file := &fakeStore{label: "credentials file", deleteErr: errors.New("disk is read-only")}
 	store := newFallbackStore(keyring, file)
-	if err := store.Save(DefaultService, "user", StoredToken{AccessToken: "new"}); err != nil {
-		t.Fatalf("save: %v", err)
+	tok := StoredToken{AccessToken: "made-up-new-access-7f3a", RefreshToken: "made-up-new-refresh-7f3a"}
+	err := store.Save(DefaultService, "user", tok)
+	if err == nil || !strings.Contains(err.Error(), "could not remove the old copy") {
+		t.Fatalf("err = %v, want the eviction error", err)
+	}
+	if strings.Contains(err.Error(), "made-up-new") {
+		t.Errorf("error carries a token: %v", err)
 	}
 	if file.deleteCalls != 1 {
 		t.Errorf("eviction tries: got %d, want 1", file.deleteCalls)
@@ -100,8 +106,29 @@ func TestFallbackStoreKeyringSaveIgnoresEvictionError(t *testing.T) {
 	if file.saveCalls != 0 {
 		t.Errorf("file must not get the token; saveCalls = %d", file.saveCalls)
 	}
+	if !keyring.hasToken {
+		t.Error("keyring lost the new token")
+	}
 	if got := store.Describe(); got != "OS keyring" {
 		t.Errorf("describe = %q, want OS keyring", got)
+	}
+}
+
+// A real credentials file that can't be read (broken JSON) holding an old
+// login also fails the save, and neither the old nor the new refresh
+// token shows in the error.
+func TestFallbackStoreKeyringSaveReportsBrokenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(path, []byte(`{"entries": {"made-up-old-refresh-7f3a"`), 0o600); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	store := newFallbackStore(&fakeStore{label: "OS keyring"}, NewFileStoreAt(path))
+	err := store.Save(DefaultService, "user", StoredToken{AccessToken: "new", RefreshToken: "made-up-new-refresh-7f3a"})
+	if err == nil {
+		t.Fatal("want an error for a credentials file that can't be read")
+	}
+	if strings.Contains(err.Error(), "made-up-old-refresh") || strings.Contains(err.Error(), "made-up-new-refresh") {
+		t.Errorf("error carries a token: %v", err)
 	}
 }
 

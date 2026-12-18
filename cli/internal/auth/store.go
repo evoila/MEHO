@@ -445,7 +445,8 @@ func NewTokenStore() (TokenStore, error) {
 //
 //   - On a keyring Save that succeeds, Save evicts any entry the file
 //     still holds for the same (service, user) from an earlier
-//     size-triggered fallback, so no stale token is left on disk.
+//     size-triggered fallback, so no stale token is left on disk. If
+//     that eviction fails, Save returns an error.
 //   - On a size-triggered fallback, Save also *evicts* any entry the
 //     keyring still holds for the same (service, user) — a smaller,
 //     now-stale login that fit under the cap — so a later Load can't
@@ -503,13 +504,17 @@ func (s *fallbackStore) Save(service, user string, tok StoredToken) error {
 		// was too big for the keyring may have left a copy in the file
 		// (credentials.json). Evict it so no stale refresh token stays
 		// on disk and a later Load can't pick it over the keyring entry.
-		// Best-effort, like the keyring eviction below: fileStore.Delete
-		// maps "absent" to nil and makes no file, and a delete failure
-		// must not fail a Save that already succeeded in the keyring.
-		_ = s.secondary.Delete(service, user)
+		// fileStore.Delete maps "absent" to nil and makes no file, so an
+		// error here is a real failure (rights, lock, broken JSON). It
+		// fails the Save: the old refresh token would stay on disk.
+		derr := s.secondary.Delete(service, user)
 		s.mu.Lock()
 		s.lastBackend = s.primary
 		s.mu.Unlock()
+		if derr != nil {
+			return fmt.Errorf("meho: saved the token in %s, but could not remove the old copy from %s: %w",
+				s.primary.Describe(), s.secondary.Describe(), derr)
+		}
 		return nil
 	}
 	if !errors.Is(err, keyring.ErrSetDataTooBig) {

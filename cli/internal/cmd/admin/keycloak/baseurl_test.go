@@ -6,6 +6,7 @@ package keycloak
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,8 @@ func TestCheckKeycloakBaseURL(t *testing.T) {
 		{"other scheme", "ftp://keycloak.example.com", true, "must use https://"},
 		{"no scheme", "keycloak.example.com", false, "not a full URL"},
 		{"no host", "https://", false, "not a full URL"},
+		{"port but no host", "https://:8443", false, "not a full URL"},
+		{"http port but no host", "http://:8080", true, "not a full URL"},
 		{"bad URL", "https://%zz", false, "not a full URL"},
 	}
 	for _, tc := range cases {
@@ -57,17 +60,13 @@ func TestCheckKeycloakBaseURL(t *testing.T) {
 // A plain http:// URL to another host stops Bootstrap before anything is
 // sent, so the admin password never leaves the machine.
 func TestBootstrap_RefusesHTTPBeforeSending(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		hits.Add(1)
-	}))
-	t.Cleanup(srv.Close)
+	counter := &countingTransport{}
 	prev := httpClientOverride
-	httpClientOverride = srv.Client()
+	httpClientOverride = &http.Client{Transport: counter}
 	t.Cleanup(func() { httpClientOverride = prev })
 
 	opts := fullOpts()
-	opts.AdminPassword = "made-up-secret-b097"
+	opts.AdminPassword = "made-up-admin-password-7f3a"
 	opts.KeycloakBaseURL = "http://keycloak.example.com"
 	opts.InsecureAllowHTTP = true
 	opts.Out = io.Discard
@@ -75,56 +74,95 @@ func TestBootstrap_RefusesHTTPBeforeSending(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "must use https://") {
 		t.Fatalf("err = %v, want an https error", err)
 	}
-	if strings.Contains(err.Error(), "made-up-secret-b097") {
+	if strings.Contains(err.Error(), "made-up-admin-password-7f3a") {
 		t.Error("error text carries the admin password")
 	}
-	if hits.Load() != 0 {
-		t.Errorf("Keycloak got %d requests, want 0", hits.Load())
+	if n := counter.calls.Load(); n != 0 {
+		t.Errorf("%d requests were sent, want 0", n)
 	}
 }
 
-// Keycloak (or a proxy) that answers the admin login with a redirect does
-// not get the password resent anywhere: Bootstrap stops, and the target
-// of the redirect gets no request.
-func TestBootstrap_DoesNotFollowRedirects(t *testing.T) {
-	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			var elsewhere atomic.Int32
-			var gotBody atomic.Value
-			other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				elsewhere.Add(1)
-				b, _ := io.ReadAll(r.Body)
-				gotBody.Store(string(b))
-			}))
-			t.Cleanup(other.Close)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				http.Redirect(w, r, other.URL+r.URL.Path, status)
-			}))
-			t.Cleanup(srv.Close)
-			prev := httpClientOverride
-			httpClientOverride = srv.Client()
-			t.Cleanup(func() { httpClientOverride = prev })
+// countingTransport counts every request it is handed and sends none.
+type countingTransport struct{ calls atomic.Int32 }
 
-			opts := fullOpts()
-			opts.AdminPassword = "made-up-secret-b097"
-			opts.KeycloakBaseURL = srv.URL
-			opts.InsecureAllowHTTP = true
-			var out bytes.Buffer
-			opts.Out = &out
-			_, err := Bootstrap(context.Background(), opts)
-			if err == nil || !strings.Contains(err.Error(), "not following it") {
-				t.Fatalf("err = %v, want a refused redirect", err)
+func (c *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	c.calls.Add(1)
+	return nil, errors.New("countingTransport sends nothing")
+}
+
+// Keycloak (or a proxy) that answers with a redirect, on the admin login
+// or on a later admin API call, does not get the password or token resent
+// anywhere: Bootstrap stops, the redirect target gets no request, and
+// neither the made-up secrets in the Location URL nor the password show
+// in any output.
+func TestBootstrap_DoesNotFollowRedirects(t *testing.T) {
+	const password = "made-up-admin-password-7f3a"
+	const locSecret = "made-up-location-secret-7f3a"
+	statuses := []int{
+		http.StatusMovedPermanently, http.StatusFound,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect,
+	}
+	for _, afterLogin := range []bool{false, true} {
+		for _, status := range statuses {
+			name := http.StatusText(status)
+			if afterLogin {
+				name += " after login"
 			}
-			if elsewhere.Load() != 0 {
-				t.Errorf("redirect target got %d requests (body %v), want 0",
-					elsewhere.Load(), gotBody.Load())
-			}
-			for _, s := range []string{err.Error(), out.String()} {
-				if strings.Contains(s, "made-up-secret-b097") {
-					t.Errorf("output carries the admin password: %s", s)
+			t.Run(name, func(t *testing.T) {
+				var elsewhere atomic.Int32
+				other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					elsewhere.Add(1)
+				}))
+				t.Cleanup(other.Close)
+				fake := newFakeKeycloak().handler()
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					isLogin := r.URL.Path == "/realms/master/protocol/openid-connect/token"
+					if afterLogin && isLogin {
+						fake(w, r)
+						return
+					}
+					loc := strings.Replace(other.URL, "http://", "http://user:"+locSecret+"@", 1) +
+						r.URL.Path + "?token=" + locSecret
+					w.Header().Set("Location", loc)
+					w.WriteHeader(status)
+					_, _ = io.WriteString(w, "body "+locSecret)
+				}))
+				t.Cleanup(srv.Close)
+				prev := httpClientOverride
+				httpClientOverride = srv.Client()
+				t.Cleanup(func() { httpClientOverride = prev })
+
+				opts := fullOpts()
+				opts.AdminPassword = password
+				opts.KeycloakBaseURL = srv.URL
+				opts.InsecureAllowHTTP = true
+				var out, errOut bytes.Buffer
+				opts.Out = &out
+				opts.Err = &errOut
+				_, err := Bootstrap(context.Background(), opts)
+				if !errors.Is(err, errRedirect) {
+					t.Fatalf("err = %v, want errRedirect", err)
 				}
-			}
-		})
+				if n := elsewhere.Load(); n != 0 {
+					t.Errorf("redirect target got %d requests, want 0", n)
+				}
+				for _, s := range []string{err.Error(), out.String(), errOut.String()} {
+					for _, secret := range []string{password, locSecret} {
+						if strings.Contains(s, secret) {
+							t.Errorf("output carries %q: %s", secret, s)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// A nil client still gets the no-redirect guard.
+func TestWithoutRedirects_NilClient(t *testing.T) {
+	c := withoutRedirects(nil)
+	if _, ok := c.Transport.(noRedirectTransport); !ok {
+		t.Fatalf("transport = %T, want noRedirectTransport", c.Transport)
 	}
 }
 
