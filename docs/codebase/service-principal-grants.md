@@ -421,7 +421,7 @@ run approval runs its call for a service login. `targets.update` is
 every call waits for a person ([targets.md](targets.md)).
 
 The **target scope** is an explicit list of targets (`target_ids`), each
-named by its id (#3111). No wildcard and no pattern names a target:
+named by its id. No wildcard and no pattern names a target:
 
 - MEHO checks each target by itself when the grant is made: it must be a
   live target of the maker's tenant, and its high-risk mark counts for the
@@ -898,7 +898,7 @@ on one of these routers has no matching CLI verb in that reference.
   lookup index + two partial unique indexes.
 - `alembic/versions/0098_add_service_principal_grant_target_selector.py`
   (#3349) — selector columns + narrowed targetless partial unique index.
-- `alembic/versions/0213_end_target_selector_grants.py` (#3111) — ends every
+- `alembic/versions/0213_end_target_selector_grants.py` — ends every
   live selector grant.
 - `operations/service_grants.py` — CRUD service + `find_live_grant`
   (exact target match) + `null_target_only_park_hint` (#3349) +

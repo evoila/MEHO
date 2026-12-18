@@ -550,6 +550,24 @@ def test_a_target_named_twice_shows_next_to_the_targets_field() -> None:
     assert _service_grant_count() == 0
 
 
+@pytest.mark.parametrize("field", ["target_id", "target_product", "target_name_pattern"])
+@pytest.mark.parametrize("value", ["", "vmware", "esx-*", str(uuid.UUID(int=7))])
+def test_a_removed_target_field_of_an_older_page_is_refused(field: str, value: str) -> None:
+    """Without the refusal, the blank Targets box would make a grant with no target."""
+    response = _post_create(_service_form(**{field: value}))
+    assert response.status_code == 422, response.text
+    assert "from an older page" in response.text
+    assert field in response.text
+    assert _service_grant_count() == 0
+
+
+def test_a_targets_box_over_the_length_cap_is_refused() -> None:
+    response = _post_create(_service_form(target_ids=" " * 4097))
+    assert response.status_code == 422, response.text
+    assert "at most 4096 characters" in response.text
+    assert _service_grant_count() == 0
+
+
 def test_a_target_of_another_tenant_is_refused_and_no_grant_is_made() -> None:
     _seed_tenant(_TENANT_B, "tenant-b")
     own = _seed_target(_TENANT_A, "esx-01")

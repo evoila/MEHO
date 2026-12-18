@@ -677,7 +677,7 @@ async def test_ended_grant_of_another_key_is_not_marked() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Explicit target lists (#3111)
+# Explicit target lists
 # ---------------------------------------------------------------------------
 
 

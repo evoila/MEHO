@@ -137,6 +137,12 @@ _CREATE_FORM_FIELDS = frozenset(
 _SCHEMA_TO_FORM_FIELD = {"op_id": "op", "op_pattern": "op"}
 
 
+# The target fields of older releases. A standing grant now names its targets in ``target_ids``.
+_REMOVED_TARGET_FIELDS = ("target_id", "target_product", "target_name_pattern")
+# Enough for the most targets one grant takes (50 UUIDs) with any separators.
+_TARGET_IDS_TEXT_MAX = 4096
+
+
 def _create_form_errors(exc: Exception) -> dict[str, str]:
     """Map a refused create to form field -> message.
 
@@ -338,6 +344,19 @@ async def _create(
             # Before the touch card, so a target the grant service refuses makes no challenge row.
             validate_target_scope(payload.target_scope)
         elif kind == "service":
+            if len(target_ids or "") > _TARGET_IDS_TEXT_MAX:
+                raise ValueError(
+                    f"The targets box takes at most {_TARGET_IDS_TEXT_MAX} characters."
+                )
+            # A form of an older page can still send a removed target field. Refuse it, so the
+            # form never makes a grant with no target in its place.
+            form = await request.form()
+            removed = [key for key in _REMOVED_TARGET_FIELDS if key in form]
+            if removed:
+                raise ValueError(
+                    f"This form is from an older page and sends {', '.join(removed)}. Reload the "
+                    "page. A grant names each target by its UUID in the Targets box."
+                )
             payload = ServiceGrantCreate.model_validate(
                 {
                     "principal_sub": principal_sub,

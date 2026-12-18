@@ -35,7 +35,9 @@ GRANTS_PATH = "/api/v1/service-principals/grants"
 PAGE = 100
 
 
-def read_grants(rest: Callable[[str], Reply], sub: str) -> tuple[list[Any] | None, Reply | None]:
+def read_grants(
+    rest: Callable[[str], Reply], sub: str
+) -> tuple[list[Any] | None, Reply | None]:
     """Every active grant of *sub*, read page by page; or None and the answer that failed.
 
     *rest* sends one GET to a path. The read goes on until a page with fewer
@@ -80,7 +82,13 @@ def _active(grant: Mapping[str, Any], now: datetime) -> bool:
 
 
 def _covers_target(grant: Mapping[str, Any], target: Mapping[str, Any] | None) -> bool:
-    """MEHO's target match: the grant's target id is the call's target, or both have none."""
+    """MEHO's target match: the grant's target id is the call's target, or both have none.
+
+    An orphaned grant (its target is deleted, or it is a target selector of an older release)
+    covers no call, also a call with no target.
+    """
+    if grant.get("orphaned"):
+        return False
     target_id = grant.get("target_id")
     if target is None:
         return target_id is None
