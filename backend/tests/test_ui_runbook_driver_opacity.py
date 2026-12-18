@@ -1170,9 +1170,9 @@ def test_route_ordering_start_before_run_id_before_slug() -> None:
     a ``run_id``), and the driver's ``{run_id}`` GET + ``next``/``abort``/
     ``reassign`` POSTs are all BEFORE the ``/ui/runbooks/{slug}`` catch-all
     (else ``runs`` binds as a ``slug``). Also asserts the reassign route
-    declares the ``require_ui_admin`` dependency.
+    declares the ``require_ui_admin_person`` dependency.
     """
-    from meho_backplane.ui.auth.middleware import require_ui_admin
+    from meho_backplane.ui.auth.middleware import require_ui_admin_person
     from meho_backplane.ui.routes.runbooks.routes import build_runbooks_router
 
     router = build_runbooks_router()
@@ -1200,7 +1200,7 @@ def test_route_ordering_start_before_run_id_before_slug() -> None:
     assert abort_i < slug_i
     assert reassign_i < slug_i
 
-    # The reassign route declares the require_ui_admin hard dependency.
+    # The reassign route declares the require_ui_admin_person hard dependency.
     reassign_route = next(
         route
         for route in router.routes
@@ -1208,7 +1208,7 @@ def test_route_ordering_start_before_run_id_before_slug() -> None:
         and "POST" in (getattr(route, "methods", None) or set())
     )
     dep_calls = [dep.call for dep in reassign_route.dependant.dependencies]
-    assert require_ui_admin in dep_calls, "reassign route must Depend on require_ui_admin"
+    assert require_ui_admin_person in dep_calls, "reassign route must Depend on require_ui_admin_person"
 
 
 def test_driver_page_reload_shows_failed_step_banner() -> None:

@@ -62,6 +62,7 @@ SIGN_IN_CHECKS: Final[frozenset[str]] = frozenset(
 #: either: a person with the read-only role passes it.
 RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
     {
+        "meho_backplane.api.v1._person_writes:require_admin_person.<locals>._require_admin_person",
         "meho_backplane.api.v1.health:_status_operator",
         "meho_backplane.api.v1.instance_settings:_require_drift_checker",
         "meho_backplane.api.v1.instance_settings:_require_human_settings_admin",
@@ -83,6 +84,7 @@ RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
         "meho_backplane.first_start:_require_admin_person",
         "meho_backplane.metrics_access:verify_metrics_access",
         "meho_backplane.ui.auth.middleware:require_ui_admin",
+        "meho_backplane.ui.auth.middleware:require_ui_admin_person",
         "meho_backplane.ui.auth.middleware:require_ui_any_role",
         "meho_backplane.ui.auth.middleware:require_ui_call_role",
         "meho_backplane.ui.auth.middleware:require_ui_operator",
