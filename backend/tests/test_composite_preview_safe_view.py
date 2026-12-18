@@ -304,12 +304,12 @@ def test_ingested_preview_hash_stays_without_a_digest() -> None:
         key: envelope.get(key)
         for key in ("connector_id", "op_id", "method", "resolved_path", "query", "redacted_body")
     }
-    projection.update(target=None, headers_digest=None)
+    projection.update(tenant_id=None, target=None, headers_digest=None)
     canonical = json.dumps(projection, sort_keys=True, default=str, separators=(",", ":"))
     assert (
-        compute_preview_hash(envelope, target=None)
+        compute_preview_hash(envelope, tenant_id=None, target=None)
         == hashlib.sha256(canonical.encode()).hexdigest()
     )
     assert compute_preview_hash(
-        {**envelope, PARAMS_DIGEST_KEY: "ab" * 32}, target=None
-    ) != compute_preview_hash(envelope, target=None)
+        {**envelope, PARAMS_DIGEST_KEY: "ab" * 32}, tenant_id=None, target=None
+    ) != compute_preview_hash(envelope, tenant_id=None, target=None)

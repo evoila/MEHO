@@ -389,7 +389,9 @@ async def test_preview_of_a_call_that_is_not_a_credential_write_is_unchanged(
     assert envelope["query"] is None
     assert envelope["redacted_body"] == {"title": "plain", "password": "plain-field-text"}
     assert PARAMS_DIGEST_KEY not in envelope
-    assert envelope["preview_hash"] == compute_preview_hash(envelope, target=target)
+    assert envelope["preview_hash"] == compute_preview_hash(
+        envelope, tenant_id=_make_operator().tenant_id, target=target
+    )
 
 
 @pytest.mark.asyncio

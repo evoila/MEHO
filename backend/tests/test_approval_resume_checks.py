@@ -72,7 +72,9 @@ _PREVIEW: dict[str, Any] = {
     "query": {},
     "redacted_body": None,
 }
-_PREVIEW["preview_hash"] = preview_module.compute_preview_hash(_PREVIEW, target=None)
+_PREVIEW["preview_hash"] = preview_module.compute_preview_hash(
+    _PREVIEW, tenant_id=_TENANT_ID, target=None
+)
 
 
 @pytest.fixture(autouse=True)

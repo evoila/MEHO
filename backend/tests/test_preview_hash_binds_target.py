@@ -9,8 +9,10 @@ but not the target or the headers. So a preview made on one target could
 be shown on a call to another target with the same path, or with other
 header values. These tests check that both now change the hash:
 
-* another target (another id, host, port or per-call ``fqdn``) and a
-  target in a second tenant give another hash, and the park is refused;
+* another target (another id, host, port, per-call ``fqdn``, sign-in,
+  TLS or ``extras`` setting) and a target in a second tenant give another
+  hash, and the park is refused;
+* a call without a target still names the caller's tenant;
 * another header value gives another hash, and the park is refused;
 * a made-up secret in a header shows up in neither the preview nor the
   hash input as plain text;
@@ -37,6 +39,7 @@ from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._preview import _PREVIEW_BUILDERS, register_preview_builder
 from meho_backplane.operations._request_preview import compute_preview_hash, preview_dispatch
+from meho_backplane.operations.approval_resume_checks import TARGET_HASH_FIELDS
 from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.redaction import clear_overrides
 from meho_backplane.settings import get_settings
@@ -48,12 +51,13 @@ from tests.test_destructive_preview_binding import (
     _register_recording_connector,
 )
 
-_TENANT_A: UUID = UUID("00000000-0000-0000-0000-0000000b0661")
-_TENANT_B: UUID = UUID("00000000-0000-0000-0000-0000000b0662")
+_TENANT_A: UUID = UUID("11111111-1111-1111-1111-111111111111")
+_TENANT_B: UUID = UUID("22222222-2222-2222-2222-222222222222")
+_TARGET_FIELDS = ("id", "tenant_id", *TARGET_HASH_FIELDS)
 _OP_ID = "DELETE:/vms/{vm}"
 _CONNECTOR_ID = "gh-rest-3"
 _HEADER = "X-Confirm-Token"
-_MADE_UP_SECRET = "FAKE-header-secret-b066"
+_MADE_UP_SECRET = "made-up-header-secret-value"
 
 _ENVELOPE: dict[str, Any] = {
     "status": "ok",
@@ -188,15 +192,31 @@ async def _park(
 # ---------------------------------------------------------------------------
 
 
+def _hash(
+    target: Any, *, tenant_id: UUID | None = _TENANT_A, headers: dict[str, Any] | None = None
+) -> str:
+    return compute_preview_hash(_ENVELOPE, tenant_id=tenant_id, target=target, headers=headers)
+
+
 @pytest.mark.parametrize(
     "change",
     [
-        {"id": uuid.UUID("00000000-0000-0000-0000-0000000b0669")},
+        {"id": uuid.UUID("33333333-3333-3333-3333-333333333333")},
         {"tenant_id": _TENANT_B},
+        {"product": "other"},
         {"host": "other.example.test"},
         {"port": 8443},
         {"fqdn": "virtual.example.test"},
+        {"secret_ref": "other/secret/path"},
+        {"secret_field_map": {"token": "other_field"}},
+        {"auth_model": "per_user"},
+        {"vpn_required": True},
+        {"verify_tls": False},
+        {"tls_ca_pin": "ab" * 32},
+        {"tls_server_name": "other.example.test"},
+        {"extras": {"path_prefix": "/other"}},
     ],
+    ids=lambda change: next(iter(change)),
 )
 def test_a_change_to_the_target_changes_the_hash(change: dict[str, Any]) -> None:
     target = _target()
@@ -205,39 +225,45 @@ def test_a_change_to_the_target_changes_the_hash(change: dict[str, Any]) -> None
     for field, value in change.items():
         setattr(other, field, value)
 
-    assert compute_preview_hash(_ENVELOPE, target=target) == compute_preview_hash(
-        _ENVELOPE, target=target
-    )
-    assert compute_preview_hash(_ENVELOPE, target=target) != compute_preview_hash(
-        _ENVELOPE, target=other
-    )
+    assert _hash(target) == _hash(target)
+    assert _hash(target) != _hash(other)
 
 
 def test_a_call_without_a_target_has_its_own_hash() -> None:
-    assert compute_preview_hash(_ENVELOPE, target=None) != compute_preview_hash(
-        _ENVELOPE, target=_target()
-    )
+    assert _hash(None) != _hash(_target())
+
+
+def test_a_call_without_a_target_names_the_callers_tenant() -> None:
+    """Two tenants calling the same op without a target get different hashes."""
+    assert _hash(None, tenant_id=_TENANT_A) == _hash(None, tenant_id=_TENANT_A)
+    assert _hash(None, tenant_id=_TENANT_A) != _hash(None, tenant_id=_TENANT_B)
+    assert _hash(None, tenant_id=_TENANT_A) != _hash(None, tenant_id=None)
+
+
+def test_the_callers_tenant_changes_the_hash_of_the_same_target() -> None:
+    target = _target()
+    assert _hash(target, tenant_id=_TENANT_A) != _hash(target, tenant_id=_TENANT_B)
 
 
 def test_a_target_with_missing_fields_still_hashes() -> None:
     """An object that lacks some target fields counts them as empty, it does not fail."""
 
     class _Bare:
-        id = uuid.UUID("00000000-0000-0000-0000-0000000b0663")
+        id = uuid.UUID("44444444-4444-4444-4444-444444444444")
 
-    assert len(compute_preview_hash(_ENVELOPE, target=_Bare())) == 64
+    assert len(_hash(_Bare())) == 64
 
 
 def test_headers_change_the_hash_and_no_headers_equals_empty_headers() -> None:
     target = _target()
-    plain = compute_preview_hash(_ENVELOPE, target=target)
+    plain = _hash(target)
 
-    assert compute_preview_hash(_ENVELOPE, target=target, headers=None) == plain
-    assert compute_preview_hash(_ENVELOPE, target=target, headers={}) == plain
-    first = compute_preview_hash(_ENVELOPE, target=target, headers={_HEADER: "a"})
+    assert _hash(target, headers=None) == plain
+    assert _hash(target, headers={}) == plain
+    first = _hash(target, headers={_HEADER: "a"})
     assert first != plain
-    assert first != compute_preview_hash(_ENVELOPE, target=target, headers={_HEADER: "b"})
-    assert first == compute_preview_hash(_ENVELOPE, target=target, headers={_HEADER: "a"})
+    assert first != _hash(target, headers={_HEADER: "b"})
+    assert first == _hash(target, headers={_HEADER: "a"})
 
 
 def test_the_header_digest_is_keyed_not_a_plain_hash() -> None:
@@ -249,20 +275,15 @@ def test_the_header_digest_is_keyed_not_a_plain_hash() -> None:
     ).hexdigest()
     source = {key: _ENVELOPE.get(key) for key in _ENVELOPE if key != "status"}
     source.update(
-        target={
-            "id": target.id,
-            "tenant_id": target.tenant_id,  # type: ignore[attr-defined]
-            "host": target.host,
-            "port": target.port,
-            "fqdn": target.fqdn,
-        },
+        tenant_id=_TENANT_A,
+        target={field: getattr(target, field, None) for field in _TARGET_FIELDS},
         headers_digest=plain_digest,
     )
     guessed = hashlib.sha256(
         json.dumps(source, sort_keys=True, default=str, separators=(",", ":")).encode()
     ).hexdigest()
 
-    assert compute_preview_hash(_ENVELOPE, target=target, headers=headers) != guessed
+    assert _hash(target, headers=headers) != guessed
 
 
 # ---------------------------------------------------------------------------
@@ -306,14 +327,16 @@ async def test_a_preview_of_the_same_target_still_parks() -> None:
 
 @pytest.mark.asyncio
 async def test_a_preview_from_a_second_tenant_does_not_park() -> None:
-    """Tenant B shows tenant A's hash on its own look-alike target: refused."""
+    """Tenant B shows tenant A's hash on a look-alike target with the same id: refused."""
     connector = _register_recording_connector()
     register_preview_builder(_OP_ID, _blast_radius_builder)
     await _insert_delete_op_with_header()
     params = {"vm": "vm-42"}
+    tenant_a_target = _target(_TENANT_A)
+    tenant_b_target = _target(_TENANT_B, id=tenant_a_target.id)
 
-    envelope = await _preview(_target(_TENANT_A), params, tenant_id=_TENANT_A)
-    result = await _park(_target(_TENANT_B), params, envelope["preview_hash"], tenant_id=_TENANT_B)
+    envelope = await _preview(tenant_a_target, params, tenant_id=_TENANT_A)
+    result = await _park(tenant_b_target, params, envelope["preview_hash"], tenant_id=_TENANT_B)
 
     assert result.status == "denied"
     assert result.extras["error_code"] == "preview_hash_mismatch"

@@ -555,7 +555,9 @@ async def test_destructive_request_checks_the_preview_again(
         "query": {},
         "redacted_body": None,
     }
-    envelope["preview_hash"] = preview_module.compute_preview_hash(envelope, target=None)
+    envelope["preview_hash"] = preview_module.compute_preview_hash(
+        envelope, tenant_id=_TENANT_ID, target=None
+    )
 
     async def _preview(**_kwargs: Any) -> dict[str, Any]:
         return envelope
@@ -565,7 +567,9 @@ async def test_destructive_request_checks_the_preview_again(
     async with get_sessionmaker()() as s:
         row = await get_request(s, tenant_id=_TENANT_ID, request_id=request_id)
         row.preview_hash = (
-            preview_module.compute_preview_hash(envelope, target=None) if same_preview else "0" * 64
+            preview_module.compute_preview_hash(envelope, tenant_id=_TENANT_ID, target=None)
+            if same_preview
+            else "0" * 64
         )
         await s.commit()
 

@@ -121,6 +121,7 @@ from meho_backplane.operations._validate import (
     policy_gate,
     validate_params,
 )
+from meho_backplane.operations.approval_resume_checks import TARGET_HASH_FIELDS
 from meho_backplane.operations.credential_read import raise_descriptor_for_reveal
 from meho_backplane.operations.grant_approval import nobody_approves_reason
 from meho_backplane.operations.license_reads import is_license_read
@@ -176,8 +177,10 @@ _RATE_LIMITED_KEYS: Final[tuple[str, ...]] = ("error_code", "kind", "limit", "re
 
 
 #: The target fields that name the system a preview is for: the row (id and
-#: tenant) and where the call goes (host, port and the per-call ``fqdn``).
-_PREVIEW_TARGET_FIELDS: Final[tuple[str, ...]] = ("id", "tenant_id", "host", "port", "fqdn")
+#: tenant) and every setting that decides where and how MEHO connects
+#: (:data:`TARGET_HASH_FIELDS`: host, port, per-call ``fqdn``, sign-in,
+#: TLS and ``extras``).
+_PREVIEW_TARGET_FIELDS: Final[tuple[str, ...]] = ("id", "tenant_id", *TARGET_HASH_FIELDS)
 
 
 def _target_identity(target: Any) -> dict[str, Any] | None:
@@ -190,6 +193,7 @@ def _target_identity(target: Any) -> dict[str, Any] | None:
 def compute_preview_hash(
     envelope: Mapping[str, Any],
     *,
+    tenant_id: Any,
     target: Any,
     headers: Mapping[str, Any] | None = None,
     params_digest: str | None = None,
@@ -210,11 +214,12 @@ def compute_preview_hash(
     an ingested credential write masks its secret values, so the digest of
     its literal query and body joins the hash, but not the answer.
 
-    The hash also binds the target: its id, tenant, host, port and
-    per-call ``fqdn`` (:data:`_PREVIEW_TARGET_FIELDS`), so a preview made on
-    one target does not match a call on another, and the request headers the
-    call sends, as a keyed digest (a header may carry a token). Neither goes
-    into the answer. A call without a target or headers binds ``None``.
+    The hash also binds the caller's tenant (*tenant_id*), the target (its
+    id, tenant and connection settings, :data:`_PREVIEW_TARGET_FIELDS`), so a
+    preview made on one target or in one tenant does not match a call on
+    another, and the request headers the call sends, as a keyed digest (a
+    header may carry a token). None of them goes into the answer. A call
+    without a target or headers binds ``None``.
 
     Canonicalisation matches the params hashes in
     :mod:`meho_backplane.operations._validate`
@@ -226,6 +231,7 @@ def compute_preview_hash(
         source[PARAMS_DIGEST_KEY] = envelope[PARAMS_DIGEST_KEY]
     elif params_digest is not None:
         source[PARAMS_DIGEST_KEY] = params_digest
+    source["tenant_id"] = tenant_id
     source["target"] = _target_identity(target)
     source["headers_digest"] = compute_params_hash(dict(headers)) if headers else None
     canonical = json.dumps(source, sort_keys=True, default=str, separators=(",", ":"))
@@ -1183,7 +1189,11 @@ def _ok_ingested_envelope(
         else None
     )
     envelope["preview_hash"] = compute_preview_hash(
-        envelope, target=target, headers=request.headers, params_digest=digest
+        envelope,
+        tenant_id=operator.tenant_id,
+        target=target,
+        headers=request.headers,
+        params_digest=digest,
     )
     return envelope
 
