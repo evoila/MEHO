@@ -253,6 +253,15 @@ _MARKED_TYPES = {
     "VaultRedirectError",
     # wsfc.witness.set: a fixed sentence with a reason code; no cluster text.
     "WitnessChangeRefusedError",
+    # Loki / Tempo / Proxmox: a fixed sentence about an answer in the wrong shape.
+    "LokiAnswerError",
+    "TempoAnswerError",
+    "ProxmoxAnswerError",
+    # Harbor lists: a fixed sentence with the page limit at most; no vendor text.
+    "HarborListError",
+    # Harbor / Kubernetes: a fixed sentence about a '.' or '..' path value; no value.
+    "HarborPathValueError",
+    "KubernetesPathValueError",
 }
 
 
