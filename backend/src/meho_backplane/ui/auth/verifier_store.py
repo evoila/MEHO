@@ -339,14 +339,16 @@ def _live_flow(payload: bytes, created_at: datetime) -> PendingFlow | None:
     try:
         text = _decrypt(payload)
     except InvalidToken:
-        return _unreadable("InvalidToken")
+        _log_unreadable("InvalidToken")
+        return None
     try:
         return _flow_from_fields(json.loads(text), started)
     except (ValueError, KeyError, TypeError) as exc:
-        return _unreadable(type(exc).__name__)
+        _log_unreadable(type(exc).__name__)
+        return None
 
 
-def _unreadable(error_type: str) -> None:
+def _log_unreadable(error_type: str) -> None:
     """Log a stored flow that cannot be read; it counts as no flow."""
     structlog.get_logger(__name__).warning("ui_pending_flow_unreadable", error_type=error_type)
 
