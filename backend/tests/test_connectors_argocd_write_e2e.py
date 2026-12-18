@@ -542,6 +542,22 @@ async def test_appproject_update_captures_before_after(
     assert len(effect["after_spec"]["sourceRepos"]) == 2
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["..", "team/a", "team-a?upsert=true", "team-a#x", " "])
+async def test_appproject_update_refuses_a_bad_name_before_any_request(
+    argocd_write_e2e: ArgoCdConnector,
+    name: str,
+) -> None:
+    """A project name that can change the path fails before the snapshot read and the PUT."""
+    project = {**_PROJECT_AFTER, "metadata": {**_PROJECT_AFTER["metadata"], "name": name}}
+    with respx.mock(base_url=_ARGOCD_BASE_URL, assert_all_called=False) as mock:
+        catch_all = mock.route().respond(200, json=_PROJECT_LIST)
+        result = await _dispatch("argocd.appproject.update", {"project": project})
+    assert result["status"] != "ok"
+    assert result["result"] is None
+    assert not catch_all.called
+
+
 # ---------------------------------------------------------------------------
 # Park-envelope uniformity across the write set (#2681)
 #

@@ -64,8 +64,9 @@ Source: `backend/src/meho_backplane/connectors/argocd/`.
   `"METHOD:/path"` constants; every handler in `connector.py` /
   `ops_write.py` derives its verb and its concrete request path
   (placeholder filled with the URL-encoded resource name) from the same
-  constant. `route_path` refuses a name that is empty, `.` or `..`, or
-  that holds `/`, `\` or `%` (no Kubernetes name can), so a name cannot
+  constant. `route_path` refuses a name that is empty, `.` or `..`,
+  longer than 253 characters, or that holds `/`, `\`, `%`, `?`, `#`, a
+  space or a control character (no Kubernetes name can), so a name cannot
   walk the call to another endpoint; the call fails before any request.
   Template segments carry the vendor's own gRPC-gateway parameter names (`{name}` on most application routes,
   `{applicationName}` on `managed-resources` / `resource-tree`,
@@ -465,8 +466,9 @@ the op through the backplane with `connector_id="argocd-api-3.x"`.
   operationState poll to a terminal phase, the `app.set`/`delete`/`appproject.update`
   `proposed_effect` snapshots, and that the bearer token rides every
   request but never appears in a result.
-- `tests/test_connectors_argocd_route_path.py` — `route_path` refuses `..`,
-  `.`, an empty name and any name with `/`, `\` or `%`.
+- `tests/test_connectors_argocd_route_path.py` — on every named route,
+  `route_path` refuses `..`, `.`, an empty or too long name and any name
+  with `/`, `\`, `%`, `?`, `#`, a space or a control character.
 - `tests/test_connectors_argocd_trace_mask.py` — the trace mask: the hook
   alone for each source kind and for a managed-resource state, and
   `app.get` / `app.list` / `app.diff` dispatched with the recorder on, where

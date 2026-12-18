@@ -85,10 +85,21 @@ CLUSTER_LIST_ROUTE = "GET:/api/v1/clusters"
 _PLACEHOLDER_RE = re.compile(r"\{[^{}]+\}")
 
 #: Characters no Kubernetes object name can hold (a name is lowercase
-#: letters, digits, ``-`` and ``.``), but that can steer a URL path: a
-#: slash or backslash splits a segment, and ``%`` lets a proxy that
-#: decodes twice turn ``%2F`` / ``%2e`` into a slash or a dot.
-_UNSAFE_NAME_CHARS = frozenset("/\\%")
+#: letters, digits, ``-`` and ``.``), but that can steer a URL: a slash or
+#: backslash splits a segment, ``%`` lets a proxy that decodes twice turn
+#: ``%2F`` / ``%2e`` into a slash or a dot, and ``?`` / ``#`` start a query
+#: or a fragment once a later hop decodes the name.
+_UNSAFE_NAME_CHARS = frozenset("/\\%?#")
+
+#: The longest Kubernetes object name (a DNS subdomain).
+_MAX_NAME_LENGTH = 253
+
+
+def _is_safe_name(name: str) -> bool:
+    """Whether *name* can fill a path segment without changing the path."""
+    if name in ("", ".", "..") or len(name) > _MAX_NAME_LENGTH:
+        return False
+    return not any(ch in _UNSAFE_NAME_CHARS or ch.isspace() or not ch.isprintable() for ch in name)
 
 
 def route_method(route: str) -> str:
@@ -108,12 +119,13 @@ def route_path(route: str, *, name: str | None = None) -> str:
     shape its route carries, so a route edit that changes the template
     arity fails loudly at dispatch instead of issuing a wrong path.
 
-    A *name* that is empty, ``.`` or ``..``, or that holds a slash, a
-    backslash or a ``%``, raises :exc:`ValueError` too. No Application
-    or AppProject can carry such a name, and each one can walk the
-    request to another path (``..`` is a parent segment to every URL
-    parser and proxy, even when encoded), so the call stops before any
-    request is sent.
+    A *name* that is empty, ``.`` or ``..``, longer than 253 characters,
+    or that holds a slash, a backslash, ``%``, ``?``, ``#``, a space or a
+    control character, raises :exc:`ValueError` too. No Application or
+    AppProject can carry such a name, and each one can walk the request
+    to another path or add a query to it (``..`` is a parent segment to
+    every URL parser and proxy, even when encoded), so the call stops
+    before any request is sent.
     """
     template = route.partition(":")[2]
     if name is None:
@@ -121,7 +133,7 @@ def route_path(route: str, *, name: str | None = None) -> str:
             raise ValueError(f"route {route!r} has a placeholder but no name was given")
         return template
     name = str(name)
-    if name in ("", ".", "..") or not _UNSAFE_NAME_CHARS.isdisjoint(name):
+    if not _is_safe_name(name):
         raise ValueError(f"{name!r} is not a valid Argo CD resource name for a URL path")
     filled, substitutions = _PLACEHOLDER_RE.subn(quote(name, safe=""), template)
     if substitutions != 1:
