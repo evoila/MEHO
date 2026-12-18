@@ -49,10 +49,12 @@ from meho_backplane.db.models import (
     Tenant,
 )
 from meho_backplane.mcp.tools.approvals import _effect_for
+from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 from meho_backplane.operations import _preview, dispatch, effect_sentence, reset_dispatcher_caches
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.dispatcher import _build_proposed_effect
 from meho_backplane.operations.effect_sentence import SENTENCE_KEY
+from meho_backplane.operations.op_class_of import descriptor_op_class
 from meho_backplane.operations.platform_admin_card import card_for_reader
 from meho_backplane.operations.typed_register import clear_typed_op_snapshot
 from meho_backplane.policy.store import connector_id_of
@@ -87,6 +89,14 @@ _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
         ),
     ),
     "hyperv.power.stop": ({"vm_name": "vm-a"}, ("runs Stop-VM -Name 'vm-a' -Force",)),
+    "k8s.secret.read_to_ref": (
+        {"name": "c1-kubeconfig", "namespace": "ns-a", "register_as": "c1"},
+        (
+            "reads the key 'value' of the Secret 'c1-kubeconfig' in the namespace 'ns-a'",
+            "for the target name 'c1', in the field 'kubeconfig'",
+            "never the value",
+        ),
+    ),
     "linux.service.control": (
         {"action": "stop", "unit": "nginx.service"},
         ("runs systemctl stop nginx.service", "MEHO checks the action and the unit name"),
@@ -97,9 +107,21 @@ _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
         {"database": "sales", "path": "D:\\backup\\sales.bak"},
         ("BACKUP DATABASE [sales]", "WITH INIT"),
     ),
+    "pfsense.config.history": (
+        {"revision": 1763200000, "section": "filter"},
+        ("reads what the configuration revision 1763200000 changed in the section 'filter'",),
+    ),
+    "pfsense.config.show": (
+        {"section": "filter"},
+        ("reads the section 'filter' of the firewall configuration file",),
+    ),
     "pfsense.route.static.add": (
         {"network": "10.9.0.0/24", "gateway": "WAN_GW"},
         ("adds the route to 10.9.0.0/24 through the gateway WAN_GW", "MEHO refuses the call"),
+    ),
+    "rke2.node.config.get": (
+        {},
+        ("reads the RKE2 config file /etc/rancher/rke2/config.yaml", "join tokens"),
     ),
     "topology.annotate": (
         {"from_name": "svc-a", "kind": "depends-on", "to_name": "db-a"},
@@ -138,6 +160,10 @@ _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
     "topology.unannotate": (
         {"edge_id": "3f2d0f1e-4b8a-4c1e-9a55-0e2b7c9d7834"},
         ("MEHO checks that the link 3f2d0f1e-4b8a-4c1e-9a55-0e2b7c9d7834",),
+    ),
+    "vault.kv.read": (
+        {"path": "team/db"},
+        ("reads the KV secret 'team/db' on the Vault mount 'secret'", "changes nothing"),
     ),
     "winsrv.localuser.set": (
         {"name": "svc-backup", "enabled": False},
@@ -288,6 +314,9 @@ async def test_the_agent_preview_says_it_sends_nothing_and_shows_no_secret(
 ) -> None:
     row = (await _rows())[op_id]
     params, words = _CASES[op_id]
+    if descriptor_op_class(row) in CREDENTIAL_OP_CLASSES:
+        # An agent with no grant is refused a credential call before any preview.
+        await give_read_everything(_TENANT, "agent:sentence")
     monkeypatch.setenv("PREVIEW_TYPED_WRITES", "true")
     get_settings.cache_clear()
     reset_dispatcher_caches()
