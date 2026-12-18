@@ -268,7 +268,7 @@ def test_importing_vault_package_registers_vault_connector_v2() -> None:
 def test_vault_connector_class_attributes_advertise_v2_key() -> None:
     """The connector class attributes match the v2 registry key.
 
-    ``Connector._dispatcher_connector_id()`` reads these attributes
+    The old ``execute`` shim reads these attributes
     to encode the dispatcher's ``connector_id`` string; the v2
     registry key must mirror them so the natural-key lookup hits
     the registered row.
