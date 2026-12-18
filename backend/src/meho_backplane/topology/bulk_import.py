@@ -45,25 +45,32 @@ rows).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
-from meho_backplane.db.models import GraphEdge, GraphEdgeKind
+from meho_backplane.db.models import GraphEdge, GraphEdgeHistory, GraphEdgeKind, GraphNode
 from meho_backplane.topology.annotate import (
     AnnotatePlan,
+    AnnotateWrite,
     InvalidEdgeKindError,
     NodeRef,
-    _find_existing_edge,
+    _merge_onto_existing_edge,
+    _stamp_conflicts,
+    _stamp_superseded,
     _validate_kind,
-    annotate_edge_in_txn,
+    annotation_properties,
+    new_curated_edge,
+    record_annotate,
 )
 from meho_backplane.topology.resolvers import (
     AmbiguousNodeError,
+    NodeLookup,
     NodeNotFoundError,
-    resolve_node,
+    resolve_nodes,
 )
 
 if TYPE_CHECKING:
@@ -238,20 +245,21 @@ async def bulk_import_edges(
        :class:`BulkImportValidationError` carrying every row's
        per-row :class:`BulkImportRowError`.
 
-       The pass runs inside a transaction so the
-       :func:`resolve_node` lookups + :func:`_find_existing_edge`
-       reads see a consistent snapshot. In dry-run mode the
-       transaction is always rolled back at the end of the block
-       — no row is mutated, no audit row is inserted.
+       The pass runs inside a transaction so the endpoint and edge
+       reads see a consistent snapshot. In dry-run mode no row is
+       mutated and no audit row is inserted.
 
     2. **Apply pass.** Skipped under ``dry_run=True``. Otherwise opens
-       a single ``session.begin()`` block, calls
-       :func:`annotate_edge_in_txn` for each row inside it, and
-       commits. Post-commit publishes one broadcast event per row
-       via the shared fail-open helper. Per-row audit rows are
-       written inside the transaction by ``annotate_edge_in_txn``,
-       so the audit + broadcast count matches the issue criterion:
-       one audit row per edge + one broadcast event per edge.
+       a single ``session.begin()`` block, annotates each row inside
+       it (:func:`_apply_row`, the same writes as
+       :func:`annotate_edge_in_txn`), and commits. One audit row per
+       edge is written inside the transaction.
+
+    Each pass reads the endpoint nodes and the edges leaving them in a
+    few queries (:func:`_load_batch_graph`) and works on them in memory,
+    and the apply pass writes everything in one flush at the commit. So
+    the number of queries does not grow with the number of rows: a
+    batch of a thousand edges is not tens of thousands of round trips.
 
     Args:
         session: Caller-owned :class:`AsyncSession` with **no active
@@ -299,9 +307,10 @@ async def bulk_import_edges(
     plan_rows: list[BulkEdgeResult] = []
 
     async with session.begin():
+        graph = await _load_batch_graph(session, operator.tenant_id, rows)
         for index, row in enumerate(rows):
             try:
-                action, edge_summary = await _classify_row(session, operator, index, row)
+                action, edge_summary = _classify_row(graph, index, row)
             except _RowValidationError as exc:
                 errors.append(exc.error)
                 continue
@@ -335,19 +344,19 @@ async def bulk_import_edges(
 
     # ----- Pass 2: apply — one transaction wrapping every annotate ----------
 
-    plans: list[AnnotatePlan] = []
     async with session.begin():
+        # Read again: the rows may have changed since the validation pass.
+        graph = await _load_batch_graph(session, operator.tenant_id, rows)
+        plans: list[AnnotatePlan] = []
+        history: list[dict[str, Any]] = []
         for row in rows:
-            plan = await annotate_edge_in_txn(
-                session,
-                operator,
-                row.from_ref,
-                row.kind,
-                row.to_ref,
-                note=row.note,
-                evidence_url=row.evidence_url,
-            )
+            plan, row_history = _apply_row(session, operator, graph, row)
             plans.append(plan)
+            history.extend(row_history)
+        # One insert for the history rows of the whole batch. It flushes
+        # the new edges first, which the rows point at.
+        if history:
+            await session.execute(insert(GraphEdgeHistory), history)
 
     # Re-build the row list with post-commit edge ids so the response
     # can carry the actually-applied row state (the validation-pass
@@ -462,11 +471,11 @@ async def validate_bulk_import_rows(
     Checks the ``kind`` and both endpoints of every row in the tenant,
     with the same per-row errors as the validation pass of the import.
     It reads no edge, so it skips the plan (``create`` / ``update`` /
-    ``conflict``). Each ``(name, kind)`` endpoint is looked up once per
-    batch, so a batch that names one node in many rows asks the
-    database once for it. Reads only; changes nothing.
+    ``conflict``). All endpoints are looked up together
+    (:func:`resolve_nodes`), so the number of queries does not grow with
+    the number of rows. Reads only; changes nothing.
     """
-    lookups: dict[tuple[str, str | None], NodeNotFoundError | AmbiguousNodeError | None] = {}
+    lookups = await resolve_nodes(session, tenant_id, _endpoint_keys(rows))
     errors: list[BulkImportRowError] = []
     for index, row in enumerate(rows):
         try:
@@ -475,25 +484,112 @@ async def validate_bulk_import_rows(
             except InvalidEdgeKindError as exc:
                 raise _kind_row_error(index, exc) from exc
             for ref in (row.from_ref, row.to_ref):
-                key = (ref.name, ref.kind)
-                if key not in lookups:
-                    try:
-                        await resolve_node(session, tenant_id, ref.name, ref.kind)
-                        lookups[key] = None
-                    except (NodeNotFoundError, AmbiguousNodeError) as exc:
-                        lookups[key] = exc
-                failure = lookups[key]
-                if failure is not None:
-                    raise _node_row_error(index, failure) from failure
+                _row_node(lookups, index, ref)
         except _RowValidationError as exc:
             errors.append(exc.error)
     if errors:
         raise BulkImportValidationError(errors)
 
 
-async def _classify_row(
-    session: AsyncSession,
-    operator: Operator,
+def _endpoint_keys(rows: list[BulkImportRow]) -> list[tuple[str, str | None]]:
+    """The ``(name, kind)`` of both endpoints of every row."""
+    return [(ref.name, ref.kind) for row in rows for ref in (row.from_ref, row.to_ref)]
+
+
+def _row_node(
+    lookups: dict[tuple[str, str | None], NodeLookup], index: int, ref: NodeRef
+) -> GraphNode:
+    """The node *ref* names, or the row error for a missing or ambiguous one."""
+    found = lookups[(ref.name, ref.kind)]
+    if isinstance(found, (NodeNotFoundError, AmbiguousNodeError)):
+        raise _node_row_error(index, found) from found
+    return found
+
+
+@dataclass(slots=True)
+class _BatchGraph:
+    """The endpoint nodes of a batch and every edge that leaves one of them.
+
+    Read in a few queries (:func:`_load_batch_graph`), so the passes look up
+    nodes and edges in memory and the number of queries does not grow with
+    the number of rows. Every edge a row reads or marks leaves the row's
+    ``from`` node: the existing ``(from, to, kind)`` edge, the auto edges of
+    the same kind to another node (§6 class 1) and the edges of another
+    kind over the same pair (§6 class 2). The filters below match the
+    queries of :func:`annotate._mark_same_kind_different_endpoint_superseded`
+    and :func:`annotate._mark_incompatible_kinds_conflict`.
+    """
+
+    nodes: dict[tuple[str, str | None], NodeLookup]
+    edges_from: dict[uuid.UUID, list[GraphEdge]] = field(default_factory=dict)
+
+    def find(self, from_id: uuid.UUID, to_id: uuid.UUID, kind: str) -> GraphEdge | None:
+        """The edge on the ``(from, to, kind)`` unique key, or ``None``."""
+        for edge in self.edges_from.get(from_id, []):
+            if edge.to_node_id == to_id and edge.kind == kind:
+                return edge
+        return None
+
+    def auto_same_kind_elsewhere(
+        self, from_id: uuid.UUID, to_id: uuid.UUID, kind: str
+    ) -> list[GraphEdge]:
+        """The auto edges of *kind* from *from_id* to another node (§6 class 1)."""
+        return [
+            edge
+            for edge in self.edges_from.get(from_id, [])
+            if edge.kind == kind and edge.source == "auto" and edge.to_node_id != to_id
+        ]
+
+    def other_kinds(self, from_id: uuid.UUID, to_id: uuid.UUID, kind: str) -> list[GraphEdge]:
+        """The edges of another kind over the same pair (§6 class 2)."""
+        return [
+            edge
+            for edge in self.edges_from.get(from_id, [])
+            if edge.to_node_id == to_id and edge.kind != kind
+        ]
+
+    def add(self, edge: GraphEdge) -> None:
+        """Note an edge this batch adds, so later rows see it."""
+        self.edges_from.setdefault(edge.from_node_id, []).append(edge)
+
+
+#: ``from`` node ids per ``IN`` query of :func:`_load_batch_graph`.
+_IDS_PER_QUERY = 500
+
+
+async def _load_batch_graph(
+    session: AsyncSession, tenant_id: uuid.UUID, rows: list[BulkImportRow]
+) -> _BatchGraph:
+    """Read the endpoint nodes of *rows* and every edge leaving one of them.
+
+    Only *tenant_id*'s rows. The edges are read with their stored values,
+    also when the session already holds them from the validation pass.
+    """
+    graph = _BatchGraph(nodes=await resolve_nodes(session, tenant_id, _endpoint_keys(rows)))
+    from_ids = sorted(
+        {
+            found.id
+            for row in rows
+            if isinstance(found := graph.nodes[(row.from_ref.name, row.from_ref.kind)], GraphNode)
+        },
+        key=str,
+    )
+    for start in range(0, len(from_ids), _IDS_PER_QUERY):
+        stmt = (
+            select(GraphEdge)
+            .where(
+                GraphEdge.tenant_id == tenant_id,
+                GraphEdge.from_node_id.in_(from_ids[start : start + _IDS_PER_QUERY]),
+            )
+            .execution_options(populate_existing=True)
+        )
+        for edge in (await session.execute(stmt)).scalars():
+            graph.add(edge)
+    return graph
+
+
+def _classify_row(
+    graph: _BatchGraph,
     index: int,
     row: BulkImportRow,
 ) -> tuple[BulkEdgeAction, _EdgeSummary]:
@@ -507,39 +603,25 @@ async def _classify_row(
     sees the recoverability listing alongside the apply plan. A row
     that fires *new* §6 markers via the conflict-detection scan still
     classifies as ``create``/``update`` here — the marker arrays carry
-    the diagnostic the operator needs.
+    the diagnostic the operator needs. Reads *graph* only; changes
+    nothing.
 
     Raises:
         _RowValidationError: Any of the three validation surfaces
             failed for this row.
     """
-    # Validate kind first — fail-fast on a malformed slug before doing
-    # any node-resolution IO. `kinds` carries the well-known set as
-    # suggestions (the vocabulary is open; membership is not enforced).
+    # Validate kind first; an invalid row reports only its kind.
+    # `kinds` carries the well-known set as suggestions (the vocabulary
+    # is open; membership is not enforced).
     try:
         canonical_kind = _validate_kind(row.kind)
     except InvalidEdgeKindError as exc:
         raise _kind_row_error(index, exc) from exc
 
-    try:
-        from_node = await resolve_node(
-            session, operator.tenant_id, row.from_ref.name, row.from_ref.kind
-        )
-    except (NodeNotFoundError, AmbiguousNodeError) as exc:
-        raise _node_row_error(index, exc) from exc
+    from_node = _row_node(graph.nodes, index, row.from_ref)
+    to_node = _row_node(graph.nodes, index, row.to_ref)
 
-    try:
-        to_node = await resolve_node(session, operator.tenant_id, row.to_ref.name, row.to_ref.kind)
-    except (NodeNotFoundError, AmbiguousNodeError) as exc:
-        raise _node_row_error(index, exc) from exc
-
-    existing = await _find_existing_edge(
-        session,
-        tenant_id=operator.tenant_id,
-        from_id=from_node.id,
-        to_id=to_node.id,
-        kind=canonical_kind,
-    )
+    existing = graph.find(from_node.id, to_node.id, canonical_kind)
 
     action: BulkEdgeAction
     edge_id: str | None
@@ -561,12 +643,12 @@ async def _classify_row(
         # plan; a clean re-annotate gets ``update``.
         action = "conflict" if (conflicts or superseded) else "update"
 
-    # Same-kind / different-endpoint scan: are there auto edges this
-    # apply would supersede? Reads only; the actual marker write
-    # happens inside the apply pass.
-    incoming_supersedes = await _scan_would_supersede(
-        session, operator, from_node.id, to_node.id, canonical_kind
-    )
+    # Same-kind / different-endpoint: are there auto edges this apply
+    # would supersede? The marker write happens in the apply pass.
+    incoming_supersedes = [
+        str(edge.id)
+        for edge in graph.auto_same_kind_elsewhere(from_node.id, to_node.id, canonical_kind)
+    ]
     if incoming_supersedes:
         superseded = list({*superseded, *incoming_supersedes})
         if action == "create":
@@ -575,17 +657,13 @@ async def _classify_row(
             # listing flags it pre-apply.
             action = "conflict"
 
-    # Incompatible-kind / same-endpoint scan: §6 class 2. The apply
-    # pass's :func:`annotate._mark_incompatible_kinds_conflict` will
-    # stamp bidirectional ``conflicts_with`` markers; pre-apply we
-    # surface the row as ``conflict`` so the dry-run plan exposes
-    # the recoverability listing for *both* §6 classes (the
-    # same-kind / different-endpoint case above and the
-    # incompatible-kind / same-endpoint case here). Reads only;
-    # marker writes happen in the apply transaction.
-    incoming_conflict_kinds = await _scan_would_conflict_kinds(
-        session, operator, from_node.id, to_node.id, canonical_kind
-    )
+    # Incompatible-kind / same-endpoint: §6 class 2. The apply pass
+    # stamps bidirectional ``conflicts_with`` markers; pre-apply we
+    # surface the row as ``conflict`` so the dry-run plan exposes the
+    # recoverability listing for *both* §6 classes.
+    incoming_conflict_kinds = [
+        str(edge.id) for edge in graph.other_kinds(from_node.id, to_node.id, canonical_kind)
+    ]
     if incoming_conflict_kinds:
         conflicts = list({*conflicts, *incoming_conflict_kinds})
         action = "conflict"
@@ -602,60 +680,71 @@ async def _classify_row(
     )
 
 
-async def _scan_would_supersede(
-    session: AsyncSession,
-    operator: Operator,
-    from_id: object,
-    to_id: object,
-    kind: str,
-) -> list[str]:
-    """Read-only counterpart of
-    :func:`annotate._mark_same_kind_different_endpoint_superseded`.
+def _resolved(graph: _BatchGraph, ref: NodeRef) -> GraphNode:
+    """The node *ref* names; raises the lookup error, as :func:`resolve_node` does."""
+    found = graph.nodes[(ref.name, ref.kind)]
+    if isinstance(found, (NodeNotFoundError, AmbiguousNodeError)):
+        raise found
+    return found
 
-    Returns the ids of auto edges the apply pass would stamp
-    ``superseded_by`` for this row. Reads only; the apply pass's
-    marker write is what makes the supersede effective.
+
+def _apply_row(
+    session: AsyncSession, operator: Operator, graph: _BatchGraph, row: BulkImportRow
+) -> tuple[AnnotatePlan, list[dict[str, Any]]]:
+    """Annotate one row against *graph*: the in-memory :func:`annotate_edge_in_txn`.
+
+    Same upsert, same §6 markers, same audit and history rows as the
+    single-edge annotate; only the reads come from *graph*. An edge the
+    row adds goes into *graph*, so a later row of the batch sees it, as it
+    would see it in the database. Adds the edge and audit rows to
+    *session* and returns the history rows for the caller to write.
     """
-    stmt = select(GraphEdge).where(
-        GraphEdge.tenant_id == operator.tenant_id,
-        GraphEdge.from_node_id == from_id,
-        GraphEdge.kind == kind,
-        GraphEdge.source == "auto",
-        GraphEdge.to_node_id != to_id,
+    canonical_kind = _validate_kind(row.kind)
+    from_node = _resolved(graph, row.from_ref)
+    to_node = _resolved(graph, row.to_ref)
+    now = datetime.now(UTC)
+    properties = annotation_properties(operator, row.note, row.evidence_url, now)
+    existing = graph.find(from_node.id, to_node.id, canonical_kind)
+    edge_before: dict[str, Any] | None
+    if existing is None:
+        edge = new_curated_edge(
+            operator=operator,
+            from_node=from_node,
+            to_node=to_node,
+            canonical_kind=canonical_kind,
+            properties=properties,
+            now=now,
+        )
+        session.add(edge)
+        graph.add(edge)
+        edge_before = None
+    else:
+        edge, edge_before = _merge_onto_existing_edge(
+            existing=existing, operator=operator, properties=properties, now=now
+        )
+    superseded_pairs = _stamp_superseded(
+        graph.auto_same_kind_elsewhere(from_node.id, to_node.id, canonical_kind), edge.id
     )
-    rows = (await session.execute(stmt)).scalars().all()
-    return [str(r.id) for r in rows]
-
-
-async def _scan_would_conflict_kinds(
-    session: AsyncSession,
-    operator: Operator,
-    from_id: object,
-    to_id: object,
-    kind: str,
-) -> list[str]:
-    """Read-only counterpart of
-    :func:`annotate._mark_incompatible_kinds_conflict`.
-
-    Returns the ids of edges that already exist over the same endpoint
-    pair with a *different* ``kind`` — the §6 class-2 (incompatible-kind
-    / same-endpoint) conflict signal. Reads only; the apply pass's
-    bidirectional ``conflicts_with`` marker write is what makes the
-    conflict effective in the audit / broadcast payloads.
-
-    The query mirrors :func:`annotate._mark_incompatible_kinds_conflict`'s
-    SELECT verbatim so the plan-pass classification and the apply-pass
-    marker write target the same row set; a divergence between the two
-    would let dry-run plans hide §6 conflicts the apply would surface.
-    """
-    stmt = select(GraphEdge).where(
-        GraphEdge.tenant_id == operator.tenant_id,
-        GraphEdge.from_node_id == from_id,
-        GraphEdge.to_node_id == to_id,
-        GraphEdge.kind != kind,
+    conflict_pairs = _stamp_conflicts(
+        graph.other_kinds(from_node.id, to_node.id, canonical_kind), edge
     )
-    rows = (await session.execute(stmt)).scalars().all()
-    return [str(r.id) for r in rows]
+    return record_annotate(
+        session,
+        operator,
+        AnnotateWrite(
+            from_node=from_node,
+            to_node=to_node,
+            kind=canonical_kind,
+            edge=edge,
+            edge_before=edge_before,
+            was_created=existing is None,
+            superseded_pairs=superseded_pairs,
+            conflict_pairs=conflict_pairs,
+            note=row.note,
+            evidence_url=row.evidence_url,
+            now=now,
+        ),
+    )
 
 
 def _materialise_apply_rows(

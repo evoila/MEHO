@@ -45,6 +45,7 @@ sites keep working.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
@@ -62,6 +63,7 @@ __all__ = [
     "node_identity_statement",
     "pick_unique_node",
     "resolve_node",
+    "resolve_nodes",
 ]
 
 
@@ -189,6 +191,48 @@ async def resolve_node(
     stmt = _candidates(select(GraphNode), tenant_id, name, kind)
     rows = list((await session.execute(stmt)).scalars().all())
     return pick_unique_node(rows, name, kind)
+
+
+#: Names per ``IN`` query of :func:`resolve_nodes`, well under the
+#: driver's limit of values in one statement.
+_NAMES_PER_QUERY = 500
+
+type NodeLookup = GraphNode | NodeNotFoundError | AmbiguousNodeError
+
+
+async def resolve_nodes(
+    session: AsyncSession,
+    tenant_id: UUID,
+    refs: Iterable[tuple[str, str | None]],
+) -> dict[tuple[str, str | None], NodeLookup]:
+    """Run :func:`resolve_node` for many ``(name, kind)`` pairs in a few queries.
+
+    One query per :data:`_NAMES_PER_QUERY` distinct names, whatever the
+    number of pairs. Each pair maps to its node, or to the
+    :class:`NodeNotFoundError` / :class:`AmbiguousNodeError` that
+    :func:`resolve_node` would raise for it, so the caller can report
+    every failing pair at once. The same rules apply: only *tenant_id*'s
+    rows, never ``legacy:`` rows.
+    """
+    keys = list(dict.fromkeys(refs))
+    names = sorted({name for name, _kind in keys})
+    by_name: dict[str, list[GraphNode]] = {}
+    for start in range(0, len(names), _NAMES_PER_QUERY):
+        stmt = select(GraphNode).where(
+            GraphNode.tenant_id == tenant_id,
+            GraphNode.name.in_(names[start : start + _NAMES_PER_QUERY]),
+            NOT_LEGACY_SCOPE,
+        )
+        for node in (await session.execute(stmt)).scalars():
+            by_name.setdefault(node.name, []).append(node)
+    found: dict[tuple[str, str | None], NodeLookup] = {}
+    for name, kind in keys:
+        rows = [node for node in by_name.get(name, []) if kind is None or node.kind == kind]
+        try:
+            found[(name, kind)] = pick_unique_node(rows, name, kind)
+        except (NodeNotFoundError, AmbiguousNodeError) as exc:
+            found[(name, kind)] = exc
+    return found
 
 
 class _Candidate(Protocol):

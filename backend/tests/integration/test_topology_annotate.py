@@ -1059,11 +1059,85 @@ async def test_novel_kinds_flow_end_to_end_on_postgres(
     assert row.source == "curated"
 
 
+@_skip_no_docker
+async def test_bulk_import_writes_markers_and_history_in_one_flush_on_postgres(
+    pg_engine: None,
+) -> None:
+    """The bulk import's single flush and one history insert hold on PG.
+
+    The batch reads its nodes and edges once and writes every edge,
+    audit row and history row at the commit. PG enforces the history
+    rows' key to ``graph_edge``, so the new edges must reach the table
+    first. Row 2 adds an edge of another kind over row 1's pair, so the
+    two mark each other; row 3 supersedes an auto edge. Tenant B holds
+    the same names and an auto edge row 3 would supersede in tenant A;
+    it is left alone.
+    """
+    from meho_backplane.auth.operator import Operator
+    from meho_backplane.db.models import GraphEdgeHistory
+    from meho_backplane.topology import BulkImportRow, NodeRef, bulk_import_edges
+
+    auto_edges: dict[str, uuid.UUID] = {}
+    for tenant in (TENANT_A_ID, TENANT_B_ID):
+        await _seed_node(tenant_id=tenant, kind="service", name="svc")
+        await _seed_node(tenant_id=tenant, kind="volume", name="db")
+        vm = await _seed_node(tenant_id=tenant, kind="vm", name="vm-A")
+        old_host = await _seed_node(tenant_id=tenant, kind="host", name="host-X")
+        await _seed_node(tenant_id=tenant, kind="host", name="host-Y")
+        auto_edges[tenant] = await _seed_auto_edge(
+            tenant_id=tenant, from_id=vm, to_id=old_host, kind="runs-on"
+        )
+
+    operator = Operator(
+        sub="op-a",
+        name=None,
+        email=None,
+        raw_jwt="",
+        tenant_id=uuid.UUID(TENANT_A_ID),
+        tenant_role=TenantRole.TENANT_ADMIN,
+    )
+    rows = [
+        BulkImportRow(NodeRef("svc", "service"), "depends-on", NodeRef("db", "volume")),
+        BulkImportRow(NodeRef("svc", "service"), "routes-through", NodeRef("db", "volume")),
+        BulkImportRow(NodeRef("vm-A", "vm"), "runs-on", NodeRef("host-Y", "host")),
+    ]
+    async with get_sessionmaker()() as session:
+        result = await bulk_import_edges(session, operator, rows)
+
+    first, second, third = (uuid.UUID(row.edge_id or "") for row in result.rows)
+    assert (await _get_edge_props(first))["conflicts_with"] == [str(second)]
+    assert (await _get_edge_props(second))["conflicts_with"] == [str(first)]
+    assert (await _get_edge_props(auto_edges[TENANT_A_ID]))["superseded_by"] == str(third)
+    assert "superseded_by" not in await _get_edge_props(auto_edges[TENANT_B_ID])
+    async with get_sessionmaker()() as session:
+        history = (
+            (
+                await session.execute(
+                    select(GraphEdgeHistory).where(
+                        GraphEdgeHistory.tenant_id == uuid.UUID(TENANT_A_ID)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    # Three created edges, the first edge marked by row 2, the auto edge
+    # marked by row 3.
+    assert sorted(h.change_kind for h in history) == [
+        "created",
+        "created",
+        "created",
+        "updated",
+        "updated",
+    ]
+    assert len(await _service_audit_rows("topology.annotate", TENANT_A_ID)) == 3
+
+
+# ---------------------------------------------------------------------------
+
+
 # ---------------------------------------------------------------------------
 # Collection-time smoke — runs even on no-Docker sandboxes
-# ---------------------------------------------------------------------------
-
-
 def test_module_imports_cleanly() -> None:
     """Cheap collection-time guard that runs on no-Docker sandboxes.
 

@@ -86,6 +86,7 @@ from meho_backplane.db.models import (
 )
 
 __all__ = [
+    "edge_change_values",
     "edge_snapshot",
     "node_snapshot",
     "record_edge_change",
@@ -270,11 +271,41 @@ def record_edge_change(
     """
     session.add(
         GraphEdgeHistory(
-            edge_id=edge_id,
-            tenant_id=tenant_id,
-            change_kind=change_kind.value,
-            snapshot={"before": before, "after": after},
-            audit_id=audit_id,
-            valid_from=valid_from,
+            **edge_change_values(
+                edge_id=edge_id,
+                tenant_id=tenant_id,
+                change_kind=change_kind,
+                before=before,
+                after=after,
+                audit_id=audit_id,
+                valid_from=valid_from,
+            )
         )
     )
+
+
+def edge_change_values(
+    *,
+    edge_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    change_kind: GraphHistoryChangeKind,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+    audit_id: uuid.UUID,
+    valid_from: datetime,
+) -> dict[str, Any]:
+    """The column values of one :class:`GraphEdgeHistory` row.
+
+    :func:`record_edge_change` adds them as one row. A caller that writes
+    many rows at once passes a list of them to one ``insert``: the table's
+    key comes from the database, so rows added one by one are inserted one
+    statement each, to read each key back.
+    """
+    return {
+        "edge_id": edge_id,
+        "tenant_id": tenant_id,
+        "change_kind": change_kind.value,
+        "snapshot": {"before": before, "after": after},
+        "audit_id": audit_id,
+        "valid_from": valid_from,
+    }

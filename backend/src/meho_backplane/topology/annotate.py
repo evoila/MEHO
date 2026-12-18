@@ -75,6 +75,7 @@ own ``session.begin()`` block.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -92,12 +93,14 @@ from meho_backplane.db.models import (
     AuditEventClass,
     AuditLog,
     GraphEdge,
+    GraphEdgeHistory,
     GraphEdgeKind,
     GraphHistoryChangeKind,
     GraphNode,
     is_valid_kind_slug,
 )
 from meho_backplane.topology.history import (
+    edge_change_values,
     edge_snapshot,
     record_edge_change,
 )
@@ -329,6 +332,17 @@ async def _mark_same_kind_different_endpoint_superseded(
         GraphEdge.to_node_id != to_id,
     )
     rows = (await session.execute(stmt)).scalars().all()
+    return _stamp_superseded(rows, curated_edge_id)
+
+
+def _stamp_superseded(
+    rows: Iterable[GraphEdge], curated_edge_id: uuid.UUID
+) -> list[tuple[GraphEdge, dict[str, Any]]]:
+    """Stamp ``superseded_by`` on *rows*, the auto edges the curated edge replaces.
+
+    The write half of :func:`_mark_same_kind_different_endpoint_superseded`,
+    also used by the bulk import, which finds the rows in memory.
+    """
     marked: list[tuple[GraphEdge, dict[str, Any]]] = []
     target_marker = str(curated_edge_id)
     for row in rows:
@@ -384,6 +398,17 @@ async def _mark_incompatible_kinds_conflict(
         GraphEdge.kind != kind,
     )
     rows = (await session.execute(stmt)).scalars().all()
+    return _stamp_conflicts(rows, curated_edge)
+
+
+def _stamp_conflicts(
+    rows: Iterable[GraphEdge], curated_edge: GraphEdge
+) -> list[tuple[GraphEdge, dict[str, Any]]]:
+    """Stamp bidirectional ``conflicts_with`` between *curated_edge* and *rows*.
+
+    The write half of :func:`_mark_incompatible_kinds_conflict`, also used
+    by the bulk import, which finds the rows in memory.
+    """
     curated_marker = str(curated_edge.id)
     conflicting: list[tuple[GraphEdge, dict[str, Any]]] = []
     for row in rows:
@@ -779,7 +804,30 @@ async def _insert_curated_edge(
     state (``id`` is already Python-side) before the §6 conflict
     scans run -- they may need to read the freshly-inserted row back.
     """
-    edge = GraphEdge(
+    edge = new_curated_edge(
+        operator=operator,
+        from_node=from_node,
+        to_node=to_node,
+        canonical_kind=canonical_kind,
+        properties=properties,
+        now=now,
+    )
+    session.add(edge)
+    await session.flush()
+    return edge
+
+
+def new_curated_edge(
+    *,
+    operator: Operator,
+    from_node: GraphNode,
+    to_node: GraphNode,
+    canonical_kind: str,
+    properties: dict[str, Any],
+    now: datetime,
+) -> GraphEdge:
+    """Build a fresh ``source='curated'`` :class:`GraphEdge`; the caller adds it."""
+    return GraphEdge(
         id=uuid.uuid4(),
         tenant_id=operator.tenant_id,
         from_node_id=from_node.id,
@@ -791,9 +839,6 @@ async def _insert_curated_edge(
         first_seen=now,
         last_seen=now,
     )
-    session.add(edge)
-    await session.flush()
-    return edge
 
 
 def _merge_onto_existing_edge(
@@ -907,8 +952,7 @@ def _annotate_curated_is_meaningful(
     return _strip(before) != _strip(after)
 
 
-def _emit_annotate_history(
-    session: AsyncSession,
+def _annotate_history_values(
     *,
     operator: Operator,
     edge: GraphEdge,
@@ -918,8 +962,11 @@ def _emit_annotate_history(
     conflict_pairs: list[tuple[GraphEdge, dict[str, Any]]],
     audit_id: uuid.UUID,
     now: datetime,
-) -> None:
-    """Emit one history row per mutated edge in the annotate transaction.
+) -> list[dict[str, Any]]:
+    """The history rows of one annotate: one per mutated edge.
+
+    Returns the column values (:func:`edge_change_values`); the caller
+    writes them.
 
     Diff-on-write hook (G9.3-T2 #857): one row per mutated edge, all
     sharing this annotate's pre-allocated ``audit_id`` and
@@ -941,35 +988,51 @@ def _emit_annotate_history(
     rows, so ``superseded_pairs`` / ``conflict_pairs`` here carry only
     rows that genuinely changed.
     """
+    rows: list[dict[str, Any]] = []
     after_snapshot = edge_snapshot(edge)
     if was_created or _annotate_curated_is_meaningful(before=edge_before, after=after_snapshot):
         edge_change_kind = (
             GraphHistoryChangeKind.CREATED if was_created else GraphHistoryChangeKind.UPDATED
         )
-        record_edge_change(
-            session,
-            edge_id=edge.id,
-            tenant_id=operator.tenant_id,
-            change_kind=edge_change_kind,
-            before=edge_before,
-            after=after_snapshot,
-            audit_id=audit_id,
-            valid_from=now,
+        rows.append(
+            edge_change_values(
+                edge_id=edge.id,
+                tenant_id=operator.tenant_id,
+                change_kind=edge_change_kind,
+                before=edge_before,
+                after=after_snapshot,
+                audit_id=audit_id,
+                valid_from=now,
+            )
         )
     for other_edge, other_before in (*superseded_pairs, *conflict_pairs):
         # Each marked auto / other-kind edge survives -- the marker
         # write is the only column that changed -- so the history
         # row is ``updated`` with the marker visible in ``after``.
-        record_edge_change(
-            session,
-            edge_id=other_edge.id,
-            tenant_id=operator.tenant_id,
-            change_kind=GraphHistoryChangeKind.UPDATED,
-            before=other_before,
-            after=edge_snapshot(other_edge),
-            audit_id=audit_id,
-            valid_from=now,
+        rows.append(
+            edge_change_values(
+                edge_id=other_edge.id,
+                tenant_id=operator.tenant_id,
+                change_kind=GraphHistoryChangeKind.UPDATED,
+                before=other_before,
+                after=edge_snapshot(other_edge),
+                audit_id=audit_id,
+                valid_from=now,
+            )
         )
+    return rows
+
+
+def annotation_properties(
+    operator: Operator, note: str | None, evidence_url: str | None, now: datetime
+) -> dict[str, Any]:
+    """The ``properties`` an annotate writes on the curated edge."""
+    return {
+        "note": note,
+        "evidence_url": evidence_url,
+        "annotated_by": operator.sub,
+        "annotated_at": now.isoformat(),
+    }
 
 
 async def _upsert_curated_edge(
@@ -989,12 +1052,7 @@ async def _upsert_curated_edge(
     stays linear. ``before`` is ``None`` for a fresh insert, the
     pre-mutation snapshot for the merge branch.
     """
-    properties = {
-        "note": note,
-        "evidence_url": evidence_url,
-        "annotated_by": operator.sub,
-        "annotated_at": now.isoformat(),
-    }
+    properties = annotation_properties(operator, note, evidence_url, now)
     existing = await _find_existing_edge(
         session,
         tenant_id=operator.tenant_id,
@@ -1014,7 +1072,7 @@ async def _upsert_curated_edge(
         )
         # ``before`` is None for the curated row's history -- the row
         # did not exist prior to this transaction. ``after`` is captured
-        # by :func:`_emit_annotate_history` after both conflict scans
+        # by :func:`_annotate_history_values` after both conflict scans
         # have stamped any ``conflicts_with`` markers on this row.
         return edge, None, True
     edge, edge_before = _merge_onto_existing_edge(
@@ -1138,18 +1196,65 @@ async def annotate_edge_in_txn(
         to_node=to_node,
         canonical_kind=canonical_kind,
     )
+    plan, history = record_annotate(
+        session,
+        operator,
+        AnnotateWrite(
+            from_node=from_node,
+            to_node=to_node,
+            kind=canonical_kind,
+            edge=edge,
+            edge_before=edge_before,
+            was_created=was_created,
+            superseded_pairs=superseded_pairs,
+            conflict_pairs=conflict_pairs,
+            note=note,
+            evidence_url=evidence_url,
+            now=now,
+        ),
+    )
+    session.add_all(GraphEdgeHistory(**values) for values in history)
+    return plan
 
+
+@dataclass(frozen=True, slots=True)
+class AnnotateWrite:
+    """What one annotate changed, before its audit and history rows are written."""
+
+    from_node: GraphNode
+    to_node: GraphNode
+    kind: str
+    edge: GraphEdge
+    edge_before: dict[str, Any] | None
+    was_created: bool
+    superseded_pairs: list[tuple[GraphEdge, dict[str, Any]]]
+    conflict_pairs: list[tuple[GraphEdge, dict[str, Any]]]
+    note: str | None
+    evidence_url: str | None
+    now: datetime
+
+
+def record_annotate(
+    session: AsyncSession, operator: Operator, write: AnnotateWrite
+) -> tuple[AnnotatePlan, list[dict[str, Any]]]:
+    """Add the audit row of one annotate to *session*; return its history rows.
+
+    Shared by :func:`annotate_edge_in_txn` and the bulk import, so both
+    write the same rows for the same change. The history rows come back as
+    column values (:func:`edge_change_values`) for the caller to write: the
+    bulk import writes the rows of the whole batch in one ``insert``.
+    """
     audit_id = uuid.uuid4()
     payload = _audit_payload(
         op_id=_ANNOTATE_OP_ID,
-        from_node=from_node,
-        to_node=to_node,
-        kind=canonical_kind,
-        edge_id=edge.id,
-        note=note,
-        evidence_url=evidence_url,
-        superseded=[pair[0].id for pair in superseded_pairs],
-        conflicts=[pair[0].id for pair in conflict_pairs],
+        from_node=write.from_node,
+        to_node=write.to_node,
+        kind=write.kind,
+        edge_id=write.edge.id,
+        note=write.note,
+        evidence_url=write.evidence_url,
+        superseded=[pair[0].id for pair in write.superseded_pairs],
+        conflicts=[pair[0].id for pair in write.conflict_pairs],
     )
     session.add(
         _build_audit_row(
@@ -1157,29 +1262,29 @@ async def annotate_edge_in_txn(
             operator=operator,
             method=_AUDIT_METHOD_ANNOTATE,
             op_id=_ANNOTATE_OP_ID,
-            target_id=_broadcast_target_id(from_node),
+            target_id=_broadcast_target_id(write.from_node),
             payload=payload,
         )
     )
-    _emit_annotate_history(
-        session,
+    history = _annotate_history_values(
         operator=operator,
-        edge=edge,
-        edge_before=edge_before,
-        was_created=was_created,
-        superseded_pairs=superseded_pairs,
-        conflict_pairs=conflict_pairs,
+        edge=write.edge,
+        edge_before=write.edge_before,
+        was_created=write.was_created,
+        superseded_pairs=write.superseded_pairs,
+        conflict_pairs=write.conflict_pairs,
         audit_id=audit_id,
-        now=now,
+        now=write.now,
     )
 
-    return AnnotatePlan(
-        edge=edge,
+    plan = AnnotatePlan(
+        edge=write.edge,
         audit_id=audit_id,
         audit_payload=payload,
-        target_name=from_node.name,
-        was_created=was_created,
+        target_name=write.from_node.name,
+        was_created=write.was_created,
     )
+    return plan, history
 
 
 def _check_unannotate_selectors(
