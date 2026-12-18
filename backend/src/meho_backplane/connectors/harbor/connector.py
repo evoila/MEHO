@@ -208,7 +208,7 @@ def _extract_vuln_report(payload: Any) -> dict[str, Any]:
     """
     if isinstance(payload, dict):
         report = payload.get(_VULN_REPORT_MIME)
-        if isinstance(report, dict):
+        if isinstance(report, dict) and "vulnerabilities" in report:
             return report
         if "vulnerabilities" in payload:
             return payload
@@ -225,10 +225,15 @@ def _report_vulnerabilities(report: dict[str, Any]) -> list[dict[str, Any]]:
     """The report's ``vulnerabilities`` rows, checked.
 
     ``null`` is a clean report (Harbor's Go code writes an empty list as
-    ``null``). Anything else that is not a list of objects raises
-    :exc:`ValueError`: a row MEHO could not read is never dropped.
+    ``null``). A report with no ``vulnerabilities`` key, or one that is not a
+    list of objects, raises :exc:`ValueError`: a row MEHO could not read is
+    never dropped.
     """
-    rows = report.get("vulnerabilities")
+    if "vulnerabilities" not in report:
+        raise ValueError(
+            "Harbor's vulnerability report has no findings list; the findings are not known"
+        )
+    rows = report["vulnerabilities"]
     if rows is None:
         return []
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):

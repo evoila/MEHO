@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Built-in connectors read every page, or say the answer is not known (wave A2).
+"""Built-in connectors read every page, or say the answer is not known.
 
 * GitHub ``gh.composite.pr_status_summary`` reads every page of the check runs
   and of the reviews. A failed check or a newer review on page 2 changes the
@@ -42,7 +42,7 @@ _TENANT_B = UUID("00000000-0000-0000-0000-0000000000b2")
 def _operator(tenant: UUID = _TENANT_A) -> Operator:
     return Operator(
         sub=f"op-{tenant.hex[-2:]}",
-        name="Wave A2 Test Operator",
+        name="Paging Test Operator",
         email=None,
         raw_jwt=f"<jwt-{tenant.hex[-2:]}>",
         tenant_id=tenant,
@@ -68,11 +68,20 @@ def _review(login: str, state: str) -> dict[str, Any]:
     return {"user": {"login": login}, "state": state}
 
 
+def _runs(count: int, start: int = 0) -> list[dict[str, Any]]:
+    return [{"id": start + n, **_run()} for n in range(count)]
+
+
+def _approvals(count: int, start: int = 0) -> list[dict[str, Any]]:
+    return [{"id": start + n, **_review("alice", "APPROVED")} for n in range(count)]
+
+
 class _PagedGitHub:
     """GitHub stub that answers per page. A page value may be an exception."""
 
-    def __init__(self, checks: list[Any], reviews: list[Any]) -> None:
+    def __init__(self, checks: list[Any], reviews: list[Any], head_sha: Any = "abc123") -> None:
         self._pages = {_CHECKS: checks, _REVIEWS: reviews}
+        self._head_sha = head_sha
         self.calls: list[tuple[str, int | None, Operator]] = []
 
     async def mount_op_path(self, target: Any, path: str, operator: Operator) -> str:
@@ -89,7 +98,7 @@ class _PagedGitHub:
         page = (params or {}).get("page")
         self.calls.append((path, page, operator))
         if path == _PR:
-            return {"number": 7, "head": {"sha": "abc123"}, "mergeable": True}
+            return {"number": 7, "head": {"sha": self._head_sha}, "mergeable": True}
         assert params is not None
         assert params["per_page"] == 100
         pages = self._pages[path]
@@ -143,10 +152,37 @@ async def test_checks_with_a_missing_or_odd_total_are_unknown(total: Any) -> Non
 
 
 async def test_checks_past_the_page_cap_are_unknown() -> None:
-    stub = _PagedGitHub(checks=[_checks_page([_run()] * 100, 5000)], reviews=[[]])
+    pages = [_checks_page(_runs(100, start=n * 100), 5000) for n in range(10)]
+    stub = _PagedGitHub(checks=pages, reviews=[[]])
     result = await _summary(stub)
     assert result["checks_status"] == "unknown"
     assert len([1 for path, _, _ in stub.calls if path == _CHECKS]) == 10
+
+
+async def test_a_checks_page_sent_twice_is_unknown() -> None:
+    """Page 2 repeats page 1: 200 rows reach total_count 150, but 101-150 were never read."""
+    page = _checks_page([_run()] * 100, 150)
+    stub = _PagedGitHub(checks=[page, page], reviews=[[]])
+    result = await _summary(stub)
+    assert result["checks_status"] == "unknown"
+    assert len([1 for path, _, _ in stub.calls if path == _CHECKS]) == 2
+
+
+async def test_a_check_run_seen_twice_is_unknown() -> None:
+    """Page 2 holds a run id from page 1 (the list moved while it was read)."""
+    stub = _PagedGitHub(
+        checks=[_checks_page(_runs(100), 101), _checks_page(_runs(1, start=99), 101)],
+        reviews=[[]],
+    )
+    assert (await _summary(stub))["checks_status"] == "unknown"
+
+
+async def test_a_total_that_changes_between_pages_is_unknown() -> None:
+    stub = _PagedGitHub(
+        checks=[_checks_page(_runs(100), 150), _checks_page(_runs(1, start=100), 101)],
+        reviews=[[]],
+    )
+    assert (await _summary(stub))["checks_status"] == "unknown"
 
 
 async def test_a_failed_second_checks_page_is_unknown() -> None:
@@ -178,12 +214,35 @@ async def test_a_newer_review_on_page_two_is_seen() -> None:
 
 
 async def test_reviews_past_the_page_cap_are_unknown() -> None:
-    stub = _PagedGitHub(
-        checks=[_checks_page([], 0)], reviews=[[_review("alice", "APPROVED")] * 100]
-    )
+    pages = [_approvals(100, start=n * 100) for n in range(10)]
+    stub = _PagedGitHub(checks=[_checks_page([], 0)], reviews=pages)
     result = await _summary(stub)
     assert result["review_status"] == "unknown"
     assert len([1 for path, _, _ in stub.calls if path == _REVIEWS]) == 10
+
+
+async def test_a_reviews_page_sent_twice_stops_and_is_unknown() -> None:
+    page = _approvals(100)
+    stub = _PagedGitHub(checks=[_checks_page([], 0)], reviews=[page, page, []])
+    assert (await _summary(stub))["review_status"] == "unknown"
+    assert len([1 for path, _, _ in stub.calls if path == _REVIEWS]) == 2
+
+
+async def test_a_review_seen_twice_is_unknown() -> None:
+    stub = _PagedGitHub(
+        checks=[_checks_page([], 0)], reviews=[_approvals(100), _approvals(1, start=50)]
+    )
+    assert (await _summary(stub))["review_status"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "head_sha", ["../../x", "abc123/../../y", "abc123?page=9", "abc%2F", "abc\n12", "", "abc", 123]
+)
+async def test_a_head_sha_that_is_not_hex_never_reaches_the_path(head_sha: Any) -> None:
+    stub = _PagedGitHub(checks=[_checks_page([], 0)], reviews=[[]], head_sha=head_sha)
+    with pytest.raises(RuntimeError, match=r"head\.sha"):
+        await _summary(stub)
+    assert [path for path, _, _ in stub.calls] == [_PR]
 
 
 @pytest.mark.parametrize("odd", [{"message": "x"}, None, "text"])
@@ -382,6 +441,8 @@ _MIME = "application/vnd.security.vulnerability.report; version=1.1"
         None,
         "text",
         {_MIME: "not-a-report"},
+        {_MIME: {}},
+        {_MIME: {"error": "scan failed"}},
     ],
 )
 def test_no_report_in_a_known_shape_raises(payload: Any) -> None:
@@ -396,6 +457,11 @@ def test_no_report_in_a_known_shape_raises(payload: Any) -> None:
 def test_findings_in_an_unknown_shape_raise(findings: Any) -> None:
     with pytest.raises(ValueError, match="not known"):
         _report_vulnerabilities({"vulnerabilities": findings})
+
+
+def test_a_report_without_a_findings_list_raises() -> None:
+    with pytest.raises(ValueError, match="not known"):
+        _report_vulnerabilities({})
 
 
 def test_a_null_findings_list_is_a_clean_report() -> None:

@@ -314,7 +314,8 @@ dispatched operator threads in and is forwarded to `auth_headers` →
    limit)` and scanning the rows client-side (no server-side filtering). A
    never-scanned artifact returns
    Harbor 404 → `httpx.HTTPStatusError` → `connector_error`. An answer with
-   no report (Harbor sends `{}` for an artifact it has not scanned), or with
+   no report (Harbor sends `{}` for an artifact it has not scanned), a
+   report with no `vulnerabilities` key, or
    findings that are not a list of objects, raises `ValueError`: it never
    reads as an artifact with no findings. A `null` findings list is a clean
    report.

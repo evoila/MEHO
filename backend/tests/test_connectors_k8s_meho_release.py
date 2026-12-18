@@ -586,12 +586,32 @@ async def test_helm_secrets_follow_every_page_and_flag_a_reached_cap() -> None:
     assert fakes.core.list_namespaced_secret.await_args_list[1].kwargs["_continue"] == "t1"
 
     endless = [
-        V1SecretList(items=[_helm_secret(i, "superseded")], metadata=V1ListMeta(_continue="t"))
+        V1SecretList(items=[_helm_secret(i, "superseded")], metadata=V1ListMeta(_continue=f"t{i}"))
         for i in range(10)
     ]
     result, _ = await _run(_Cluster(secret_pages=endless))
     assert result["helm_releases"]["incomplete"] is True
     assert len(result["helm_releases"]["revisions"]) == 10
+
+
+async def test_helm_secrets_cut_at_the_cap_with_no_rows_are_unknown() -> None:
+    """No release Secret on the pages read does not mean there is none."""
+    endless = [V1SecretList(items=[], metadata=V1ListMeta(_continue=f"t{i}")) for i in range(10)]
+    result, fakes = await _run(_Cluster(secret_pages=endless))
+    assert result["helm_releases"]["state"] == "unknown"
+    assert "not all were read" in result["helm_releases"]["error"]
+    assert fakes.core.list_namespaced_secret.await_count == 10
+
+
+async def test_a_continue_token_sent_twice_stops_the_read() -> None:
+    """The same token again would give the same page: stop, and say the list is cut."""
+    pages = [
+        V1SecretList(items=[_helm_secret(1, "superseded")], metadata=V1ListMeta(_continue="t")),
+        V1SecretList(items=[], metadata=V1ListMeta(_continue="t")),
+    ]
+    result, fakes = await _run(_Cluster(secret_pages=pages))
+    assert result["helm_releases"]["incomplete"] is True
+    assert fakes.core.list_namespaced_secret.await_count == 2
 
 
 async def test_release_param_changes_every_lookup() -> None:
@@ -819,7 +839,8 @@ async def test_deployment_list_cut_at_the_cap_is_unknown() -> None:
     result, fakes = await _run(_Cluster(deployments=endless))  # type: ignore[arg-type]
     assert result["deployment"]["state"] == "unknown"
     assert "not all were read" in result["deployment"]["error"]
-    assert fakes.apps.list_namespaced_deployment.await_count == 10
+    # The token comes back the same, so the read stops at the second page.
+    assert fakes.apps.list_namespaced_deployment.await_count == 2
 
 
 async def test_deployment_found_in_a_cut_list_is_still_unknown() -> None:

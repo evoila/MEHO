@@ -173,17 +173,24 @@ def _items_and_token(resp: Any) -> tuple[list[Any], str | None]:
 async def _list_all(
     call: Callable[..., Awaitable[Any]], *args: Any, **kwargs: Any
 ) -> tuple[list[Any], bool]:
-    """Follow every page of a list call, up to the cap. Returns (items, cap reached)."""
+    """Follow every page of a list call, up to the cap. Returns (items, cut short).
+
+    A continue token sent twice stops the read at once: the next page would
+    be the same one, so the list is cut short there.
+    """
     rows: list[Any] = []
     token: str | None = None
     for _page in range(_MAX_PAGES):
         page_kwargs: dict[str, Any] = {**kwargs, "limit": _PAGE_SIZE}
         if token:
             page_kwargs["_continue"] = token
-        items, token = _items_and_token(await call(*args, **page_kwargs))
+        items, next_token = _items_and_token(await call(*args, **page_kwargs))
         rows.extend(items)
-        if not token:
+        if not next_token:
             return rows, False
+        if next_token == token:
+            return rows, True
+        token = next_token
     return rows, True
 
 
@@ -380,7 +387,8 @@ async def _helm_releases_part(
         return _unknown(exc)
     rows = [_revision_row(s) for s in secrets]
     if not rows:
-        return {"state": _NOT_PRESENT}
+        # No rows read, but the list was cut: a release may be on a later page.
+        return {"state": _UNKNOWN, "error": _LIST_CUT} if incomplete else {"state": _NOT_PRESENT}
     rows.sort(key=lambda r: (r["revision"] is None, r["revision"] or 0))
     return {"state": _PRESENT, "revisions": rows, "incomplete": incomplete}
 

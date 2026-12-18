@@ -184,6 +184,18 @@ def _user_name_fields(found: FoundObject, params: dict[str, Any]) -> dict[str, A
     return {}
 
 
+def _object_rows(rows: list[Any], what: str) -> list[dict[str, Any]]:
+    """*rows*, checked to be all objects.
+
+    A row that is not an object (``[null]``) raises :exc:`ValueError`, so the
+    card is marked unavailable. Dropping it would show fewer groups or
+    members than the object has.
+    """
+    if not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"Keycloak sent the {what} in an unknown shape; the card is not known")
+    return rows
+
+
 async def user_blast_radius(
     connector: KeycloakConnector,
     operator: Operator,
@@ -210,7 +222,7 @@ async def user_blast_radius(
         )
         obj["enabled"] = found.rep.get("enabled") is True
         obj["groups"] = [
-            row.get("path") or row.get("name") for row in rows if isinstance(row, dict)
+            row.get("path") or row.get("name") for row in _object_rows(rows, "user's groups")
         ]
         obj["groups_complete"] = complete
     return _blast_radius(found, obj, [])
@@ -256,12 +268,19 @@ async def group_blast_radius(
     children: list[dict[str, Any]] = []
     if found.rep is not None and found.object_id is not None:
         values = {"realm": found.realm, "group-id": found.object_id}
-        members = await connector._get_admin_list(
-            target,
-            fill_path(_GROUP_MEMBERS_PATH, values),
-            operator=operator,
-            params={"first": "0", "max": str(MEMBER_COUNT_CAP + 1), "briefRepresentation": "true"},
-            strict=True,
+        members = _object_rows(
+            await connector._get_admin_list(
+                target,
+                fill_path(_GROUP_MEMBERS_PATH, values),
+                operator=operator,
+                params={
+                    "first": "0",
+                    "max": str(MEMBER_COUNT_CAP + 1),
+                    "briefRepresentation": "true",
+                },
+                strict=True,
+            ),
+            "group's members",
         )
         sub_count = subgroup_count(found.rep)
         obj["path"] = str_field(found.rep, "path")
@@ -283,8 +302,7 @@ async def group_blast_radius(
             )
             children = [
                 {"kind": "sub_group", "name": row.get("name"), "path": row.get("path")}
-                for row in rows[:SUBGROUP_LIST_CAP]
-                if isinstance(row, dict)
+                for row in _object_rows(rows, "sub-groups")[:SUBGROUP_LIST_CAP]
             ]
             # Capped: the page held more than the cap, or the group's own count
             # names more sub-groups than are listed.

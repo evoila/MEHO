@@ -68,6 +68,7 @@ the composite still returns the PR + reviews + ``checks: null`` cleanly
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import TYPE_CHECKING, Any, TypeIs
 
 import httpx
@@ -97,6 +98,9 @@ _REVIEWS_PATH = "/repos/{owner}/{repo}/pulls/{pull_number}/reviews"
 #: missed a failed check or a newer review on a later page.
 _PAGE_SIZE = 100
 _MAX_PAGES = 10
+# A commit SHA is hex only (40 for SHA-1, 64 for SHA-256; GitHub also takes
+# a short one). Nothing else may go into the check-runs path.
+_HEAD_SHA = re.compile(r"[0-9a-fA-F]{4,64}")
 
 
 async def _optional_get(
@@ -135,11 +139,16 @@ async def _read_check_runs(
 
     Stops when the rows reach ``total_count`` or a page is short. A failed
     page gives ``None``; a page in the wrong shape is passed on as it is, so
-    the summary says ``unknown``. After :data:`_MAX_PAGES` pages the rows
-    stay fewer than ``total_count``, which the summary also reads as
-    ``unknown``.
+    the summary says ``unknown``. A page sent twice, a check run seen twice,
+    or a ``total_count`` that changes between pages also gives ``None``: the
+    rows would count toward the total without being new. After
+    :data:`_MAX_PAGES` pages the rows stay fewer than ``total_count``, which
+    the summary also reads as ``unknown``.
     """
     runs: list[Any] = []
+    seen: set[Any] = set()
+    previous: list[Any] | None = None
+    first_total: Any = None
     payload: Any = None
     for page in range(1, _MAX_PAGES + 1):
         payload = await _optional_get(
@@ -148,10 +157,16 @@ async def _read_check_runs(
         if not isinstance(payload, dict) or not isinstance(payload.get("check_runs"), list):
             return payload
         rows = payload["check_runs"]
-        runs.extend(rows)
         total = payload.get("total_count")
+        if page == 1:
+            first_total = total
+        elif total != first_total or _repeats(rows, previous, seen):
+            return None
+        _remember_ids(rows, seen)
+        runs.extend(rows)
         if len(rows) < _PAGE_SIZE or (_is_count(total) and len(runs) >= total):
             break
+        previous = rows
     return {**payload, "check_runs": runs}
 
 
@@ -161,19 +176,45 @@ async def _read_reviews(
     """Read every page of the reviews. Returns (reviews, read to the end).
 
     A failed page gives ``(None, False)``. A page in the wrong shape is
-    passed on as it is, so the summary says ``unknown``.
+    passed on as it is, so the summary says ``unknown``. A page sent twice
+    or a review seen twice stops the read at once and gives ``unknown``.
     """
     reviews: list[Any] = []
+    seen: set[Any] = set()
+    previous: list[Any] | None = None
     for page in range(1, _MAX_PAGES + 1):
         payload = await _optional_get(
             connector, target, path, operator, {"per_page": _PAGE_SIZE, "page": page}
         )
         if not isinstance(payload, list):
             return payload, False
+        if _repeats(payload, previous, seen):
+            return reviews, False
+        _remember_ids(payload, seen)
         reviews.extend(payload)
         if len(payload) < _PAGE_SIZE:
             return reviews, True
+        previous = payload
     return reviews, False
+
+
+def _row_id(row: Any) -> Any:
+    """The row's GitHub ``id``, or ``None`` when it has no usable one."""
+    if not isinstance(row, dict):
+        return None
+    row_id = row.get("id")
+    return row_id if isinstance(row_id, int | str) and not isinstance(row_id, bool) else None
+
+
+def _remember_ids(rows: list[Any], seen: set[Any]) -> None:
+    seen.update(row_id for row_id in map(_row_id, rows) if row_id is not None)
+
+
+def _repeats(rows: list[Any], previous: list[Any] | None, seen: set[Any]) -> bool:
+    """``True`` when *rows* is the page before again, or holds a row already read."""
+    if rows and rows == previous:
+        return True
+    return any(row_id is not None and row_id in seen for row_id in map(_row_id, rows))
 
 
 def _is_count(value: Any) -> TypeIs[int]:
@@ -323,6 +364,9 @@ def _review_login(review: dict[str, Any]) -> str | None:
 def _extract_head_sha(pr_payload: Any) -> str | None:
     """Return ``pr.head.sha`` or ``None`` when the shape is unexpected.
 
+    The SHA goes into the check-runs path, so only hex is accepted: a
+    value like ``../x`` or ``a?b`` never reaches the URL.
+
     The PR sub-call's response shape is the GitHub PR object; the head
     SHA lives at ``head.sha``. Defensive shape checks let the composite
     surface a typed error if the upstream returns a malformed payload
@@ -334,7 +378,7 @@ def _extract_head_sha(pr_payload: Any) -> str | None:
     if not isinstance(head, dict):
         return None
     sha = head.get("sha")
-    return sha if isinstance(sha, str) and sha else None
+    return sha if isinstance(sha, str) and _HEAD_SHA.fullmatch(sha) else None
 
 
 def _assemble_envelope(

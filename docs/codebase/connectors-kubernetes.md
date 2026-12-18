@@ -1792,7 +1792,9 @@ How it behaves:
   page cap, `digest` is null and `digest_error` says why.
 - A Deployment list or a cluster `HelmChart` list longer than the page
   cap (10 pages of 200) is `unknown`, never `not present`: the object
-  not read may be the one.
+  not read may be the one. The same holds for the Helm release Secrets
+  when no row was read before the cap. A continue token sent twice stops
+  the read at once and counts as a cut list.
 - The `HelmChart` is looked up in the install namespace first. RKE2 can
   keep it in `kube-system` and install into another namespace through
   `spec.targetNamespace`; then the op lists the cluster's HelmCharts and

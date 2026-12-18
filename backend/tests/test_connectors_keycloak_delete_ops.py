@@ -1199,3 +1199,38 @@ async def test_group_card_with_an_odd_members_answer_shows_no_member_count(
     assert effect is not None
     assert effect["preview_unavailable"] is True
     assert "preview" not in effect
+
+
+@pytest.mark.parametrize("rows", [[None], ["team"], [{"id": "g1", "path": "/team"}, None]])
+async def test_user_card_with_rows_that_are_not_objects_is_unavailable(
+    kc: KeycloakConnector, rows: list[Any]
+) -> None:
+    """``[null]`` is never shown as "in no groups" with the list read to the end."""
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        _mount_token(mock)
+        mock.get(f"/admin/realms/{_REALM}/users").respond(200, json=[_user()])
+        mock.get(f"/admin/realms/{_REALM}/users/{_USER_UUID}/groups").respond(200, json=rows)
+        effect = await _card("keycloak.user.delete", {"username": "event-guest"}, kc)
+    assert effect is not None
+    assert effect["preview_unavailable"] is True
+    assert "preview" not in effect
+
+
+@pytest.mark.parametrize("part", ["members", "children"])
+async def test_group_card_with_rows_that_are_not_objects_is_unavailable(
+    kc: KeycloakConnector, part: str
+) -> None:
+    """``[null]`` members or sub-groups never show as 0 members or no sub-groups."""
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        _mount_token(mock)
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}").respond(200, json=_group(1))
+        for name in ("members", "children"):
+            mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}/{name}").respond(
+                200, json=[None] if name == part else []
+            )
+        effect = await _card(
+            "keycloak.group.delete", {"id": _GROUP_UUID, "delete_subgroups": True}, kc
+        )
+    assert effect is not None
+    assert effect["preview_unavailable"] is True
+    assert "preview" not in effect

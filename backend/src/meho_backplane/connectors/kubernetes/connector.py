@@ -1495,9 +1495,9 @@ class KubernetesConnector(Connector):
                 inline = len(resp.items) if resp.items is not None else 0
                 remaining = resp.metadata.remaining_item_count if resp.metadata else None
                 more = bool(resp.metadata and resp.metadata._continue)
-                if remaining is not None:
-                    kinds.append({"kind": kind_label, "count": inline + int(remaining)})
-                elif more:
+                if type(remaining) is int and remaining >= 0:
+                    kinds.append({"kind": kind_label, "count": inline + remaining})
+                elif remaining is not None or more:
                     kinds.append(
                         {
                             "kind": kind_label,

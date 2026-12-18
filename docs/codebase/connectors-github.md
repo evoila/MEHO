@@ -51,7 +51,10 @@ multiple L2 sub-ops into one governed call. T4 ships the first one,
   reads fire in parallel via `asyncio.gather`. Both read every page (100
   rows a page, at most 10 pages); GitHub's default page holds only 30. A
   status is built only from a list read to the end: check runs fewer than
-  `total_count`, or reviews past the page cap, give `"unknown"`. Partial-failure tolerance
+  `total_count`, or reviews past the page cap, give `"unknown"`. So do a
+  page sent twice, a check run or review seen twice, and a `total_count`
+  that changes between pages. The PR's `head.sha` goes into the check-runs
+  path only when it is hex; anything else raises. Partial-failure tolerance
   is part of the contract — a failure on either secondary read surfaces
   as `null` for that field plus `checks_status="unknown"` /
   `review_status="unknown"`, never bailing mid-flight. The PR read itself

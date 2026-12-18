@@ -1175,3 +1175,15 @@ async def test_k8s_ls_kind_error_names_only_the_class_of_a_non_api_error() -> No
     assert kinds["events"]["count"] is None
     assert kinds["events"]["error"] == "OSError"
     assert made_up_secret not in repr(kinds)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remaining", [-1, True])
+async def test_k8s_ls_count_is_unknown_for_an_odd_remaining_count(remaining: Any) -> None:
+    """A negative or true/false remaining_item_count is not a count."""
+    resp = MagicMock()
+    resp.items = [MagicMock()]
+    resp.metadata = MagicMock(remaining_item_count=remaining, _continue=None)
+    kinds = await _ls_namespace_with(resp)
+    assert kinds["events"]["count"] is None
+    assert "error" in kinds["events"]
