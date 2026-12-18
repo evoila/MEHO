@@ -182,11 +182,23 @@ def _check_query_answer(payload: Any, what: str) -> None:
         raise RuntimeError(f"{what}: the {result_type} result is not a [time, value] pair")
 
 
-def _check_list_answer(payload: Any, what: str, field: str | None, row_type: type) -> None:
-    """Raise unless the answer's ``data`` (or ``data[field]``) is a list of *row_type*."""
+def _check_list_answer(
+    payload: Any, what: str, field: str | None, row_type: type, *, null_is_empty: bool = False
+) -> None:
+    """Raise unless the answer's ``data`` (or ``data[field]``) is a list of *row_type*.
+
+    With *null_is_empty*, a ``null`` that is present under *field* counts as
+    an empty list: Thanos sends ``"alerts": null`` when nothing fires. A
+    missing *field* still raises.
+    """
     data = _success_data(payload, what)
     if field is not None:
-        data = data.get(field) if isinstance(data, dict) else None
+        if not isinstance(data, dict) or field not in data:
+            data = None
+        elif null_is_empty and data[field] is None:
+            return
+        else:
+            data = data[field]
     name = f"data.{field}" if field is not None else "data"
     if not isinstance(data, list) or not all(isinstance(row, row_type) for row in data):
         raise RuntimeError(f"{what}: '{name}' in the Prometheus answer is not a list")
@@ -272,7 +284,10 @@ class PrometheusReadOps(_Base):
         """Count ``activeTargets`` from ``/api/v1/targets`` -- ``None`` on any error."""
         try:
             payload = await self._api_get(
-                target, "/api/v1/targets", operator=operator, params={"state": "active"}
+                target,
+                "/api/v1/targets",
+                operator=operator,
+                params={"state": "active", **_NO_PARTIAL_ANSWER},
             )
         except (httpx.HTTPError, OSError, VaultClientError, CredentialsReadError):
             return None
@@ -283,7 +298,9 @@ class PrometheusReadOps(_Base):
     async def _best_effort_firing_alerts(self, target: Any, operator: Operator) -> int | None:
         """Count firing alerts from ``/api/v1/alerts`` -- ``None`` on any error."""
         try:
-            payload = await self._api_get(target, "/api/v1/alerts", operator=operator)
+            payload = await self._api_get(
+                target, "/api/v1/alerts", operator=operator, params=dict(_NO_PARTIAL_ANSWER)
+            )
         except (httpx.HTTPError, OSError, VaultClientError, CredentialsReadError):
             return None
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
@@ -295,7 +312,9 @@ class PrometheusReadOps(_Base):
     async def _best_effort_rule_groups(self, target: Any, operator: Operator) -> int | None:
         """Count rule groups from ``/api/v1/rules`` -- ``None`` on any error."""
         try:
-            payload = await self._api_get(target, "/api/v1/rules", operator=operator)
+            payload = await self._api_get(
+                target, "/api/v1/rules", operator=operator, params=dict(_NO_PARTIAL_ANSWER)
+            )
         except (httpx.HTTPError, OSError, VaultClientError, CredentialsReadError):
             return None
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
@@ -362,7 +381,7 @@ class PrometheusReadOps(_Base):
         a list value for the ``match[]`` key; httpx serialises it into
         ``match[]=a&match[]=b``.
         """
-        query: dict[str, Any] = {"match[]": list(params["match"])}
+        query: dict[str, Any] = {"match[]": list(params["match"]), **_NO_PARTIAL_ANSWER}
         for key in ("start", "end"):
             value = params.get(key)
             if value is not None:
@@ -375,7 +394,7 @@ class PrometheusReadOps(_Base):
         self, operator: Operator, target: Any, params: dict[str, Any]
     ) -> dict[str, Any]:
         """``prometheus.labels`` -- ``GET /api/v1/labels``."""
-        query: dict[str, Any] = {}
+        query: dict[str, Any] = dict(_NO_PARTIAL_ANSWER)
         match = params.get("match")
         if match:
             query["match[]"] = list(match)
@@ -384,7 +403,7 @@ class PrometheusReadOps(_Base):
             if value is not None:
                 query[key] = value
         payload = await self._api_get(
-            target, "/api/v1/labels", operator=operator, params=query or None
+            target, "/api/v1/labels", operator=operator, params=query
         )
         _check_list_answer(payload, "prometheus.labels", None, str)
         return payload
@@ -393,12 +412,12 @@ class PrometheusReadOps(_Base):
         self, operator: Operator, target: Any, params: dict[str, Any]
     ) -> dict[str, Any]:
         """``prometheus.targets`` -- ``GET /api/v1/targets``."""
-        query: dict[str, Any] = {}
+        query: dict[str, Any] = dict(_NO_PARTIAL_ANSWER)
         state = params.get("state")
         if state is not None:
             query["state"] = state
         payload = await self._api_get(
-            target, "/api/v1/targets", operator=operator, params=query or None
+            target, "/api/v1/targets", operator=operator, params=query
         )
         # Prometheus always sends ``activeTargets`` (``[]`` for state=dropped),
         # so a missing list is a broken answer, not "no targets are down".
@@ -409,14 +428,14 @@ class PrometheusReadOps(_Base):
         self, operator: Operator, target: Any, params: dict[str, Any]
     ) -> dict[str, Any]:
         """``prometheus.rules`` -- ``GET /api/v1/rules``."""
-        query: dict[str, Any] = {}
+        query: dict[str, Any] = dict(_NO_PARTIAL_ANSWER)
         rule_type = params.get("type")
         if rule_type is not None:
             query["type"] = rule_type
         payload = await self._api_get(
-            target, "/api/v1/rules", operator=operator, params=query or None
+            target, "/api/v1/rules", operator=operator, params=query
         )
-        _check_list_answer(payload, "prometheus.rules", "groups", dict)
+        _check_list_answer(payload, "prometheus.rules", "groups", dict, null_is_empty=True)
         return payload
 
     async def alerts(
@@ -424,8 +443,10 @@ class PrometheusReadOps(_Base):
     ) -> dict[str, Any]:
         """``prometheus.alerts`` -- ``GET /api/v1/alerts``."""
         del params  # declared empty in schema
-        payload = await self._api_get(target, "/api/v1/alerts", operator=operator)
-        _check_list_answer(payload, "prometheus.alerts", "alerts", dict)
+        payload = await self._api_get(
+            target, "/api/v1/alerts", operator=operator, params=dict(_NO_PARTIAL_ANSWER)
+        )
+        _check_list_answer(payload, "prometheus.alerts", "alerts", dict, null_is_empty=True)
         return payload
 
     async def raw_get(

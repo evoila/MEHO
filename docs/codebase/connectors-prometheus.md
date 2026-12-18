@@ -60,12 +60,15 @@ Every typed read checks the answer before it returns it: `status` must be
 `success`, and `data` must have the shape of that read (a known
 `resultType` with a matching `result` for `query` / `query_range`, a list
 for `series` / `labels`, a list of objects in `activeTargets`, `groups` or
-`alerts`). Any other answer raises, so a broken `targets` answer never
-reads as "0 targets down". A failed probe's `reason` is only the error
+`alerts`; `groups` or `alerts` may also be `null`, which Thanos sends
+when there are none). Any other answer raises, so a broken `targets`
+answer never reads as "0 targets down". A failed probe's `reason` is only the error
 class and HTTP status, never the error text.
 
-`query` and `query_range` send `partial_response=false`. Thanos would
-otherwise answer `status: success` with only part of the data when a
+Every typed read sends `partial_response=false` (`query`,
+`query_range`, `series`, `labels`, `targets`, `rules`, `alerts`, and the
+probe's counts; `prometheus.get` sends only the query it is given).
+Thanos would otherwise answer `status: success` with only part of the data when a
 store is down; with it, Thanos answers an error and the read raises.
 Prometheus and Mimir ignore the value. `warnings` on a successful answer
 are passed through as they are.

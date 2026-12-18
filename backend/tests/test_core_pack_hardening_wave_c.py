@@ -319,7 +319,7 @@ _BAD_PROM_BODIES: dict[str, list[Any]] = {
         {"status": "success", "data": []},
     ],
     "rules": [
-        {"status": "success", "data": {"groups": None}},
+        {"status": "success", "data": {"groups": _CANARY}},
         {"status": "success", "data": {}},
     ],
     "alerts": [
@@ -451,6 +451,73 @@ async def test_prometheus_query_with_a_note_only_warning_still_answers(
     result = await getattr(connector, handler)(_operator(), target, params)
     assert result["warnings"] == body["warnings"]
     assert route.calls.last.request.url.params["partial_response"] == "false"
+    await connector.aclose()
+
+
+_PROM_LIST_READS = [
+    ("series", "/api/v1/series", {"match": ["up"]}),
+    ("labels", "/api/v1/labels", {}),
+    ("targets", "/api/v1/targets", {}),
+    ("rules", "/api/v1/rules", {}),
+    ("alerts", "/api/v1/alerts", {}),
+]
+
+
+@pytest.mark.parametrize(("handler", "path", "params"), _PROM_LIST_READS)
+@pytest.mark.parametrize("status", [200, 422, 500])
+@respx.mock
+async def test_prometheus_list_read_with_a_store_down_fails_and_asks_for_no_partial_answer(
+    handler: str, path: str, params: dict[str, Any], status: int
+) -> None:
+    body = {"status": "error", "errorType": "internal", "error": f"store down {_CANARY}"}
+    route = respx.get(f"{_PROM_BASE}{path}").mock(return_value=httpx.Response(status, json=body))
+    connector = PrometheusConnector()
+    target = _Target(name="prom", host=_PROM_HOST, secret_ref=None)
+    with pytest.raises((httpx.HTTPStatusError, RuntimeError)) as caught:
+        await getattr(connector, handler)(_operator(), target, params)
+    assert _CANARY not in str(caught.value)
+    assert route.calls.last.request.url.params["partial_response"] == "false"
+    await connector.aclose()
+
+
+@pytest.mark.parametrize(
+    ("handler", "path", "field"),
+    [("rules", "/api/v1/rules", "groups"), ("alerts", "/api/v1/alerts", "alerts")],
+)
+@respx.mock
+async def test_prometheus_null_list_from_thanos_reads_as_none(
+    handler: str, path: str, field: str
+) -> None:
+    body = {"status": "success", "data": {field: None}}
+    respx.get(f"{_PROM_BASE}{path}").mock(return_value=httpx.Response(200, json=body))
+    connector = PrometheusConnector()
+    target = _Target(name="prom", host=_PROM_HOST, secret_ref=None)
+    assert await getattr(connector, handler)(_operator(), target, {}) == body
+    await connector.aclose()
+
+
+@pytest.mark.parametrize(
+    ("handler", "path", "data"),
+    [
+        ("rules", "/api/v1/rules", {}),
+        ("alerts", "/api/v1/alerts", {}),
+        ("alerts", "/api/v1/alerts", None),
+        ("targets", "/api/v1/targets", {"activeTargets": None}),
+        ("series", "/api/v1/series", None),
+        ("labels", "/api/v1/labels", None),
+    ],
+)
+@respx.mock
+async def test_prometheus_missing_or_null_list_that_must_be_there_raises(
+    handler: str, path: str, data: Any
+) -> None:
+    body = {"status": "success", "data": data}
+    respx.get(f"{_PROM_BASE}{path}").mock(return_value=httpx.Response(200, json=body))
+    connector = PrometheusConnector()
+    target = _Target(name="prom", host=_PROM_HOST, secret_ref=None)
+    params = {"match": ["up"]} if handler == "series" else {}
+    with pytest.raises(RuntimeError):
+        await getattr(connector, handler)(_operator(), target, params)
     await connector.aclose()
 
 

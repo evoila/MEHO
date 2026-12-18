@@ -290,7 +290,7 @@ A missing folder (404) means no workflows. Any other failed read is
 error class and HTTP status, never the error text.
 
 The fingerprint refuses a target whose `host` names an `owner/repo` that is
-exactly two plain GitHub names (for example `acme/..`, or
+not exactly two plain GitHub names (for example `acme/..`, or
 `api.github.com/repos/acme/widgets/actions/secrets`): it answers
 `reachable: false` with reason `other` and sends no request.
 
