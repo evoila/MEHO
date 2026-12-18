@@ -11,11 +11,17 @@
   again before the kept token is handed out.
 * One token per target and secret reference: a second tenant's target with
   the same id, or a new secret reference, logs in again.
-* A failed login keeps nothing.
+* A failed login keeps nothing, not even the caller's read.
+* A caller without a token of their own is refused, cold or warm cache.
+* The check runner is its own caller, also under a person's ``sub``.
+* ``forget`` waits for a login in progress and drops every secret
+  reference of the target.
+* A time limit that is not a finite number more than ``0`` is refused.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -26,6 +32,7 @@ from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.vault import VaultRoleDeniedError
 from meho_backplane.connectors._shared.system_operator import synthesise_system_operator
 from meho_backplane.connectors._shared.token_cache import BaseTokenCache
+from meho_backplane.connectors._shared.vault_creds import OperatorTokenRequiredError
 
 _TENANT_A = uuid.UUID("11111111-1111-1111-1111-111111111111")
 _TENANT_B = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -223,7 +230,26 @@ async def test_a_failed_login_keeps_nothing() -> None:
 
     with pytest.raises(RuntimeError, match="503"):
         await cache.get(target, alice, read_secret=vendor.reader(alice), login=_broken_login)
+    assert cache._readers.callers(target) == frozenset()
     assert await _get(cache, vendor, target, alice) == "token-1"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_login_does_not_let_the_caller_use_a_later_token() -> None:
+    cache: BaseTokenCache[str, str] = BaseTokenCache()
+    vendor, target = _Vendor(), _Target()
+    mallory = _person("mallory")
+
+    async def _broken_login(secret: str) -> str:
+        raise RuntimeError("vendor answered 503")
+
+    with pytest.raises(RuntimeError):
+        await cache.get(target, mallory, read_secret=vendor.reader(mallory), login=_broken_login)
+    await _get(cache, vendor, target, _person("alice"))
+    vendor.refuse.add("mallory")
+
+    with pytest.raises(VaultRoleDeniedError):
+        await _get(cache, vendor, target, mallory)
 
 
 @pytest.mark.asyncio
@@ -253,3 +279,108 @@ async def test_the_secret_never_shows_in_a_refusal() -> None:
         await _get(cache, vendor, target, _person("mallory"))
     assert _SECRET not in repr(refused.value)
     assert _SECRET not in repr(cache.__dict__)
+
+
+def _no_token(operator: Operator) -> Operator:
+    return operator.model_copy(update={"raw_jwt": ""})
+
+
+@pytest.mark.asyncio
+async def test_a_caller_without_a_token_is_refused_on_a_cold_cache() -> None:
+    cache: BaseTokenCache[str, str] = BaseTokenCache()
+    vendor, target = _Vendor(), _Target()
+
+    with pytest.raises(OperatorTokenRequiredError):
+        await _get(cache, vendor, target, _no_token(_person("alice")))
+    assert vendor.reads == []
+    assert vendor.logins == 0
+
+
+@pytest.mark.asyncio
+async def test_a_caller_without_a_token_is_refused_on_a_warm_cache() -> None:
+    cache: BaseTokenCache[str, str] = BaseTokenCache()
+    vendor, target, alice = _Vendor(), _Target(), _person("alice")
+    await _get(cache, vendor, target, alice)
+
+    with pytest.raises(OperatorTokenRequiredError):
+        await _get(cache, vendor, target, _no_token(alice))
+    assert vendor.reads == ["alice"]
+
+
+@pytest.mark.asyncio
+async def test_the_check_runner_reads_on_its_own_under_a_persons_sub() -> None:
+    cache: BaseTokenCache[str, str] = BaseTokenCache()
+    vendor, target, alice = _Vendor(), _Target(), _person("alice")
+    runner = alice.model_copy(update={"check_runner_dispatch": True})
+    await _get(cache, vendor, target, alice)
+
+    assert await _get(cache, vendor, target, runner) == "token-1"
+    assert vendor.reads == ["alice", "alice"]
+    assert cache._readers.callers(target) == {("operator", "alice"), ("check-runner", "alice")}
+
+
+@pytest.mark.asyncio
+async def test_a_refused_check_runner_read_gives_nothing_under_a_persons_sub() -> None:
+    cache: BaseTokenCache[str, str] = BaseTokenCache()
+    vendor, target, alice = _Vendor(), _Target(), _person("alice")
+    runner = alice.model_copy(update={"check_runner_dispatch": True})
+    await _get(cache, vendor, target, alice)
+
+    async def _refused() -> str:
+        raise VaultRoleDeniedError("permission denied")
+
+    with pytest.raises(VaultRoleDeniedError):
+        await cache.get(target, runner, read_secret=_refused, login=vendor.login)
+    assert cache._readers.callers(target) == {("operator", "alice")}
+
+
+@pytest.mark.asyncio
+async def test_forget_drops_the_tokens_of_every_secret_reference() -> None:
+    cache: BaseTokenCache[str, str] = BaseTokenCache()
+    vendor, old, alice = _Vendor(), _Target(), _person("alice")
+    new = _Target(id=old.id, secret_ref="vault:kv/data/targets/two")
+    await _get(cache, vendor, old, alice)
+    await _get(cache, vendor, new, alice)
+    assert len(cache._entries) == 2
+
+    await cache.forget(new)
+
+    assert cache._entries == {}
+    assert cache._readers.callers(old) == frozenset()
+    assert await _get(cache, vendor, old, alice) == "token-3"
+
+
+@pytest.mark.asyncio
+async def test_forget_waits_for_a_login_in_progress_and_then_drops_it() -> None:
+    cache: BaseTokenCache[str, str] = BaseTokenCache()
+    vendor, target, alice = _Vendor(), _Target(), _person("alice")
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def _slow_login(secret: str) -> str:
+        started.set()
+        await release.wait()
+        return await vendor.login(secret)
+
+    getting = asyncio.create_task(
+        cache.get(target, alice, read_secret=vendor.reader(alice), login=_slow_login)
+    )
+    await started.wait()
+    forgetting = asyncio.create_task(cache.forget(target))
+    await asyncio.sleep(0)
+    assert not forgetting.done()
+
+    release.set()
+    assert await getting == "token-1"
+    await forgetting
+
+    assert cache._entries == {}
+    assert cache._readers.callers(target) == frozenset()
+    assert await _get(cache, vendor, target, alice) == "token-2"
+
+
+@pytest.mark.parametrize("ttl", [0, -1.0, float("nan"), float("inf"), float("-inf"), True, False])
+def test_a_reader_time_limit_that_is_not_a_finite_number_more_than_zero_is_refused(
+    ttl: float,
+) -> None:
+    with pytest.raises(ValueError, match="ttl_seconds"):
+        BaseTokenCache[str, str](reader_ttl_seconds=ttl)

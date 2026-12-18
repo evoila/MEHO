@@ -15,8 +15,7 @@
           "inputs": [
             "self",
             "*",
-            "reader_ttl_seconds: float = 900.0",
-            "clock: Callable[[], float] = <built-in function monotonic>"
+            "reader_ttl_seconds: float = 900.0"
           ],
           "kind": "method",
           "returns": "None"
@@ -31,7 +30,7 @@
         "forget": {
           "inputs": [
             "self",
-            "target: TenantScopedTargetLike"
+            "target: Target"
           ],
           "kind": "method",
           "returns": "None"
@@ -39,7 +38,7 @@
         "get": {
           "inputs": [
             "self",
-            "target: TenantScopedTargetLike",
+            "target: Target",
             "operator: Operator",
             "*",
             "read_secret: Callable[[], Awaitable[S]]",

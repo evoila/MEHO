@@ -80,6 +80,7 @@ own cache lock without a second lock.
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import Final, Literal
@@ -139,7 +140,8 @@ class SecretReaders:
     ``sub``). For each read it keeps the login id that the caller's store read
     noted, or ``None``, and when the read passed.
 
-    A read counts for *ttl_seconds* (more than ``0``). *clock* gives the
+    A read counts for *ttl_seconds* (a finite number more than ``0``, not
+    a ``bool``). *clock* gives the
     time in seconds; tests pass their own.
     """
 
@@ -149,8 +151,10 @@ class SecretReaders:
         ttl_seconds: float = DEFAULT_READ_TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        if not ttl_seconds > 0:
-            raise ValueError(f"ttl_seconds must be more than 0, got {ttl_seconds!r}")
+        if isinstance(ttl_seconds, bool) or not math.isfinite(ttl_seconds) or ttl_seconds <= 0:
+            raise ValueError(
+                f"ttl_seconds must be a finite number more than 0, got {ttl_seconds!r}"
+            )
         self._ttl = ttl_seconds
         self._clock = clock
         self._callers: dict[tuple[str, str], dict[_ReadKey, tuple[str | None, float]]] = {}

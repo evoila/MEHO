@@ -451,6 +451,21 @@ async def list_widgets(
         "secret_ref": target.secret_ref,
         "limit": params.get("limit"),
     }
+
+
+_TOKENS: kit.BaseTokenCache[dict[str, object], str] = kit.BaseTokenCache()
+
+
+async def widget_token(operator: kit.Operator, target: kit.Target) -> str:
+    async def _read() -> dict[str, object]:
+        return await kit.load_vault_secret_data(target, operator)
+
+    async def _login(secret: dict[str, object]) -> str:
+        return kit.strip_credential_value(secret["token"])
+
+    token = await _TOKENS.get(target, operator, read_secret=_read, login=_login)
+    await _TOKENS.forget(target)
+    return token
 """
 
 #: Reads a target field that is not one of the six the kit promises.
@@ -531,6 +546,52 @@ def test_target_cache_key_refuses_a_target_without_a_tenant() -> None:
 
     with pytest.raises(TypeError, match="stub"):
         kit.target_cache_key(_SixFields())
+
+
+@pytest.mark.asyncio
+async def test_the_kit_token_cache_keeps_a_token_and_refuses_a_target_without_a_tenant() -> None:
+    from meho_backplane.auth.operator import PrincipalKind, TenantRole
+
+    class _SixFields:
+        name = "stub"
+        host = "stub.example.com"
+        extras: ClassVar[dict[str, Any]] = {}
+        auth_model = "shared_service_account"
+        verify_tls = True
+        secret_ref = None
+
+    class _KitTarget(_SixFields):
+        id = uuid.uuid4()
+        tenant_id = _TENANT
+
+    operator = kit.Operator(
+        sub="op-test",
+        name=None,
+        email=None,
+        raw_jwt="<test-raw-jwt>",
+        tenant_id=_TENANT,
+        tenant_role=TenantRole.OPERATOR,
+        principal_kind=PrincipalKind.USER,
+    )
+    logins: list[str] = []
+
+    async def _read() -> str:
+        return "made-up-secret"
+
+    async def _login(secret: str) -> str:
+        logins.append(secret)
+        return f"token-{len(logins)}"
+
+    cache: kit.BaseTokenCache[str, str] = kit.BaseTokenCache()
+    target = _KitTarget()
+    assert await cache.get(target, operator, read_secret=_read, login=_login) == "token-1"
+    assert await cache.get(target, operator, read_secret=_read, login=_login) == "token-1"
+
+    with pytest.raises(TypeError, match="stub"):
+        await cache.get(_SixFields(), operator, read_secret=_read, login=_login)
+    with pytest.raises(TypeError, match="stub"):
+        await cache.forget(_SixFields())
+    assert logins == ["made-up-secret"]
 
 
 # ---------------------------------------------------------------------------

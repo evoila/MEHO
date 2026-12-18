@@ -57,8 +57,8 @@ caller and target instead (see `docs/architecture/connector-auth.md`).
   callers who have read a target's secret in this process, in the last
   `ttl_seconds` (`DEFAULT_READ_TTL_SECONDS`, 15 minutes). Keyed on the
   tenant-unique target key (`target_cache_key`), the target's `secret_ref`
-  and `caller_id`. A `ttl_seconds` that is not more than `0` raises
-  `ValueError`.
+  and `caller_id`. A `ttl_seconds` that is not a finite number more than
+  `0` (for example `0`, `NaN`, infinity or a `bool`) raises `ValueError`.
   - `has_read(target, operator) -> bool` — whether the caller has read
     the target's present secret reference in the last `ttl_seconds`. An
     older read is dropped and counts as no read. Always `False` for the
@@ -91,11 +91,20 @@ cache lock without a second lock.
     from it. A kept token is handed out after the caller's read passed in
     the last `reader_ttl_seconds`. With none kept, both run and the token
     is kept. An error of either raises, and nothing is kept for the caller.
+    The caller counts as a reader only after `login` passed, so a failed
+    login leaves no read behind.
+  - A caller without a token of their own (empty `raw_jwt`) gets
+    `OperatorTokenRequiredError` before the cache is looked at, also when
+    a token is kept.
   - A probe (the system operator) runs `read_secret` and `login` every
     time. Its token is never kept, and it never gets a caller's token, so
     a probe and a caller never share a vendor login.
   - `forget(target)` drops every token and read of the target (after the
     vendor refused the token, or the target changed); `clear()` drops all.
+    Both wait for a login in progress, so they never miss its token.
+  - The kit's `BaseTokenCache` takes a `kit.Target` and reads the
+    target's tenant and id itself. A target without them raises
+    `TypeError`, like `kit.target_cache_key`.
 
 ## Control flow
 

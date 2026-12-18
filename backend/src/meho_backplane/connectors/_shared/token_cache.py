@@ -15,7 +15,12 @@ connector:
 * A caller gets the kept entry only after their own Vault read of the
   secret passed, in the last ``reader_ttl_seconds``
   (:class:`~meho_backplane.connectors._shared.secret_readers.SecretReaders`).
-  A refused read raises and the caller gets nothing.
+  A refused read raises and the caller gets nothing. A caller without
+  a token of their own (an empty ``raw_jwt``) is refused before the
+  cache is looked at, with
+  :class:`~meho_backplane.connectors._shared.vault_creds.OperatorTokenRequiredError`.
+* A caller counts as a reader only after the login passed, so a failed
+  login leaves no read behind.
 * A probe (the synthesised system operator, see
   :func:`~meho_backplane.connectors._shared.system_operator.is_system_operator`)
   reads the secret and logs in every time. Its token is never kept, and it
@@ -53,6 +58,7 @@ from meho_backplane.connectors._shared.secret_readers import (
     SecretReaders,
 )
 from meho_backplane.connectors._shared.system_operator import is_system_operator
+from meho_backplane.connectors._shared.vault_creds import OperatorTokenRequiredError
 
 __all__ = ["BaseTokenCache"]
 
@@ -89,19 +95,26 @@ class BaseTokenCache[S, T]:
         login; *login* makes a token from it. A kept token is returned after
         the caller's read passed (once per ``reader_ttl_seconds``). With no
         kept token both run and the token is kept. An error of either raises
-        and nothing is kept for the caller.
+        and nothing is kept for the caller. A caller without a token of
+        their own gets :class:`OperatorTokenRequiredError`.
         """
         if is_system_operator(operator):
             return await login(await read_secret())
+        if not operator.raw_jwt:
+            raise OperatorTokenRequiredError(
+                "operator-context credential read requires an authenticated operator; "
+                f"target={getattr(target, 'name', '?')!r} has no operator JWT "
+                "(system-initiated calls cannot read per-target vendor credentials)"
+            )
         key = target_secret_cache_key(target)
         async with self._lock:
             if key in self._entries:
                 await self._readers.ensure_read(target, operator, read_secret)
                 return self._entries[key]
             secret = await read_secret()
-            self._readers.record(target, operator)
             token = await login(secret)
             self._entries[key] = token
+            self._readers.record(target, operator)
             return token
 
     async def forget(self, target: TenantScopedTargetLike) -> None:

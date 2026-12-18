@@ -437,7 +437,9 @@ async def test_a_refused_read_after_the_time_limit_raises_and_is_not_recorded() 
     assert not readers.has_read(target, alice)
 
 
-@pytest.mark.parametrize("ttl", [0, -1.0, float("nan")])
-def test_a_time_limit_that_is_not_more_than_zero_is_refused(ttl: float) -> None:
+@pytest.mark.parametrize("ttl", [0, -1.0, float("nan"), float("inf"), float("-inf"), True, False])
+def test_a_time_limit_that_is_not_a_finite_number_more_than_zero_is_refused(
+    ttl: float,
+) -> None:
     with pytest.raises(ValueError, match="ttl_seconds"):
         SecretReaders(ttl_seconds=ttl)
