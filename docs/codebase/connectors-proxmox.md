@@ -157,8 +157,19 @@ snapshots, storage, tasks.
 the credential read (`credential="read"`, class `credential_read` in
 `op_classes.py`), so the rule table gives it `dangerous`, every call waits
 for a person, the broadcast shows only a count and the flight recorder
-keeps no body. Grant create and run approval create refuse it. It refuses
-every other path, and the three paths whose `GET` changes something (above).
+keeps no body. It is marked with `declare_per_call_approval`, so no standing
+grant, agent grant or run approval covers it: grant create and run approval
+create refuse it. It refuses every other path, and the three paths whose
+`GET` changes something (above).
+
+The caller gets the keys and list sizes of the answer, and every value is
+hidden (`[REDACTED:secret_value]`, `_VALUE_HIDING_OPS` in
+`operations/_secret_values.py`). The file text of `agent/file-read` has no
+secret-shaped name, so the name rule alone would not hide it. The audit row
+keeps fingerprints in place of the values. A person sees the values only on
+a value page of the web console (`reveal_secret: true`). The approval card
+(`connectors/proxmox/preview.py`) shows the method, the `path` and the
+`query`, with secret-named query values hidden.
 
 `path_reads_guest_or_secret` in `op_classes.py` decides which operation
 reads a path:

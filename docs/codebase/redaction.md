@@ -849,6 +849,8 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
     `null` (`true` and `false` are not whole numbers here).
   - `vmware.composite.vm.guest.env.read` keeps each variable name and hides
     the value (`NAME=[REDACTED:secret_value]`).
+  - `proxmox.api.get_secret` keeps the keys and list sizes and hides every
+    value: a file read inside a guest has no secret-shaped name.
   - Every other operation, a secret read (a `credential_read` op, a class
     the connector declares in its own `op_classes.py`) or a plain read or write,
     built in or from a connector package: values under secret-shaped key

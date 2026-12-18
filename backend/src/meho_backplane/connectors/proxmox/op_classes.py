@@ -13,6 +13,7 @@ from meho_backplane.op_classes import (
     declare_credential_capable,
     declare_credential_check,
     declare_op_classes,
+    declare_per_call_approval,
 )
 
 # The raw write can reach any path of the Proxmox API, also the ones that
@@ -23,8 +24,10 @@ declare_credential_capable(("proxmox.api.write",))
 # The read of the paths whose answer can hold a secret. Its row declares the
 # credential read, so every call waits for a person, the broadcast shows only
 # a count and the flight recorder keeps no body. proxmox.api.get refuses
-# these paths (check_api_get_path in ops.py).
+# these paths (check_api_get_path in ops.py). It can read any file inside a
+# guest, so no standing grant, agent grant or run approval covers it.
 declare_op_classes(credential_read=("proxmox.api.get_secret",))
+declare_per_call_approval(("proxmox.api.get_secret",))
 
 #: The guest agent reads of a QEMU VM whose answer holds no file content, no
 #: command output and no secret: ``nodes/<node>/qemu/<vmid>/agent/<read>``.

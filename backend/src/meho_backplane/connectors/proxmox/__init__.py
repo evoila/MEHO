@@ -30,7 +30,10 @@ tie-break ladder. Only the v2 triple (+ wildcard) advertises this class — the
 argocd / bind9 / pfsense decision.
 """
 
-from meho_backplane.connectors.proxmox import op_classes  # noqa: F401 -- declares the marks
+from meho_backplane.connectors.proxmox import (  # noqa: F401 -- declare the marks and the card
+    op_classes,
+    preview,
+)
 from meho_backplane.connectors.proxmox.connector import ProxmoxConnector
 from meho_backplane.connectors.proxmox.ops import (
     PROXMOX_READ_OPS,

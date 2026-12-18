@@ -8,9 +8,10 @@ redaction:
 
 * :func:`hide_secret_values` builds the default view of an answer. For an
   operation in :data:`_VALUE_HIDING_OPS` (a Vault secret read, the guest
-  environment read) every value is hidden and only the names stay. For any
-  other operation, values under secret-shaped key names are hidden, numbers
-  included, except the fields the operation declared as plain
+  environment read, the Proxmox secret read) every value is hidden and
+  only the names stay. For any other operation, values under
+  secret-shaped key names are hidden, numbers included, except the fields
+  the operation declared as plain
   (:func:`register_plain_fields`). A secret-named field inside a text value
   (a JSON or YAML file in a string) is hidden in the text too
   (:func:`~meho_backplane.redaction.secret_text.hide_secret_text`). The
@@ -187,9 +188,20 @@ def _hide_env_values(answer: Any, raw: Any) -> Any:
     return shown
 
 
+def _hide_every_value(answer: Any, raw: Any) -> Any:
+    """``proxmox.api.get_secret``: keep the keys and list sizes, hide every value.
+
+    The answer can be a file read inside a guest or a stored login, and no
+    field name tells which value is the secret.
+    """
+    del raw
+    return _hide_all(answer)
+
+
 #: Operations whose answer is made of secret values. By default the caller
 #: gets the names only.
 _VALUE_HIDING_OPS: Final[dict[str, Callable[[Any, Any], Any]]] = {
+    "proxmox.api.get_secret": _hide_every_value,
     "vault.kv.read": _hide_kv_data,
     "vmware.composite.vm.guest.env.read": _hide_env_values,
 }
