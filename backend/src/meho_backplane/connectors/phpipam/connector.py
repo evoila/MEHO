@@ -51,7 +51,12 @@ from meho_backplane.connectors._shared.vcf_auth import (
     basic_auth_header,
     is_acceptable_auth_model,
 )
-from meho_backplane.connectors.adapters.http import HttpConnector, change_sent_once_before
+from meho_backplane.connectors.adapters.http import (
+    HttpConnector,
+    ResponseTooLargeError,
+    _read_capped_json_response,
+    change_sent_once_before,
+)
 from meho_backplane.connectors.phpipam._errors import (
     AUTH_REMEDIATION,
     PhpipamApiError,
@@ -228,7 +233,9 @@ class PhpipamConnector(HttpConnector):
         path = api_path(config.base_path, _USER_PATH, {"app_id": config.app_id})
         client = await self._http_client(target)
         with login_request():
-            response = await client.post(
+            response = await _read_capped_json_response(
+                client,
+                "POST",
                 path,
                 headers={
                     "Authorization": basic_auth_header(
@@ -411,12 +418,14 @@ class PhpipamConnector(HttpConnector):
             config = resolve_target_config(target)
             path = api_path(config.base_path, _USER_PATH, {"app_id": config.app_id})
             client = await self._http_client(target)
-            response = await client.get(
+            response = await _read_capped_json_response(
+                client,
+                "GET",
                 path,
                 extensions=self._request_extensions(target),
             )
             body: Any = response.json()
-        except (httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
+        except (httpx.HTTPError, OSError, ValueError, RuntimeError, ResponseTooLargeError) as exc:
             return unreachable_fingerprint(
                 exc,
                 vendor="phpipam",

@@ -233,6 +233,17 @@ def test_every_op_is_safe_read_only_with_closed_schema() -> None:
         # dot-segments and dial /flush — must be rejected by the gate.
         ("GET", "/api/../flush"),
         ("GET", "/api/v2/search/../../shutdown"),
+        # Encoded dot segments: Tempo decodes the path, then cleans it.
+        ("GET", "/api/%2e%2e/flush"),
+        ("GET", "/api/%2E%2e/flush"),
+        ("GET", "/api/.%2e/flush"),
+        ("GET", "/api/%252e%252e/flush"),
+        ("GET", "/api/v2/search%2f..%2f..%2fshutdown"),
+        ("GET", "/api/..%5cflush"),
+        ("GET", "/api/..;/flush"),
+        ("GET", "/api/./search"),
+        # Encoded seven times: still changing after the decode limit.
+        ("GET", "/api/%" + "25" * 6 + "2e%" + "25" * 6 + "2e/flush"),
     ],
 )
 def test_read_only_gate_rejects_writes_and_off_surface(method: str, path: str) -> None:
@@ -250,6 +261,9 @@ def test_read_only_gate_rejects_writes_and_off_surface(method: str, path: str) -
         "/api/v2/traces/1234abcd",
         "/api/v2/search/tags",
         "/api/v2/search/tag/.service.name/values",
+        "/api/v2/search/tag/resource.service.name/values",
+        "/api/search?q=%2e%2e",
+        "/api/traces/..abc",
         "/api/metrics/query_range",
         "/api/echo",
     ],
@@ -489,8 +503,9 @@ async def test_get_passthrough_rejects_off_surface_without_upstream_call(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/../flush", "/api/%2e%2e/flush", "/api/%252E%252E/flush"])
 async def test_get_passthrough_rejects_traversal_that_matches_the_schema(
-    _stub_embedding: AsyncMock, session: AsyncSession
+    _stub_embedding: AsyncMock, session: AsyncSession, path: str
 ) -> None:
     """AC: `/api/../flush` matches the passthrough schema but the gate rejects it.
 
@@ -507,11 +522,12 @@ async def test_get_passthrough_rejects_traversal_that_matches_the_schema(
             connector_id=_CONNECTOR_ID,
             op_id="tempo.get",
             target=_TempoTarget(),
-            params={"path": "/api/../flush"},
+            params={"path": path},
         )
 
     assert result.status == "error"
     assert not route.called
+    assert not mock.calls
 
 
 @pytest.mark.asyncio

@@ -18,6 +18,7 @@ shared egress IP by failing on the first.
 from __future__ import annotations
 
 import base64
+import gzip
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
@@ -28,7 +29,8 @@ import respx
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors._shared.cache_key import target_secret_cache_key
-from meho_backplane.connectors.adapters.http import HttpConnector
+from meho_backplane.connectors.adapters import http as http_adapter
+from meho_backplane.connectors.adapters.http import HttpConnector, ResponseTooLargeError
 from meho_backplane.connectors.hetzner_robot import (
     HetznerRobotConnector,
     HetznerRobotTargetLike,
@@ -694,3 +696,84 @@ async def test_aclose_with_no_cached_credentials_is_a_noop() -> None:
     await connector.aclose()
     assert connector._clients == {}
     assert connector._creds_cache == {}
+
+
+# ---------------------------------------------------------------------------
+# Response-body cap: the Robot reads and form posts stay under it
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_robot_get_refuses_a_body_over_the_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A GET answer bigger than the cap raises before it is parsed."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 64)
+    connector = _make_connector()
+
+    async with respx.mock(base_url="https://robot.your-server.de") as mock:
+        mock.get("/server").respond(200, content=b"[" + b'"x",' * 100 + b'"x"]')
+        with pytest.raises(ResponseTooLargeError):
+            await connector._get_robot_json(_TARGET_A, "/server")
+    await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_robot_get_refuses_a_small_gzip_that_decodes_over_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A small gzip body that expands past the cap is refused on its decoded size."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    connector = _make_connector()
+    bomb = gzip.compress(b"[" + b"0," * 50_000 + b"0]")
+    assert len(bomb) < 1024
+
+    async with respx.mock(base_url="https://robot.your-server.de") as mock:
+        mock.get("/server").respond(200, content=bomb, headers={"content-encoding": "gzip"})
+        with pytest.raises(ResponseTooLargeError, match="decoded bytes"):
+            await connector._get_robot_json(_TARGET_A, "/server")
+    await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_robot_get_refuses_stacked_content_codings() -> None:
+    """An answer that names two content codings is refused before it is read."""
+    connector = _make_connector()
+    body = gzip.compress(gzip.compress(b"[]"))
+
+    async with respx.mock(base_url="https://robot.your-server.de") as mock:
+        mock.get("/server").respond(200, content=body, headers={"content-encoding": "gzip, gzip"})
+        with pytest.raises(ResponseTooLargeError, match="content codings"):
+            await connector._get_robot_json(_TARGET_A, "/server")
+    await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_robot_form_post_refuses_a_body_over_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A form POST answer bigger than the cap raises too."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 64)
+    connector = _make_connector()
+
+    async with respx.mock(base_url="https://robot.your-server.de") as mock:
+        mock.post("/server/reset").respond(200, content=b'{"r": "' + b"x" * 200 + b'"}')
+        with pytest.raises(ResponseTooLargeError):
+            await connector._post_form(_TARGET_A, "/server/reset", data={"server_ip": "1.2.3.4"})
+    await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_fingerprint_over_the_cap_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An over-cap answer gives reachable=False, never a half-read result."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 64)
+    connector = _make_connector()
+
+    async with respx.mock(base_url="https://robot.your-server.de") as mock:
+        mock.get("/server").respond(200, content=b"[" + b"{}," * 100 + b"{}]")
+        fp = await connector.fingerprint(_TARGET_A)
+        probe = await connector.probe(_TARGET_B)
+
+    assert fp.reachable is False
+    assert "server_count" not in fp.extras
+    assert probe.ok is False
+    assert "ResponseTooLargeError" in (probe.reason or "")
+    await connector.aclose()

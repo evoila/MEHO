@@ -1882,7 +1882,8 @@ class HttpConnector(Connector):
         :meth:`_post_json`. The trace gets one entry for each request that
         was sent, with its own method: each followed redirect and the last
         answer. Call it only for the operation's own request, never for a
-        login, so login traffic stays out of the trace. The answer is
+        login, so login traffic stays out of the trace. The answer is read
+        under the response-body cap (:func:`_read_capped_json_response`) and
         returned as it is; the caller checks its status.
         """
         body = json if json is not None else data
@@ -1890,7 +1891,8 @@ class HttpConnector(Connector):
             _fr_start = flight_recorder_capture.span_start()
             trace_hops = _operation_request.set(True)
             try:
-                resp = await client.request(
+                resp = await _read_capped_json_response(
+                    client,
                     method,
                     path,
                     json=json,
