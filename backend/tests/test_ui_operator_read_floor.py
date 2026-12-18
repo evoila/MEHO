@@ -125,6 +125,8 @@ _READ_ONLY_PAGES: dict[str, tuple[str, str] | None] = {
     "/ui/": None,
     "/ui/account": None,
     "/ui/account/push/subscriptions": None,
+    # The caller's own approval passkeys in this tenant (same as push above).
+    "/ui/account/passkeys": None,
     "/ui/tenant": None,
     # Every console page loads the bell; it shows a Reader no count. The other
     # approval pages refuse a Reader, as REST ``/api/v1/approvals`` does.
