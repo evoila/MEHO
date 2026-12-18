@@ -76,6 +76,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from meho_backplane.connectors._shared.yaml_error_line import yaml_error_line
 from meho_backplane.connectors.rke2.ops import SSH_TRANSPORT_NOTE, Rke2Op
 from meho_backplane.operations import register_plain_fields
 from meho_backplane.operations.effect_sentence import register_effect_sentence
@@ -106,6 +107,7 @@ __all__ = [
     "parse_posture",
     "parse_posture_probe_output",
     "parse_service_status",
+    "read_server_config",
     "redact_config_content",
     "rke2_config_get",
     "rke2_posture_show",
@@ -975,7 +977,7 @@ def _parse_config_yaml(stdout: str, path: str) -> dict[str, Any]:
     try:
         has_document, parsed = _load_single_yaml_document(stdout)
     except Exception as exc:
-        line = _yaml_error_line(exc) if isinstance(exc, yaml.YAMLError) else ""
+        line = yaml_error_line(exc) if isinstance(exc, yaml.YAMLError) else ""
         raise Rke2ConfigReadError(f"the config file {path} is not valid YAML{line}") from None
     if not has_document:
         return {}
@@ -994,17 +996,6 @@ def _load_single_yaml_document(text: str) -> tuple[bool, Any]:
         return True, loader.construct_document(node)
     finally:
         loader.dispose()
-
-
-def _yaml_error_line(exc: yaml.YAMLError) -> str:
-    """Return `` (line N)`` for a YAML parse error, or an empty string.
-
-    ``str(exc)`` of a PyYAML error quotes the bad line of the file, which can
-    hold the join token, so only the line number is used.
-    """
-    mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
-    line = getattr(mark, "line", None)
-    return f" (line {line + 1})" if isinstance(line, int) else ""
 
 
 def bound_read_config_path(raw_path: Any) -> str:
@@ -1039,6 +1030,56 @@ def bound_read_config_path(raw_path: Any) -> str:
         "readable (sibling files such as rke2.yaml / registries.yaml hold "
         "nested secrets this read op cannot redact)"
     )
+
+
+async def read_server_config(
+    connector: Rke2SshConnector,
+    target: Target,
+    path: str,
+    operator: Operator | None,
+) -> dict[str, Any]:
+    """Read and parse the server config file *path*; a missing file is ``{}``.
+
+    *path* must already be checked by :func:`bound_read_config_path`.
+    ``rke2.node.config.get`` and ``rke2.node.config.update`` (also its
+    approval preview) read the file this one way. Raises
+    :class:`Rke2ConfigReadError` for every read that is not known good.
+    """
+    try:
+        read_proc = await connector._run_command(
+            target, _config_read_command(path), operator=operator
+        )
+    except UnicodeDecodeError:
+        # The SSH adapter decodes the answer as UTF-8. The codec message can
+        # quote a byte of the file, so it is not used.
+        raise Rke2ConfigReadError(
+            f"the config file {path} is not valid YAML: it holds bytes that are not UTF-8 text"
+        ) from None
+    exit_status = getattr(read_proc, "exit_status", None)
+    stdout_raw = read_proc.stdout if hasattr(read_proc, "stdout") else ""
+    stdout = stdout_raw if isinstance(stdout_raw, str) else ""
+    stderr_raw = getattr(read_proc, "stderr", "")
+    stderr_txt = stderr_raw.strip()[:400] if isinstance(stderr_raw, str) else ""
+    if exit_status == _CONFIG_CANNOT_CHECK_EXIT:
+        raise Rke2ConfigReadError(
+            f"the login cannot check whether the config file {path} exists: "
+            f"{stderr_txt or 'no stderr'}"
+        )
+    if exit_status == _CONFIG_LINK_REFUSED_EXIT:
+        raise Rke2ConfigReadError(
+            f"the config file {path} is a link to a file this operation does not read: "
+            f"{stderr_txt or 'no stderr'}"
+        )
+    # Only a known-good read is served: exit status 0 and no error output.
+    # No exit status, or any error line (also next to some output), is a
+    # failed or partial read.
+    if exit_status != 0 or stderr_txt:
+        raise Rke2ConfigReadError(
+            f"the login could not read the config file {path} (exit {exit_status}): "
+            f"{stderr_txt or 'no stderr'}"
+        )
+
+    return _parse_config_yaml(stdout, path)
 
 
 async def rke2_config_get(
@@ -1076,41 +1117,7 @@ async def rke2_config_get(
     """
     path = bound_read_config_path(params.get("path"))
 
-    try:
-        read_proc = await connector._run_command(
-            target, _config_read_command(path), operator=operator
-        )
-    except UnicodeDecodeError:
-        # The SSH adapter decodes the answer as UTF-8. The codec message can
-        # quote a byte of the file, so it is not used.
-        raise Rke2ConfigReadError(
-            f"the config file {path} is not valid YAML: it holds bytes that are not UTF-8 text"
-        ) from None
-    exit_status = getattr(read_proc, "exit_status", None)
-    stdout_raw = read_proc.stdout if hasattr(read_proc, "stdout") else ""
-    stdout = stdout_raw if isinstance(stdout_raw, str) else ""
-    stderr_raw = getattr(read_proc, "stderr", "")
-    stderr_txt = stderr_raw.strip()[:400] if isinstance(stderr_raw, str) else ""
-    if exit_status == _CONFIG_CANNOT_CHECK_EXIT:
-        raise Rke2ConfigReadError(
-            f"the login cannot check whether the config file {path} exists: "
-            f"{stderr_txt or 'no stderr'}"
-        )
-    if exit_status == _CONFIG_LINK_REFUSED_EXIT:
-        raise Rke2ConfigReadError(
-            f"the config file {path} is a link to a file this operation does not read: "
-            f"{stderr_txt or 'no stderr'}"
-        )
-    # Only a known-good read is served: exit status 0 and no error output.
-    # No exit status, or any error line (also next to some output), is a
-    # failed or partial read.
-    if exit_status != 0 or stderr_txt:
-        raise Rke2ConfigReadError(
-            f"the login could not read the config file {path} (exit {exit_status}): "
-            f"{stderr_txt or 'no stderr'}"
-        )
-
-    content = _parse_config_yaml(stdout, path)
+    content = await read_server_config(connector, target, path, operator)
     redacted, redacted_keys = redact_config_content(content)
     return {"path": path, "content": redacted, "redacted_keys": redacted_keys}
 

@@ -78,6 +78,7 @@ from meho_backplane.connectors._shared.vault_creds import (
     VaultCredentialsReadError,
     load_vault_secret_data,
 )
+from meho_backplane.connectors._shared.yaml_error_line import yaml_error_line
 from meho_backplane.connectors.kubernetes.kubeconfig_schema import (
     enforce_passive_kubeconfig,
 )
@@ -238,7 +239,8 @@ def parse_kubeconfig_yaml(kubeconfig_text: str) -> dict[str, Any]:
     try:
         parsed = yaml.safe_load(kubeconfig_text)
     except yaml.YAMLError as exc:
-        raise ValueError(f"kubeconfig YAML failed to parse: {exc}") from exc
+        # The parser's message quotes the bad line, which can hold a token.
+        raise ValueError(f"kubeconfig YAML failed to parse{yaml_error_line(exc)}") from None
     if not isinstance(parsed, dict):
         raise ValueError(f"kubeconfig YAML must parse to a mapping, got {type(parsed).__name__}")
     return parsed

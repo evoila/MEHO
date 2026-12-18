@@ -1582,6 +1582,18 @@ its own parameters.
   time.
 - No result handle is built here; the result reduction does it.
 
+### Newest lines in `k8s.logs` are streamed
+
+Without `since_time`, `k8s.logs` reads the log through the same streamed
+call as the window read (`open_pod_log` in `ops_logs_window.py`), with the
+query of `read_namespaced_pod_log` (`container`, `previous`, `tailLines`,
+`sinceSeconds`). `collect_newest` holds only the last 1 MiB and two bytes
+while the body comes in, so 5000 very long lines are never held at once.
+It keeps the newest whole lines that fit in 1 MiB and reports
+`truncated_byte_count` for the rest. A newest line that is larger than
+1 MiB by itself cannot be returned: the call fails with
+`NewestLogLineTooLargeError`, whose message holds no log text.
+
 ### Init container logs in `k8s.logs` (#3686)
 
 `k8s.logs` passes `include_init_containers=True` to

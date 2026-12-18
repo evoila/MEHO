@@ -542,6 +542,7 @@ async def test_unusable_window_params_are_refused_before_any_cluster_call(
 @pytest.mark.asyncio
 async def test_without_window_params_the_newest_lines_path_is_unchanged() -> None:
     config_patch, core_v1_patch, core_v1, api_client_mock = _patch_cluster(_small_log())
+    api_client_mock.call_api = AsyncMock(return_value=_raw_response(b"newest\n"))
     with config_patch, core_v1_patch:
         result = await k8s_logs(_make_connector(), _TARGET, _make_operator(), dict(_POD))
     assert result == {
@@ -551,14 +552,16 @@ async def test_without_window_params_the_newest_lines_path_is_unchanged() -> Non
         "lines": ["newest"],
         "truncated": False,
     }
-    assert core_v1.read_namespaced_pod_log.call_args.kwargs == {
-        "name": "argocd-server-7c4b8d-x7r2k",
-        "namespace": "argocd",
+    # The newest lines are streamed too, with no time window in the query.
+    kwargs = api_client_mock.call_api.call_args.kwargs
+    assert kwargs["path_params"] == {"name": "argocd-server-7c4b8d-x7r2k", "namespace": "argocd"}
+    assert dict(kwargs["query_params"]) == {
         "container": "argocd-server",
-        "tail_lines": 100,
         "previous": False,
+        "tailLines": 100,
     }
-    api_client_mock.call_api.assert_not_awaited()
+    assert kwargs["_preload_content"] is False
+    core_v1.read_namespaced_pod_log.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

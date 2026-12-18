@@ -53,11 +53,13 @@ from meho_backplane.connectors.rke2.ops_write import (
     WRITE_OPS,
     ConfigPathRejectedError,
     Rke2WriteSafetyError,
+    _build_atomic_write_script,
     _rke2_config_update_preview,
     _rke2_service_restart_preview,
     apply_config_patch,
     bound_config_path,
     bound_unit,
+    bound_update_config_path,
     changed_config_keys,
     ensure_config_path_under_root,
 )
@@ -315,6 +317,7 @@ async def test_config_update_preview_key_names_only_no_values() -> None:
             "semantics": "merge",
         },
         target=types.SimpleNamespace(name="node-1"),
+        connector_instance=None,
     )
     preview = await _rke2_config_update_preview(ctx)  # type: ignore[arg-type]
     assert preview == {
@@ -392,11 +395,16 @@ async def test_config_update_merges_and_writes_atomically() -> None:
     assert result["changed_keys"] == ["cluster-cidr", "server"]
     # The write script writes 0600 root:root atomically and the merge is
     # backplane-owned (the decoded body carries the preserved token).
-    write_cmd = mock_cmd.await_args_list[1].args[1]
+    write_call = mock_cmd.await_args_list[1]
+    write_cmd = write_call.args[1]
     assert write_cmd.startswith("# meho-rke2-config-update")
     assert "chmod 0600" in write_cmd and "chown root:root" in write_cmd and "mv -f" in write_cmd
-    # No token value leaks into the result envelope (only the base64 body,
-    # which is on the wire, carries it -- never the returned dict).
+    # The new body (with the token) rides on stdin, never in the command:
+    # the command is an argument of ``sh -c`` that every login on the node
+    # can read in the process list.
+    assert _TOKEN_CANARY not in write_cmd
+    assert yaml.safe_load(write_call.kwargs["stdin"])["token"] == _TOKEN_CANARY
+    # No token value leaks into the result envelope either.
     assert _TOKEN_CANARY not in repr(result)
 
 
@@ -410,23 +418,15 @@ async def test_config_update_preserves_existing_token_in_merge() -> None:
     async def _run(target: Any, cmd: str, **kwargs: Any) -> Any:
         if cmd.startswith("if [ -e"):
             return _proc(stdout=current, exit_status=0)
-        captured["write"] = cmd
+        captured["write"] = kwargs["stdin"]
         return _proc(stdout="===RKE2_CONFIG_WRITTEN===\n", exit_status=0)
 
     with patch.object(connector, "_run_command", side_effect=_run):
         result = await connector.config_update(_TARGET, {"patch": {"debug": True}})
     assert result["updated"] is True
     assert result["changed_keys"] == ["debug"]
-    # Decode the base64 body the backplane composed and confirm the merge
-    # preserved the pre-existing token key/value.
-    import base64
-    import shlex
-
-    # The body is the single-quoted token after ``printf %s``.
-    line = next(ln for ln in captured["write"].splitlines() if ln.startswith("printf %s"))
-    b64 = shlex.split(line)[2]
-    body = base64.b64decode(b64).decode()
-    parsed = yaml.safe_load(body)
+    # The body the backplane composed keeps the pre-existing token key/value.
+    parsed = yaml.safe_load(captured["write"])
     assert parsed == {"token": _TOKEN_CANARY, "debug": True}
 
 
@@ -473,6 +473,187 @@ async def test_config_update_absent_file_creates_from_patch() -> None:
     assert result["changed_keys"] == ["server"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/etc/rancher/rke2/rke2.yaml",
+        "rke2.yaml",
+        "/etc/rancher/rke2/registries.yaml",
+        "/etc/rancher/rke2/config.yaml.d/sub/x.yaml",
+        "/etc/rancher/rke2/config.yaml.d/../rke2.yaml",
+    ],
+)
+async def test_config_update_refuses_files_other_than_the_server_config(path: str) -> None:
+    """RKE2 writes the admin kubeconfig itself; the op may not overwrite it."""
+    connector = Rke2SshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        result = await connector.config_update(_TARGET, {"path": path, "patch": {"a": 1}})
+        mock_cmd.assert_not_awaited()
+    assert result["updated"] is False
+    assert "safety check" in result["error"]
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (None, "/etc/rancher/rke2/config.yaml"),
+        ("config.yaml", "/etc/rancher/rke2/config.yaml"),
+        ("config.yaml.d/50-meho.yaml", "/etc/rancher/rke2/config.yaml.d/50-meho.yaml"),
+    ],
+)
+def test_bound_update_config_path_accepts_the_server_config(
+    path: str | None, expected: str
+) -> None:
+    assert bound_update_config_path(path) == expected
+
+
+@pytest.mark.asyncio
+async def test_config_update_invalid_yaml_names_the_line_not_the_token() -> None:
+    connector = Rke2SshConnector()
+    current = f"server: https://x\ntoken: {_TOKEN_CANARY}: x\n"
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout=current, exit_status=0)
+        result = await connector.config_update(_TARGET, {"patch": {"a": 1}})
+    assert mock_cmd.await_count == 1  # read only, nothing written
+    assert result["updated"] is False
+    assert "(line 2)" in result["error"]
+    assert _TOKEN_CANARY not in repr(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("proc", "message"),
+    [
+        (_proc(stderr="the path leads to /etc/rancher/rke2/rke2.yaml", exit_status=4), "link"),
+        (_proc(stderr="no right to list /etc/rancher", exit_status=3), "cannot check"),
+        (_proc(stderr="cat: Permission denied", exit_status=1), "could not read"),
+        (_proc(stdout="a: 1\n", stderr="partial read", exit_status=0), "could not read"),
+    ],
+)
+async def test_config_update_failed_read_writes_nothing(proc: Any, message: str) -> None:
+    """A read that is not known good stops the update: nothing is written."""
+    connector = Rke2SshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = proc
+        result = await connector.config_update(_TARGET, {"patch": {"a": 1}})
+    assert mock_cmd.await_count == 1
+    assert result["updated"] is False
+    assert message in result["error"]
+
+
+def test_atomic_write_script_writes_stdin_into_place(tmp_path: Any) -> None:
+    """Run the real script in ``sh`` (``chown`` stubbed: the test is not root)."""
+    import os
+    import stat
+    import subprocess
+
+    folder = tmp_path / "rke2"
+    folder.mkdir()
+    target_file = folder / "config.yaml"
+    target_file.write_text("old: 1\n")
+    body = f"token: {_TOKEN_CANARY}\nserver: https://x\n"
+    script = "chown() { :; }\n" + _build_atomic_write_script(str(target_file))
+    done = subprocess.run(
+        ["sh", "-c", script], input=body.encode(), capture_output=True, check=True
+    )
+    assert done.stdout.decode().strip() == "===RKE2_CONFIG_WRITTEN==="
+    assert target_file.read_text() == body
+    assert stat.S_IMODE(os.stat(target_file).st_mode) == 0o600
+    assert sorted(p.name for p in folder.iterdir()) == ["config.yaml"]  # no temp file left
+    assert _TOKEN_CANARY not in script
+
+
+def test_atomic_write_script_failure_leaves_no_temp_file(tmp_path: Any) -> None:
+    import subprocess
+
+    folder = tmp_path / "rke2"
+    folder.mkdir()
+    target_file = folder / "config.yaml"
+    target_file.write_text("old: 1\n")
+    script = "chown() { return 1; }\n" + _build_atomic_write_script(str(target_file))
+    done = subprocess.run(["sh", "-c", script], input=b"new: 2\n", capture_output=True)
+    assert done.returncode != 0
+    assert target_file.read_text() == "old: 1\n"
+    assert sorted(p.name for p in folder.iterdir()) == ["config.yaml"]
+
+
+def _preview_ctx(connector: Any, params: dict[str, Any]) -> Any:
+    return types.SimpleNamespace(
+        params=params,
+        target=_TARGET,
+        connector_instance=connector,
+        operator=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_config_update_preview_reads_the_file_and_names_what_changes() -> None:
+    connector = Rke2SshConnector()
+    current = f"server: https://old\ntoken: {_TOKEN_CANARY}\ndebug: false\n"
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout=current, exit_status=0)
+        preview = await _rke2_config_update_preview(
+            _preview_ctx(connector, {"patch": {"server": "https://new", "debug": False, "x": 1}})
+        )
+    assert mock_cmd.await_args.args[1].startswith("if [ -e ")  # the config.get read
+    assert preview == {
+        "resource": "config_file",
+        "path": "/etc/rancher/rke2/config.yaml",
+        "semantics": "merge",
+        "key_names": ["debug", "server", "x"],
+        "added_keys": ["x"],
+        "removed_keys": [],
+        "changed_keys": ["server"],
+    }
+    assert _TOKEN_CANARY not in repr(preview)
+
+
+@pytest.mark.asyncio
+async def test_config_update_preview_shows_replace_dropping_the_token() -> None:
+    connector = Rke2SshConnector()
+    current = f"server: https://old\ntoken: {_TOKEN_CANARY}\n"
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout=current, exit_status=0)
+        preview = await _rke2_config_update_preview(
+            _preview_ctx(connector, {"patch": {"server": "https://old"}, "semantics": "replace"})
+        )
+    assert preview is not None
+    assert preview["removed_keys"] == ["token"]
+    assert preview["changed_keys"] == []
+    assert _TOKEN_CANARY not in repr(preview)
+
+
+@pytest.mark.asyncio
+async def test_config_update_preview_failed_read_raises_not_partial() -> None:
+    from meho_backplane.connectors.rke2.ops_read import Rke2ConfigReadError
+
+    connector = Rke2SshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout=f"token: {_TOKEN_CANARY}: x\n", exit_status=0)
+        with pytest.raises(Rke2ConfigReadError) as exc:
+            await _rke2_config_update_preview(_preview_ctx(connector, {"patch": {"a": 1}}))
+    assert _TOKEN_CANARY not in str(exc.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"path": "/etc/rancher/rke2/rke2.yaml", "patch": {"a": 1}},
+        {"path": "../../etc/shadow.yaml", "patch": {"a": 1}},
+        {"patch": {"a": 1}, "semantics": "append"},
+        {"patch": {}},
+        {"patch": "a=1"},
+    ],
+)
+async def test_config_update_preview_declines_what_the_run_refuses(params: dict[str, Any]) -> None:
+    connector = Rke2SshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        assert await _rke2_config_update_preview(_preview_ctx(connector, params)) is None
+        mock_cmd.assert_not_awaited()
+
+
 # ===========================================================================
 # Dispatch park -> approve -> execute -> audit (recorded fake-shell SSH)
 # ===========================================================================
@@ -494,6 +675,9 @@ _OPERATOR = Operator(
 )
 
 _E2E_CURRENT_CONFIG = "server: https://old.example:9345\n"
+
+#: ``(command, stdin)`` of every write script the fake shell ran.
+_E2E_WRITES: list[tuple[str, str]] = []
 
 
 class _FakeShellSSHServer(asyncssh.SSHServer):
@@ -520,6 +704,8 @@ async def _fake_shell_process_factory(process: Any) -> None:
         process.exit(0)
         return
     if cmd.startswith("# meho-rke2-config-update"):  # atomic write script
+        # The new body comes on stdin, as the real script reads it.
+        _E2E_WRITES.append((cmd, await process.stdin.read()))
         process.stdout.write("===RKE2_CONFIG_WRITTEN===\n")
         process.exit(0)
         return
@@ -677,3 +863,36 @@ async def test_config_update_approved_executes_and_redacts(
     assert payload["changed_keys"] == ["node-label"]
     # No file body / value on the returned envelope.
     assert "server" not in payload  # the pre-existing config body is never echoed
+    # Over real SSH the body went on stdin, not into the command.
+    command, body = _E2E_WRITES[-1]
+    assert yaml.safe_load(body) == {
+        "server": "https://old.example:9345",
+        "node-label": ["role=worker"],
+    }
+    assert "old.example" not in command
+
+
+@pytest.mark.asyncio
+async def test_config_update_park_shows_the_approver_what_changes(
+    rke2_write_e2e: Rke2SshConnector,
+) -> None:
+    """The stored approval request names the added, changed and removed keys."""
+    from uuid import UUID
+
+    from meho_backplane.db.models import ApprovalRequest
+
+    result = await _dispatch(
+        "rke2.node.config.update",
+        {"patch": {"debug": True}, "semantics": "replace"},
+        approved=False,
+    )
+    assert result["status"] == "awaiting_approval", result
+    request_id = UUID(result["extras"]["approval_request_id"])
+    async with get_sessionmaker()() as session:
+        row = await session.get(ApprovalRequest, request_id)
+        assert row is not None
+        preview = dict(row.proposed_effect)["preview"]
+    assert preview["added_keys"] == ["debug"]
+    assert preview["removed_keys"] == ["server"]
+    assert preview["changed_keys"] == []
+    assert "old.example" not in repr(dict(row.proposed_effect))

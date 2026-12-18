@@ -142,13 +142,20 @@ T3 (#2430) adds two more **approval-gated node-write ops**
   re-checked against a module-level frozenset in the handler (fail-closed,
   the proxmox method-allowlist mold); no other unit and no arbitrary
   `systemctl` action.
-- `rke2.node.config.update` — a **backplane-owned key merge** of a bounded
-  `/etc/rancher/rke2/*.yaml` file. The handler reads + parses the current
-  YAML in-process, applies the operator's key-level `patch`
+- `rke2.node.config.update` — a **backplane-owned key merge** of the RKE2
+  server config: `/etc/rancher/rke2/config.yaml` or a `config.yaml.d/*.yaml`
+  drop-in, the same files `rke2.node.config.get` reads
+  (`bound_update_config_path`). The admin kubeconfig `rke2.yaml` (RKE2
+  writes it) and `registries.yaml` are refused before any SSH call. The
+  handler reads the current file the way `config.get` does
+  (`read_server_config`: links are resolved and checked, and a read that is
+  not known good stops the update), applies the operator's key-level `patch`
   (`semantics: merge|replace`), validates it re-parses, and writes it back
-  atomically (temp under `/etc/rancher/rke2`, `chmod 0600` + `chown
-  root:root`, `mv`). No host-side `sed`/`yq`, no arbitrary-file-write
-  primitive. RKE2 config is inert until a restart, so this op does **not**
+  atomically (temp in the same folder, `chmod 0600` + `chown root:root`,
+  `mv`). The new body goes to the write script on **stdin**, never on the
+  command line, so the join token does not show in the node's process list.
+  A YAML error names only the line number. No host-side `sed`/`yq`, no
+  arbitrary-file-write primitive. RKE2 config is inert until a restart, so this op does **not**
   restart — it returns `restart_required: true` and changed key **names**
   only (never a value; the config body carries `token:` join credentials).
 
@@ -593,8 +600,12 @@ log line.
   `token:` value), so the broadcast collapses to aggregate-only.
 - Approval-park previews: `_rke2_service_restart_preview` renders
   `{resource: systemd_unit, unit, action, node}`; `_rke2_config_update_preview`
-  renders `{resource: config_file, path, semantics, key_names}` — key names
-  only, never the file body or values.
+  renders `{resource: config_file, path, semantics, key_names}` and, on the
+  approval request, reads the current file to add `added_keys`,
+  `changed_keys` and `removed_keys` (a `replace` that drops `token` shows
+  it as removed) — key names only, never the file body or values. It
+  declines a path, `semantics` or `patch` the run would refuse; a failed
+  read raises, so the approver sees that the preview is missing.
 
 ## Known issues / follow-ups
 
