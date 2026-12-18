@@ -13,8 +13,9 @@ Before each tool call and before each model request it reads the admin
 block list of :mod:`meho_backplane.auth.principal_block`, with the same
 check and the same refusal text as an operation call
 (:func:`~meho_backplane.operations._principal_block_gate.refuse_if_principal_blocked`).
-It checks the run's login by its ``sub`` and, for a login that is not a
-person, by the agent name of its token (``agent:<name>``).
+It checks the run's login by its ``sub`` and by the agent name
+(``agent:<name>``): of the token for a login that is not a person, else of
+the hosted agent that acts for the person who started the run.
 When the run's login is blocked, or the list cannot be read, it raises
 :class:`PrincipalBlockedRunError`. That is not a retry: the tool does not
 run, the model gets no further request, and the run ends failed with the
@@ -36,7 +37,7 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.principal_block_agents import agent_name_of_token
+from meho_backplane.auth.principal_block_agents import acting_agent_name
 from meho_backplane.operations._principal_block_gate import (
     UNAVAILABLE_ERROR_CODE,
     refuse_if_principal_blocked,
@@ -61,7 +62,7 @@ class PrincipalBlockedRunError(Exception):
 
 async def _stop_if_blocked(operator: Operator, step: str) -> None:
     refusal = await refuse_if_principal_blocked(
-        step, operator.sub, operator.tenant_id, agent_name=agent_name_of_token(operator)
+        step, operator.sub, operator.tenant_id, agent_name=acting_agent_name(operator)
     )
     if refusal is None:
         return

@@ -619,7 +619,7 @@ async def dispatch_composite(
     # audit-tree contextvar lives in ``_audit``; deferring to call time
     # mirrors ``get_dispatch_child`` / ``enforce_subop_policy``.
     from meho_backplane.auth.principal_block import checking_logins_for_steps
-    from meho_backplane.auth.principal_block_agents import agent_name_of_token
+    from meho_backplane.auth.principal_block_agents import acting_agent_name
     from meho_backplane.auth.principal_block_run import mark_request_sent
     from meho_backplane.operations._audit import parent_audit_id_var
     from meho_backplane.operations.composite import composite_dispatch_var, composite_target_var
@@ -656,7 +656,7 @@ async def dispatch_composite(
         with (
             composite_step_journal(op_id) as journal,
             checking_logins_for_steps(
-                operator.sub, operator.tenant_id, agent_name_of_token(operator)
+                operator.sub, operator.tenant_id, acting_agent_name(operator)
             ),
         ):
             if journal.earlier_sent:
