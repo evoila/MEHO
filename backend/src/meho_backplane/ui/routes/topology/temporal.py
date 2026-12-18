@@ -33,7 +33,7 @@ RBAC + the audit footgun (load-bearing)
 All three reads are **``operator``** at the REST layer; the BFF mirrors that
 (``require_ui_operator`` answers ``403 operator_required`` for a ``read_only``
 session, then the handler reconstructs the operator via
-:func:`~meho_backplane.ui.routes.connectors.operator.lift_operator_from_session`).
+:func:`~meho_backplane.ui.routes.connectors.operator.lift_ui_operator`).
 
 The three REST routes bind ``audit_op_class="audit_query"`` (NOT ``read``)
 so the broadcast event carries **row-count only, never the per-row payload**
@@ -97,7 +97,7 @@ from meho_backplane.topology.query import (
 from meho_backplane.topology.resolvers import AmbiguousNodeError, NodeNotFoundError
 from meho_backplane.topology.timeline_cursor import InvalidTimelineCursorError
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.routes.connectors.operator import lift_operator_from_session
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_temporal_router"]
@@ -484,7 +484,7 @@ def build_temporal_router() -> APIRouter:
     ) -> HTMLResponse:
         """``GET /ui/topology/timeline`` — the tenant-wide change feed."""
         _bind_audit_query(_OP_TIMELINE)
-        operator = await lift_operator_from_session(session_ctx)
+        operator = await lift_ui_operator(session_ctx)
         return await _render_timeline(
             request,
             operator=operator,
@@ -505,7 +505,7 @@ def build_temporal_router() -> APIRouter:
     ) -> HTMLResponse:
         """``GET /ui/topology/diff?ts1=&ts2=`` — the point-in-time diff."""
         _bind_audit_query(_OP_DIFF)
-        operator = await lift_operator_from_session(session_ctx)
+        operator = await lift_ui_operator(session_ctx)
         return await _render_diff(
             request,
             operator=operator,
@@ -523,7 +523,7 @@ def build_temporal_router() -> APIRouter:
     ) -> HTMLResponse:
         """``GET /ui/topology/history/{name}`` — per-resource history."""
         _bind_audit_query(_OP_HISTORY)
-        operator = await lift_operator_from_session(session_ctx)
+        operator = await lift_ui_operator(session_ctx)
         return await _render_history(
             request,
             name,

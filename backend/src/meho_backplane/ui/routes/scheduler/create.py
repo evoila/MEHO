@@ -72,7 +72,7 @@ from meho_backplane.scheduler.service import (
 )
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.work_ref_form import form_work_ref
 from meho_backplane.ui.templating import get_templates
 
@@ -83,23 +83,6 @@ __all__ = [
 ]
 
 _log = structlog.get_logger(__name__)
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Re-set the ``meho_csrf`` cookie on a modal-rendering response.
-
-    A modal render mints a fresh token; the cookie must be rotated in
-    lockstep or the double-submit pair desyncs (#1693 / #1754). Same
-    attributes the list / connectors / approvals renders use.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 async def _modal_context(
@@ -143,7 +126,7 @@ async def render_create_modal(
     """
     csrf_token, context = await _modal_context(session_ctx, error_message=None)
     response = get_templates().TemplateResponse(request, "scheduler/_create_modal.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -381,7 +364,7 @@ async def _rerender_modal_with_error(
     """
     csrf_token, context = await _modal_context(session_ctx, error_message=error_message)
     response = get_templates().TemplateResponse(request, "scheduler/_create_modal.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

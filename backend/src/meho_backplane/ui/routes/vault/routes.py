@@ -115,7 +115,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 
 from meho_backplane.auth.operator import Operator
@@ -125,12 +125,8 @@ from meho_backplane.connectors.vault.tenant_scope import (
 )
 from meho_backplane.operations.ingest.list_connectors import list_ingested_connectors
 from meho_backplane.operations.meta_tools import call_operation
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.auth.refresh import (
-    load_fresh_session,
-    verify_access_token_with_refresh,
-)
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_vault_router"]
@@ -176,43 +172,6 @@ _MAX_TARGET_LENGTH: Final[int] = 256
 #: write confirm modals) declares the ``operator`` floor: a ``read_only``
 #: session gets ``403 operator_required`` before any dispatch.
 _require_operator = Depends(require_ui_operator)
-
-
-async def _resolve_operator(session: UISessionContext) -> Operator:
-    """Reconstruct the full :class:`Operator` from the BFF session.
-
-    ``call_operation`` needs a real :class:`Operator` (it reads
-    ``operator.tenant_id`` for the tenant-scoped dispatch + the
-    tenant-scope guard's binding identity, and ``operator.raw_jwt`` for
-    the vault handlers' JWT/OIDC login). Mirrors the operations router's
-    same lift: load the decrypted session row and re-verify its access
-    token through the chassis JWT chain via
-    :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`,
-    which silently refreshes once on the ``token_expired`` 401 before
-    re-verifying -- so an expired-but-refreshable token serves the surface
-    (and ``operator.raw_jwt`` carries the refreshed token into the vault
-    handlers' JWT/OIDC login) instead of 401-ing mid-session, while a
-    same-session role demotion is still caught the next time the operator
-    browses.
-
-    Raises :class:`fastapi.HTTPException` 401 when the session was revoked
-    / expired between the middleware check and here, or when the refresh
-    attempt itself fails (``session_expired`` -- the BFF error handler maps
-    it to a login redirect for HTML requests).
-    """
-    decrypted = await load_fresh_session(session.session_id)
-    if decrypted is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_required",
-        )
-    settings = get_settings()
-    _refreshed, operator = await verify_access_token_with_refresh(
-        decrypted,
-        expected_audience=settings.keycloak_audience,
-        request_tenant=session.tenant_id,
-    )
-    return operator
 
 
 async def _vault_connector_id(operator: Operator) -> str | None:
@@ -329,7 +288,7 @@ async def _render_index(
     session: UISessionContext,
 ) -> HTMLResponse:
     """Render the full-page browser: connector/target picker + mount/path picker."""
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _vault_connector_id(operator)
     context: dict[str, Any] = {
         "active_surface": "vault",
@@ -354,7 +313,7 @@ async def _render_list(
     path: str,
 ) -> HTMLResponse:
     """Dispatch ``vault.kv.list`` in-process and render the child key names."""
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _vault_connector_id(operator)
     if connector_id is None:
         return get_templates().TemplateResponse(
@@ -380,7 +339,7 @@ async def _render_versions(
     path: str,
 ) -> HTMLResponse:
     """Dispatch ``vault.kv.versions`` in-process and render the version table."""
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _vault_connector_id(operator)
     if connector_id is None:
         return get_templates().TemplateResponse(

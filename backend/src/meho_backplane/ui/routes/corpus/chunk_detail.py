@@ -121,7 +121,8 @@ from meho_backplane.docs_search import (
 )
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator_read
 from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.corpus.routes import _resolve_operator, internal_chunk_ref
+from meho_backplane.ui.roles import lift_ui_operator
+from meho_backplane.ui.routes.corpus.routes import internal_chunk_ref
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_corpus_chunk_detail_router"]
@@ -293,7 +294,7 @@ async def _gated_detail_context(
     ):
         raise HTTPException(status_code=404, detail="cited source not found")
 
-    operator = await _resolve_operator(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     # 404 on an unknown / cross-tenant key (``DocCollectionNotFoundError`` is an
     # ``HTTPException`` with status 404).
     collection = await resolve_doc_collection(db_session, collection_key, operator.tenant_id)

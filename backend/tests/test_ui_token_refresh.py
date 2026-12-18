@@ -80,9 +80,7 @@ from meho_backplane.ui.auth.session_store import (
     reset_fernet_cache_for_testing,
     revoke_session,
 )
-from meho_backplane.ui.routes.agents.operator import (
-    _lift_operator as _lift_agents_operator,
-)
+from meho_backplane.ui.roles import lift_ui_operator as _lift_agents_operator
 from tests.conftest import (
     DEFAULT_AUDIENCE,
     DEFAULT_ISSUER,

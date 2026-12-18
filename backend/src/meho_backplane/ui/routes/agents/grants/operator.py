@@ -49,9 +49,9 @@ from fastapi import HTTPException, Request, status
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
 from meho_backplane.ui.auth.session_ref import session_ref
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.routes.agents.operator import (
     OperatorRoleProbe,
-    _lift_operator,
     ensure_ui_human,
     resolve_role_probe,
 )
@@ -82,7 +82,7 @@ async def resolve_grants_admin_or_403(
     """
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
-    operator = await _lift_operator(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         _log.info(
             "ui_agent_grants_non_admin_denied",

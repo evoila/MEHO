@@ -68,7 +68,7 @@ from meho_backplane.auth.principal_block import (
 )
 from meho_backplane.auth.principal_block_agents import agents_in_reach, is_agent_name
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.agents.operator import resolve_human_admin_or_403
 from meho_backplane.ui.templating import get_templates
 
@@ -110,17 +110,6 @@ _BOTH_GIVEN = "Pick an agent or type a login id, not both."
 _NOT_AN_AGENT = "Pick an agent from the list."
 
 
-def _set_csrf_cookie(response: HTMLResponse, token: str) -> None:
-    response.set_cookie(
-        CSRF_COOKIE_NAME,
-        token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
-
-
 def _errors_of(exc: ValidationError) -> dict[str, str]:
     errors: dict[str, str] = {}
     for item in exc.errors():
@@ -156,7 +145,7 @@ async def _page(
         context,
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY if errors else status.HTTP_200_OK,
     )
-    _set_csrf_cookie(response, token)
+    set_csrf_cookie(response, token)
     return response
 
 
@@ -234,7 +223,7 @@ async def _confirm_page(
     response = get_templates().TemplateResponse(
         request, "principal_blocks/confirm_unblock.html", context
     )
-    _set_csrf_cookie(response, token)
+    set_csrf_cookie(response, token)
     return response
 
 

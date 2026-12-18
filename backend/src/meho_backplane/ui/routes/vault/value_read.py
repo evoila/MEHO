@@ -47,6 +47,7 @@ from meho_backplane.auth.operator import Operator
 from meho_backplane.no_store import answer_scope, set_no_store
 from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.fragment_guard import is_document_navigation
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.routes.secret_values.audit import (
     FAILED,
     NO_CONNECTOR,
@@ -68,7 +69,6 @@ from meho_backplane.ui.routes.vault.routes import (
     _dispatch,
     _no_connector_error_context,
     _require_operator,
-    _resolve_operator,
     _vault_connector_id,
 )
 from meho_backplane.ui.templating import get_templates
@@ -128,7 +128,7 @@ async def _render_read(
 
     The answer holds the value only when the written row says ``released``.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     attempt = DirectTry()
     context: dict[str, Any] = {
         "error": None,

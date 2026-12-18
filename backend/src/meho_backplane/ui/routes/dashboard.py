@@ -59,7 +59,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditEventClass
 from meho_backplane.health import readiness_snapshot
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.roles import is_ui_operator
 from meho_backplane.ui.routes.settings import SETTINGS_PATH, lands_on_settings
 from meho_backplane.ui.templating import get_templates
@@ -274,14 +274,7 @@ async def _render_dashboard(
     # it to populate ``X-CSRF-Token`` on outbound state-changing
     # requests; the HMAC binding to the session_id defeats the
     # cookie-injection attack JS-read would otherwise enable.
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

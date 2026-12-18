@@ -42,10 +42,9 @@ from meho_backplane.runbooks.runs_schemas import (
     StepPosition,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.operator import resolve_role_probe
 from meho_backplane.ui.routes.kb.render import render_markdown
-from meho_backplane.ui.routes.runbooks.editor import set_csrf_cookie
 from meho_backplane.ui.templating import get_templates
 
 __all__ = [

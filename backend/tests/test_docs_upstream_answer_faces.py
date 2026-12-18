@@ -117,7 +117,7 @@ def _ui_operator_role(monkeypatch: pytest.MonkeyPatch) -> None:
 
 _ASK_SEAM = "meho_backplane.docs_search.backends.corpus_http.ask_corpus"
 _SEARCH_SEAM = "meho_backplane.docs_search.backends.corpus_http.search_corpus"
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.corpus.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.corpus.routes.lift_ui_operator"
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "docs" / "upstream_ask_include_hits.json"
 _ENTITLED = frozenset({"meho-docs", "meho-docs:vmware"})

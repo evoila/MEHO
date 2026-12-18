@@ -47,7 +47,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_stubs_router"]
@@ -109,14 +109,7 @@ def _make_stub_handler(stub: _SurfaceStub) -> _StubHandler:
             "active_surface": stub.slug,
         }
         response = get_templates().TemplateResponse(request, "_stub.html", context)
-        response.set_cookie(
-            key=CSRF_COOKIE_NAME,
-            value=csrf_token,
-            httponly=False,
-            secure=True,
-            samesite="strict",
-            path="/ui",
-        )
+        set_csrf_cookie(response, csrf_token)
         return response
 
     _render.__name__ = f"ui_stub_{stub.slug}"

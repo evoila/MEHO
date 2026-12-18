@@ -162,11 +162,8 @@ from meho_backplane.ui.auth.middleware import (
     require_ui_operator,
     require_ui_operator_read,
 )
-from meho_backplane.ui.auth.refresh import (
-    load_fresh_session,
-    verify_access_token_with_refresh,
-)
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.routes.kb.exists import exists_message
 from meho_backplane.ui.routes.kb.render import pygments_css, render_markdown
 from meho_backplane.ui.templating import get_templates
@@ -218,30 +215,15 @@ _require_admin = Depends(require_ui_admin)
 
 
 async def _require_tenant_admin(session_ctx: UISessionContext) -> None:
-    """Verify the session's access token carries at least ``tenant_admin`` role.
+    """Require ``tenant_admin`` on the session's freshly checked access token.
 
-    Loads the full :class:`DecryptedSession` and presents its access
-    token to the chassis JWT chain through
-    :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`,
-    which silently refreshes once on the ``token_expired`` 401 before
-    re-verifying -- so an expired-but-refreshable token is refreshed
-    rather than 401-ing mid-session. The re-run surfaces the
-    ``tenant_role`` claim off the freshly verified token.
-
-    Raises :class:`fastapi.HTTPException` 403 when the session's role is
-    below ``TENANT_ADMIN`` or when the session has been revoked/expired
-    between the middleware check and this call (extremely rare but
-    possible under concurrent logout).
+    Lifts the operator through the shared
+    :func:`~meho_backplane.ui.roles.lift_ui_operator` (401 when the session
+    is gone, the token check fails, or the token's identity differs from the
+    session row), then raises 403 ``tenant_admin_required`` below
+    ``TENANT_ADMIN``.
     """
-    decrypted = await load_fresh_session(session_ctx.session_id)
-    if decrypted is None:
-        raise HTTPException(status_code=403, detail="session_not_found")
-    settings = get_settings()
-    _refreshed, operator = await verify_access_token_with_refresh(
-        decrypted,
-        expected_audience=settings.keycloak_audience,
-        request_tenant=session_ctx.tenant_id,
-    )
+    operator = await lift_ui_operator(session_ctx)
     if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(status_code=403, detail="tenant_admin_required")
 
@@ -435,14 +417,7 @@ def build_kb_router() -> APIRouter:
         else:
             response = get_templates().TemplateResponse(request, "kb/index.html", context)
 
-        response.set_cookie(
-            key=CSRF_COOKIE_NAME,
-            value=csrf_token,
-            httponly=False,
-            secure=True,
-            samesite="strict",
-            path="/ui",
-        )
+        set_csrf_cookie(response, csrf_token)
         return response
 
     @router.post("/ui/kb/search", response_class=HTMLResponse)
@@ -520,14 +495,7 @@ def build_kb_router() -> APIRouter:
             "similar_check": get_settings().kb_similar_check,
         }
         response = get_templates().TemplateResponse(request, "kb/upload.html", context)
-        response.set_cookie(
-            key=CSRF_COOKIE_NAME,
-            value=csrf_token,
-            httponly=False,
-            secure=True,
-            samesite="strict",
-            path="/ui",
-        )
+        set_csrf_cookie(response, csrf_token)
         return response
 
     @router.get("/ui/kb/{slug}", response_class=HTMLResponse)
@@ -578,14 +546,7 @@ def build_kb_router() -> APIRouter:
             "page_title": f"{slug} · Knowledge",
         }
         response = get_templates().TemplateResponse(request, "kb/detail.html", context)
-        response.set_cookie(
-            key=CSRF_COOKIE_NAME,
-            value=csrf_token,
-            httponly=False,
-            secure=True,
-            samesite="strict",
-            path="/ui",
-        )
+        set_csrf_cookie(response, csrf_token)
         return response
 
     @router.get("/ui/kb/{slug}/preview", response_class=HTMLResponse)
@@ -761,14 +722,7 @@ def build_kb_router() -> APIRouter:
         response = get_templates().TemplateResponse(
             request, "kb/_editor_modal.html", context, status_code=200
         )
-        response.set_cookie(
-            key=CSRF_COOKIE_NAME,
-            value=csrf_token,
-            httponly=False,
-            secure=True,
-            samesite="strict",
-            path="/ui",
-        )
+        set_csrf_cookie(response, csrf_token)
         return response
 
     # -----------------------------------------------------------------

@@ -74,7 +74,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
 from meho_backplane.ui.auth.tenant import PAGE_TENANT_FORM_FIELD
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.templating import get_templates
 
 _log = structlog.get_logger(__name__)
@@ -356,14 +356,7 @@ async def _render_page(
     }
     template = "broadcast/wall.html" if wall else "broadcast/feed.html"
     response = get_templates().TemplateResponse(request, template, context)
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

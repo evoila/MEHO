@@ -56,7 +56,7 @@ from meho_backplane.ui.auth.tenant import (
     can_switch_tenant,
     save_session_tenant,
 )
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.templating import get_templates
 from meho_backplane.web_push.store import refresh_at_sign_in
 
@@ -211,18 +211,6 @@ def _notice_text(notice: str | None, *, chosen: bool, current_name: str | None) 
     return "You are no longer in the tenant you worked in. Choose a tenant to go on."
 
 
-def _set_csrf_cookie(response: Response, csrf_token: str) -> None:
-    """Set the double-submit ``meho_csrf`` cookie for the picker's forms."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
-
-
 async def _render_picker(
     request: Request,
     session_ctx: UISessionContext,
@@ -246,7 +234,7 @@ async def _render_picker(
         "dashboard_path": _DASHBOARD_PATH if chosen else None,
     }
     response = get_templates().TemplateResponse(request, "tenant/choose.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

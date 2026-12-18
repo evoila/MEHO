@@ -59,7 +59,7 @@ The :class:`~meho_backplane.ui.auth.middleware.UISessionContext` the
 ``operator_sub`` / ``tenant_id`` -- not the full
 :class:`~meho_backplane.auth.operator.Operator` (with its ``sub`` for the
 per-principal predicate). The handler reconstructs the operator from the
-session via the same proven seam :func:`_resolve_operator` mirrors from the
+session via the same proven seam :func:`lift_ui_operator` mirrors from the
 corpus console: load the decrypted session, present its (silently-refreshed)
 access token to the chassis JWT chain via
 :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`.
@@ -95,7 +95,7 @@ from datetime import UTC, datetime
 from typing import Final
 
 import structlog
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from meho_backplane.auth.operator import Operator
@@ -117,14 +117,15 @@ from meho_backplane.retrieval.usage import (
     compute_usage,
     parse_since,
 )
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator_read
-from meho_backplane.ui.auth.refresh import (
-    load_fresh_session,
-    verify_access_token_with_refresh,
-)
 from meho_backplane.ui.auth.session_ref import session_ref
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token, verify_csrf_token
+from meho_backplane.ui.csrf import (
+    CSRF_COOKIE_NAME,
+    mint_csrf_token,
+    set_csrf_cookie,
+    verify_csrf_token,
+)
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_retrieval_router"]
@@ -174,37 +175,6 @@ _SINCE_OPTIONS: Final[tuple[str, ...]] = ("24h", "7d", "30d", "90d")
 _require_session = Depends(require_ui_operator_read)
 
 
-async def _resolve_operator(session: UISessionContext) -> Operator:
-    """Reconstruct the full :class:`Operator` from the BFF session.
-
-    Loads the decrypted session row and presents its access token to the
-    chassis JWT chain (silently refreshing on the ``token_expired`` 401) via
-    :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`
-    -- the same seam the corpus console + ``require_ui_admin`` use to surface
-    the operator's claims. The returned operator carries the ``sub`` the
-    per-principal isolation predicate reads and the ``tenant_id`` retrieval is
-    scoped to.
-
-    Raises :class:`fastapi.HTTPException` 401 when the session has been
-    revoked / expired in the gap since the middleware check (the BFF error
-    handler maps the ``session_expired`` detail to a login redirect for HTML
-    requests).
-    """
-    decrypted = await load_fresh_session(session.session_id)
-    if decrypted is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_required",
-        )
-    settings = get_settings()
-    _refreshed, operator = await verify_access_token_with_refresh(
-        decrypted,
-        expected_audience=settings.keycloak_audience,
-        request_tenant=session.tenant_id,
-    )
-    return operator
-
-
 async def _resolve_operator_softly(session: UISessionContext) -> Operator | None:
     """Reconstruct the operator for the read-only page render, failing **soft**.
 
@@ -219,7 +189,7 @@ async def _resolve_operator_softly(session: UISessionContext) -> Operator | None
     substrate's own tenant + per-principal predicates stay authoritative.
     """
     try:
-        return await _resolve_operator(session)
+        return await lift_ui_operator(session)
     except Exception as exc:
         log.info(
             "ui_retrieval_operator_probe_unavailable",
@@ -278,26 +248,6 @@ def _memory_eligibility(operator: Operator, source: str | None) -> MemoryEligibi
     if source not in (None, "memory"):
         return None
     return MemoryRbacResolver().eligibility(operator)
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the ``meho_csrf`` double-submit cookie on *response*.
-
-    The cookie value MUST equal the token the rendered markup echoes via
-    ``hx-headers`` -- the CSRF middleware rejects a mismatch
-    (``value_mismatch``). Mirrors the SameSite=Strict + Secure + non-HttpOnly
-    posture every UI surface's CSRF cookie carries (HTMX must read it to
-    populate ``X-CSRF-Token``; the HMAC binding to the session id defeats the
-    cookie-injection vector JS-read would otherwise open).
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _resolve_fragment_csrf(request: Request, session_id: str) -> tuple[str, bool]:
@@ -455,7 +405,7 @@ async def _render_retrieval_index(
         "page_title": "Retrieval",
     }
     response = get_templates().TemplateResponse(request, "retrieval/index.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -491,7 +441,7 @@ async def _render_diagnostics(
     duration_ms: float | None = None
     error_message: str | None = None
     if query_text:
-        operator = await _resolve_operator(session)
+        operator = await lift_ui_operator(session)
         try:
             hits, duration_ms = await _run_diagnostics(
                 operator, query_text, source_filter, kind_filter, clamped_limit
@@ -521,7 +471,7 @@ async def _render_diagnostics(
         request, "retrieval/_diagnostics_results.html", context
     )
     if set_csrf:
-        _set_csrf_cookie(response, csrf_token)
+        set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -623,7 +573,7 @@ async def _render_usage(
         # rather than letting it escape as a 500.
         error_message = str(exc)
     else:
-        operator = await _resolve_operator(session)
+        operator = await lift_ui_operator(session)
         report = await _run_usage(operator, since_dt, now)
 
     csrf_token, set_csrf = _resolve_fragment_csrf(request, str(session.session_id))
@@ -636,7 +586,7 @@ async def _render_usage(
     }
     response = get_templates().TemplateResponse(request, "retrieval/_usage_results.html", context)
     if set_csrf:
-        _set_csrf_cookie(response, csrf_token)
+        set_csrf_cookie(response, csrf_token)
     return response
 
 

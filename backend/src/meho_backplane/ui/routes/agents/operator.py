@@ -15,15 +15,9 @@ to:
 * gate the actual create / edit / toggle / delete write handlers
   server-side with a 403 a crafted POST cannot bypass.
 
-The lift mirrors the pattern
-:mod:`~meho_backplane.ui.routes.connectors.operator` ships for the
-connectors surface: read the encrypted BFF session row, decrypt the
-access token, and re-validate it through the chassis JWT chain to
-produce a full :class:`~meho_backplane.auth.operator.Operator`, whose
-``effective_tenant_role`` the checks read. The JWT round-trip catches a
-same-session role demotion the next time the operator browses the
-surface; storing a cached role on the session row would extend the
-demotion's effective window to the session's absolute TTL.
+The lift itself is the shared one in :mod:`meho_backplane.ui.roles`
+(:func:`~meho_backplane.ui.roles.lift_ui_operator`); this module adds the
+agents role gates on top.
 
 Two dependencies:
 
@@ -46,21 +40,17 @@ Two dependencies:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-import structlog
 from fastapi import HTTPException, Request, status
 
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.human import ensure_ui_human
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.auth.refresh import (
-    load_fresh_session,
-    verify_access_token_with_refresh,
+from meho_backplane.ui.roles import (
+    OperatorRoleProbe,
+    lift_ui_operator,
+    resolve_ui_operator,
+    role_probe,
 )
-from meho_backplane.ui.auth.session_ref import session_ref
-from meho_backplane.ui.auth.tenant import TenantChangedError, TenantRemovedError
 
 __all__ = [
     "OperatorRoleProbe",
@@ -71,91 +61,6 @@ __all__ = [
     "resolve_run_operator_or_403",
 ]
 
-_log = structlog.get_logger(__name__)
-
-
-@dataclass(frozen=True)
-class OperatorRoleProbe:
-    """Tiny shape carrying the role booleans the agents templates read.
-
-    The list + detail templates only need to know whether to render the
-    create / edit / enable-disable / delete affordances (tenant_admin
-    only). The write-route 403 gate is the server-side authority -- this
-    shape is a UX hint that hides controls an operator can't use.
-    """
-
-    is_tenant_admin: bool
-    is_operator: bool
-
-
-def _probe_from_operator(operator: Operator) -> OperatorRoleProbe:
-    """Project a full :class:`Operator` into the booleans the templates read."""
-    return OperatorRoleProbe(
-        is_tenant_admin=operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
-        is_operator=operator.effective_tenant_role
-        in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN),
-    )
-
-
-def _assert_identity_matches(operator: Operator, session_ctx: UISessionContext) -> None:
-    """Reject a token whose sub / tenant_id diverges from the session row.
-
-    A mismatch is a security anomaly (token swapped under the same
-    session row); it must surface as 401, not a silently-honoured
-    cross-identity read.
-
-    The token check already ran in the session's current tenant (#5240):
-    the shared tenant choice compared the session tenant with the token's
-    tenant list, so ``operator.tenant_id`` is the session tenant unless
-    the row changed in between.
-    """
-    if operator.sub != session_ctx.operator_sub or operator.tenant_id != session_ctx.tenant_id:
-        _log.warning(
-            "ui_agents_session_identity_mismatch",
-            session_sub=session_ctx.operator_sub,
-            session_tenant_id=str(session_ctx.tenant_id),
-            token_sub=operator.sub,
-            token_tenant_id=str(operator.tenant_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_identity_mismatch",
-        )
-
-
-async def _lift_operator(session_ctx: UISessionContext) -> Operator:
-    """Lift the full :class:`Operator` from the BFF session row.
-
-    Common helper for the read-only role probe and the write-gating
-    403 dependency. Loads the session and presents its access token to
-    the chassis JWT chain through
-    :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`,
-    which silently refreshes once on the ``token_expired`` 401 before
-    re-verifying -- so an expired-but-refreshable token serves the
-    surface instead of 401-ing mid-session. The JWT chain caches the
-    JWKS in process so the round-trip is local-only after the first hit.
-
-    Raises :class:`fastapi.HTTPException` 401 when the session was
-    revoked / expired in the gap since the middleware check, or when
-    the refresh attempt itself fails (``session_expired`` -- the BFF
-    error handler maps it to a login redirect for HTML requests).
-    """
-    decrypted = await load_fresh_session(session_ctx.session_id)
-    if decrypted is None:
-        _log.info("ui_agents_session_gone", session_ref=session_ref(session_ctx.session_id))
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_required",
-        )
-    settings = get_settings()
-    _refreshed, operator = await verify_access_token_with_refresh(
-        decrypted,
-        expected_audience=settings.keycloak_audience,
-        request_tenant=session_ctx.tenant_id,
-    )
-    _assert_identity_matches(operator, session_ctx)
-    return operator
-
 
 async def resolve_role_probe(
     request: Request,
@@ -165,25 +70,15 @@ async def resolve_role_probe(
 
     Used by the read-only ``GET /ui/agents`` + ``GET /ui/agents/{name}``
     handlers. Fails **soft**: a JWT-validation hiccup projects to a
-    "no privileges" probe rather than 5xx-ing the page. The write
+    "no privileges" probe rather than 5xx-ing the page; a dead session
+    (``session_expired``) still sends the browser to sign in again. The write
     handlers (create / edit / toggle / delete) remain the server-side
     authority -- a soft "no privileges" hint only hides the affordances
     optimistically; a crafted POST still hits the 403 gate.
     """
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
-    try:
-        operator = await _lift_operator(session_ctx)
-    except (TenantChangedError, TenantRemovedError):
-        raise
-    except Exception as exc:
-        _log.info(
-            "ui_agents_role_probe_unavailable",
-            session_ref=session_ref(session_ctx.session_id),
-            reason=type(exc).__name__,
-        )
-        return OperatorRoleProbe(is_tenant_admin=False, is_operator=False)
-    return _probe_from_operator(operator)
+    return role_probe(await resolve_ui_operator(session_ctx))
 
 
 async def resolve_operator_or_403(
@@ -199,7 +94,7 @@ async def resolve_operator_or_403(
     """
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
-    operator = await _lift_operator(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -240,7 +135,7 @@ async def resolve_run_operator_or_403(
     """
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
-    operator = await _lift_operator(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     if operator.effective_tenant_role not in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

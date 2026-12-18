@@ -84,7 +84,7 @@ from meho_backplane.operations.ingest import (
     list_ingested_connectors,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.operator import resolve_operator_or_403
 from meho_backplane.ui.routes.connectors.registry_list import render_registry_row
 from meho_backplane.ui.templating import get_templates
@@ -102,23 +102,6 @@ _CONNECTOR_ID_MAX = 256
 #: Module-level :class:`fastapi.Depends` closures -- ruff B008 idiom.
 _require_session_dep = Depends(require_ui_session)
 _require_admin_dep = Depends(resolve_operator_or_403)
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the ``meho_csrf`` double-submit cookie on *response*.
-
-    Value MUST equal the token the rendered markup echoes via
-    ``hx-headers`` or the CSRF middleware rejects the next submit. Same
-    posture as :mod:`~meho_backplane.ui.routes.connectors.registry_list`.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _validate_connector_id(connector_id: str) -> None:
@@ -290,7 +273,7 @@ async def _render_row_swap(
         is_tenant_admin=True,
         oob=True,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -332,7 +315,7 @@ def _render_modal(
         "csrf_token": csrf_token,
     }
     response = get_templates().TemplateResponse(request, template, context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

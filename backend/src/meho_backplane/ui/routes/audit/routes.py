@@ -79,7 +79,7 @@ The replay pivot deep-links to the T3
 ``TENANT_ADMIN``-gated (the REST replay route is ``tenant_admin`` per
 #1844). It is rendered enabled only for a tenant admin; a plain operator
 sees it disabled with a tooltip. The admin verdict is resolved via the
-``runbooks/routes.py`` :func:`_resolve_role` fail-soft role lift (any
+shared :func:`~meho_backplane.ui.roles.resolve_ui_operator` fail-soft lift (any
 hiccup -> treat as operator), so an unavailable role lift degrades the
 pivot to disabled rather than 5xx-ing the read surface.
 """
@@ -126,7 +126,7 @@ from meho_backplane.ui.auth.middleware import (
     require_ui_session,
 )
 from meho_backplane.ui.auth.session_ref import session_ref
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.references import resolve_audit_references
 from meho_backplane.ui.roles import is_ui_tenant_admin
 from meho_backplane.ui.routes.audit.op_class_badges import (
@@ -1086,14 +1086,7 @@ async def _page_handler(
         db_session, session=session, audit_id=audit_id
     )
     response = get_templates().TemplateResponse(request, "audit/index.html", context)
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     if work_ref_error is not None:
         mark_work_ref_refused(response)
     return response
@@ -1188,14 +1181,7 @@ async def _replay_handler(
     context["active_surface"] = "audit"
     context["csrf_token"] = csrf_token
     response = get_templates().TemplateResponse(request, "audit/replay.html", context)
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

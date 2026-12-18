@@ -93,9 +93,8 @@ from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_opera
 from meho_backplane.ui.auth.routes import compute_redirect_uri, set_login_binding_cookie
 from meho_backplane.ui.auth.session_ref import session_ref
 from meho_backplane.ui.auth.verifier_store import TouchFlow
-from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.approvals import routes as _routes
-from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
 from meho_backplane.ui.routes.approvals.sign_in import approve_sign_in_state
 from meho_backplane.ui.routes.approvals.step_limit import (
     StepRefusal,
@@ -193,7 +192,7 @@ async def _render_card(
     decided in the meantime, the person may not approve it, or the sign-in
     is too old.
     """
-    operator = await _routes._resolve_operator(session)
+    operator = await _routes.lift_ui_operator(session)
     (
         approval,
         reviewer_context,
@@ -239,7 +238,7 @@ async def _link_card(
     """
     if get_settings().approval_presence_touch == "off":
         return None
-    operator = await _routes._resolve_operator(session)
+    operator = await _routes.lift_ui_operator(session)
     async with get_sessionmaker()() as db_session:
         challenge = await open_touch(
             db_session, challenge_id, operator=operator, request_id=request_id
@@ -355,7 +354,7 @@ async def _start(
     """
     if get_settings().approval_presence_touch == "off":
         return await _routes._render_detail_modal(request, session, request_id)
-    operator = await _routes._resolve_operator(session)
+    operator = await _routes.lift_ui_operator(session)
     async with get_sessionmaker()() as db_session:
         challenge = await open_touch(
             db_session, challenge_id, operator=operator, request_id=request_id

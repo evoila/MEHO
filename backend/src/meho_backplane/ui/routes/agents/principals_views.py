@@ -54,6 +54,7 @@ from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.csrf import (
     CSRF_COOKIE_NAME,
     mint_csrf_token,
+    set_csrf_cookie,
     verify_csrf_token,
 )
 from meho_backplane.ui.routes.agents.views import is_htmx_request
@@ -114,18 +115,6 @@ def _row_context(principal: AgentPrincipalRead) -> dict[str, object]:
         # SQLite returns this column naive; the template prints "UTC".
         "created_at": as_utc(principal.created_at),
     }
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Mirror the chassis CSRF cookie posture for state-changing pages."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _resolve_list_csrf(request: Request, session_id: str, *, is_htmx: bool) -> tuple[str, bool]:
@@ -190,7 +179,7 @@ async def render_principals_index(
     template_name = "agents/principals/_table.html" if is_htmx else "agents/principals/index.html"
     response = get_templates().TemplateResponse(request, template_name, context)
     if set_csrf:
-        _set_csrf_cookie(response, csrf_token)
+        set_csrf_cookie(response, csrf_token)
     return response
 
 

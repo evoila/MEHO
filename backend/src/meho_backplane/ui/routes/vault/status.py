@@ -115,9 +115,9 @@ from fastapi.responses import HTMLResponse
 from meho_backplane.auth.operator import Operator
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.ui.auth.middleware import UISessionContext
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.routes.vault.routes import (
     _require_operator,
-    _resolve_operator,
     _vault_connector_id,
 )
 from meho_backplane.ui.templating import get_templates
@@ -202,7 +202,7 @@ async def _render_status(
     ingested, renders the "no connector" hint instead of three dead-end
     dispatches.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _vault_connector_id(operator)
     htmx = request.headers.get("hx-request", "").lower() == "true"
     template = "vault/_status.html" if htmx else "vault/status.html"
@@ -236,7 +236,7 @@ async def _render_auth(
     session: UISessionContext,
 ) -> HTMLResponse:
     """Dispatch ``vault.sys.auth.list`` in-process and render the glance."""
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _vault_connector_id(operator)
     if connector_id is None:
         return get_templates().TemplateResponse(

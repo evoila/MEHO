@@ -84,14 +84,14 @@ from meho_backplane.ui.auth.session_store import (
     revoke_session,
 )
 from meho_backplane.ui.auth.tenant import TenantChangedError, TenantRemovedError
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.routes.account_passkeys import (
     build_account_passkeys_router,
     passkeys_ready,
 )
 from meho_backplane.ui.routes.account_push import build_account_push_router
 from meho_backplane.ui.routes.account_tools import build_account_tools_router, tools_section
-from meho_backplane.ui.routes.connectors.operator import _lift_operator
 from meho_backplane.ui.routes.tenant import TenantChoice, tenant_choices
 from meho_backplane.ui.templating import get_templates
 from meho_backplane.web_push.keys import push_public_key
@@ -137,7 +137,7 @@ async def _lift_identity(session_ctx: UISessionContext) -> tuple[str, list[Tenan
     an empty list when the token cannot be lifted.
     """
     try:
-        operator = await _lift_operator(session_ctx)
+        operator = await lift_ui_operator(session_ctx)
     except (TenantChangedError, TenantRemovedError):
         raise
     except Exception as exc:
@@ -236,7 +236,7 @@ async def _render_page(
         "tools_result": None,
     }
     response = get_templates().TemplateResponse(request, "account/index.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -255,20 +255,8 @@ async def _render_sessions_fragment(
         "csrf_token": csrf_token,
     }
     response = get_templates().TemplateResponse(request, "account/_sessions.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the double-submit ``meho_csrf`` cookie -- mirrors the feed surface."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _logout_redirect() -> HTMLResponse:

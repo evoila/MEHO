@@ -1,86 +1,163 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Shared BFF role-lift for ``/ui/*`` read surfaces.
+"""Shared BFF operator lift for ``/ui/*`` routes.
 
 :class:`~meho_backplane.ui.auth.middleware.UISessionContext` carries only
-``operator_sub`` + ``tenant_id``; the ``tenant_admin`` vs ``operator``
-distinction a gated affordance needs (the audit replay pivot, the drawer
-lineage links) is not on it. Resolving the role means decrypting the
-stored access token and re-running the chassis JWT chain.
+``operator_sub`` + ``tenant_id``; a route that needs the role, or the full
+:class:`~meho_backplane.auth.operator.Operator` for a tenant-scoped service
+call, decrypts the stored access token and re-runs the chassis JWT chain.
+The role is never cached on the session row, so a same-session demotion
+takes effect on the next request.
 
-The audit-query console (:mod:`meho_backplane.ui.routes.audit.routes`)
-established this fail-soft lift; the broadcast event drawer now shares it
-so both drawers gate the replay deep-link identically. Extracting it here
-keeps one implementation rather than a second per-surface copy (the
-runbooks surface keeps its own historical copy; unifying that is out of
-scope for this change).
+This module is the one place that does it:
+
+* :func:`lift_ui_operator` -- strict. Raises 401 when the session row is
+  gone, when the token check fails, or when the token's ``sub`` / tenant
+  differs from the session row. Write routes and tenant-scoped reads use it.
+* :func:`resolve_ui_operator` -- soft. Returns ``None`` instead of raising,
+  so a read page that only hides a button keeps rendering. It still
+  re-raises a tenant change and a dead session (``session_expired``), so
+  the browser is sent to sign in again instead of seeing a silently
+  reduced page.
+* :class:`OperatorRoleProbe` / :func:`role_probe` -- the two role flags
+  the list and detail templates read.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import structlog
+from fastapi import HTTPException, status
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.auth.refresh import (
+    SESSION_EXPIRED_DETAIL,
     load_fresh_session,
     verify_access_token_with_refresh,
 )
 from meho_backplane.ui.auth.session_ref import session_ref
 from meho_backplane.ui.auth.tenant import TenantChangedError, TenantRemovedError
 
-__all__ = ["is_ui_operator", "is_ui_tenant_admin", "resolve_ui_operator"]
+__all__ = [
+    "OperatorRoleProbe",
+    "is_ui_operator",
+    "is_ui_tenant_admin",
+    "lift_ui_operator",
+    "resolve_ui_operator",
+    "role_probe",
+]
 
 log = structlog.get_logger(__name__)
 
 
-async def resolve_ui_operator(session_ctx: UISessionContext) -> Operator | None:
-    """Re-verify the session's access token to lift the operator's role.
+@dataclass(frozen=True)
+class OperatorRoleProbe:
+    """The role flags a template reads to show or hide write buttons.
 
-    Decrypts the stored access token and re-runs the chassis JWT chain via
+    Only a hint for the page. The write route checks the role again on the
+    server, so a forged form still gets 403.
+    """
+
+    is_tenant_admin: bool
+    is_operator: bool
+
+
+def role_probe(operator: Operator | None) -> OperatorRoleProbe:
+    """Turn a lifted operator (or ``None`` from a soft lift) into role flags."""
+    if operator is None:
+        return OperatorRoleProbe(is_tenant_admin=False, is_operator=False)
+    role = operator.effective_tenant_role
+    return OperatorRoleProbe(
+        is_tenant_admin=role == TenantRole.TENANT_ADMIN,
+        is_operator=role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN),
+    )
+
+
+async def lift_ui_operator(session_ctx: UISessionContext) -> Operator:
+    """Lift the full :class:`Operator` from the BFF session row, or raise 401.
+
+    Loads the session and presents its access token to the chassis JWT
+    chain through
     :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`,
-    which silently refreshes once on the ``token_expired`` 401 before
-    re-verifying, so an expired-but-refreshable token lifts the real role
-    instead of degrading the operator mid-session.
+    which refreshes once on ``token_expired`` before checking again. The
+    check runs in the session's current tenant (#5240).
 
-    Fails **soft**: any hiccup (session row vanished between the middleware
-    check and here, JWKS transiently unreachable, refresh unavailable,
-    identity mismatch on the decoded token) returns ``None`` -- the caller
-    then treats the request as a plain operator. An unavailable role lift
-    must never 5xx a read surface.
+    Raises :class:`fastapi.HTTPException` 401:
+
+    * ``ui_session_required`` -- the session row was revoked or expired
+      after the middleware check;
+    * ``session_expired`` -- the refresh failed (the BFF error handler
+      sends an HTML request to the sign-in page);
+    * ``ui_session_identity_mismatch`` -- the token's ``sub`` or tenant is
+      not the session row's. That is a swapped token, never a valid
+      cross-identity read.
+
+    Any other code from the JWT chain is passed on unchanged.
+    """
+    decrypted = await load_fresh_session(session_ctx.session_id)
+    if decrypted is None:
+        log.info("ui_session_gone", session_ref=session_ref(session_ctx.session_id))
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="ui_session_required",
+        )
+    _refreshed, operator = await verify_access_token_with_refresh(
+        decrypted,
+        expected_audience=get_settings().keycloak_audience,
+        request_tenant=session_ctx.tenant_id,
+    )
+    if operator.sub != session_ctx.operator_sub or operator.tenant_id != session_ctx.tenant_id:
+        log.warning(
+            "ui_session_identity_mismatch",
+            session_sub=session_ctx.operator_sub,
+            session_tenant_id=str(session_ctx.tenant_id),
+            token_sub=operator.sub,
+            token_tenant_id=str(operator.tenant_id),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="ui_session_identity_mismatch",
+        )
+    return operator
+
+
+def _is_session_expired(exc: Exception) -> bool:
+    return (
+        isinstance(exc, HTTPException)
+        and exc.status_code == status.HTTP_401_UNAUTHORIZED
+        and exc.detail == SESSION_EXPIRED_DETAIL
+    )
+
+
+async def resolve_ui_operator(session_ctx: UISessionContext) -> Operator | None:
+    """:func:`lift_ui_operator`, but ``None`` instead of most errors.
+
+    For read pages that only hide or show a control. A gone session row,
+    a JWKS hiccup, or an identity mismatch returns ``None`` -- the caller
+    treats the request as having no extra rights. A read page must never
+    5xx because the role lift could not finish.
+
+    Two errors still pass through: a tenant change (the page must reload
+    in the new tenant) and ``session_expired`` (the session is dead; the
+    browser must sign in again rather than see a reduced page, #143).
     """
     try:
-        decrypted = await load_fresh_session(session_ctx.session_id)
-        if decrypted is None:
-            return None
-        settings = get_settings()
-        _refreshed, operator = await verify_access_token_with_refresh(
-            decrypted,
-            expected_audience=settings.keycloak_audience,
-            request_tenant=session_ctx.tenant_id,
-        )
+        return await lift_ui_operator(session_ctx)
     except (TenantChangedError, TenantRemovedError):
         raise
     except Exception as exc:
+        if _is_session_expired(exc):
+            raise
         log.info(
             "ui_role_lift_unavailable",
             session_ref=session_ref(session_ctx.session_id),
             reason=type(exc).__name__,
         )
         return None
-    # A token whose identity diverges from the session row is a security
-    # anomaly; treat it as "no admin" rather than honouring the elevated
-    # claim (any gated affordance stays disabled).
-    if operator.sub != session_ctx.operator_sub or operator.tenant_id != session_ctx.tenant_id:
-        log.warning(
-            "ui_role_lift_identity_mismatch",
-            session_sub=session_ctx.operator_sub,
-            token_sub=operator.sub,
-        )
-        return None
-    return operator
 
 
 async def is_ui_tenant_admin(session_ctx: UISessionContext) -> bool:

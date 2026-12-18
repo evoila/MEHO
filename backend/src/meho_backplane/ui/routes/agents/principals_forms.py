@@ -110,7 +110,7 @@ from meho_backplane.scheduler.vault_credentials import (
     SchedulerVaultBrokerError,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.agents import starting_grants
 from meho_backplane.ui.routes.agents.principals_views import fetch_principal_or_404
 from meho_backplane.ui.templating import get_templates
@@ -133,18 +133,6 @@ _log = structlog.get_logger(__name__)
 #: reach the service.
 NAME_MAX: int = 128
 OWNER_SUB_MAX: int = 256
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Mirror the chassis CSRF cookie posture for the modal renders."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _redirect_to_list() -> HTMLResponse:
@@ -180,7 +168,7 @@ async def render_register_modal(
         "agents/principals/_register_modal.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -214,7 +202,7 @@ async def _render_register_with_error(
         context,
         status_code=status_code,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -395,7 +383,7 @@ async def render_revoke_modal(
         "agents/principals/_revoke_modal.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -429,7 +417,7 @@ def _render_revoke_with_error(
         context,
         status_code=status_code,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

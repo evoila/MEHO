@@ -9,7 +9,7 @@ on ``/ui/corpus``; this module completes the self-service loop with the
 per-collection surface the table rows link to:
 
 * ``GET /ui/corpus/collections/{collection_key}`` -- the detail page.
-  Reconstructs the operator via :func:`_resolve_operator`, resolves the row
+  Reconstructs the operator via :func:`lift_ui_operator`, resolves the row
   tenant-first via :func:`resolve_doc_collection` (404 on an unknown /
   cross-tenant key), and renders the full :class:`DocCollection` read shape
   (:func:`project_doc_collection`): identity header + readiness card +
@@ -116,13 +116,13 @@ from meho_backplane.docs_collections import (
     set_collection_enabled,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.routes.connectors.operator import (
     OperatorRoleProbe,
     resolve_operator_or_403,
     resolve_role_probe,
 )
-from meho_backplane.ui.routes.corpus.routes import _resolve_operator
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_corpus_collection_detail_router"]
@@ -142,25 +142,6 @@ _require_operator_dep = Depends(require_ui_operator)
 _get_session_dep = Depends(get_session)
 _role_probe_dep = Depends(resolve_role_probe)
 _require_admin_dep = Depends(resolve_operator_or_403)
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the ``meho_csrf`` double-submit cookie on *response*.
-
-    The value MUST equal the token the rendered markup echoes via
-    ``hx-headers`` or the CSRF middleware rejects the next state-changing
-    submit (``value_mismatch``). Mirrors the SameSite=Strict + Secure +
-    non-HttpOnly posture every UI surface's CSRF cookie carries (HTMX must
-    read it to populate ``X-CSRF-Token``).
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _project_detail(collection: Any) -> dict[str, Any]:
@@ -200,7 +181,7 @@ def _render_readiness_card(
         "corpus/_readiness_card.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -243,7 +224,7 @@ async def _render_detail(
     """
     if not collection_key or len(collection_key) > _COLLECTION_KEY_MAX:
         raise HTTPException(status_code=404, detail=f"collection {collection_key!r} not found")
-    operator = await _resolve_operator(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     collection = await resolve_doc_collection(db_session, collection_key, operator.tenant_id)
     csrf_token = mint_csrf_token(str(session_ctx.session_id))
     context: dict[str, Any] = {
@@ -254,7 +235,7 @@ async def _render_detail(
         "csrf_token": csrf_token,
     }
     response = get_templates().TemplateResponse(request, "corpus/detail.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -369,7 +350,7 @@ def _render_disable_modal(
         "corpus/_disable_modal.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

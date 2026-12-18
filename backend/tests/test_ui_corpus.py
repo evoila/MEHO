@@ -28,7 +28,7 @@ Suite shape:
   stubs), ``UISessionMiddleware`` outermost + ``CSRFMiddleware`` next.
 * The doc-collection catalogue is seeded into the autouse SQLite engine
   (same as the ``search_docs`` route test). The operator-reconstruction
-  seam (:func:`~meho_backplane.ui.routes.corpus.routes._resolve_operator`)
+  seam (:func:`~meho_backplane.ui.routes.corpus.routes.lift_ui_operator`)
   is patched to return a constructed :class:`Operator` so the tests do not
   need a live Keycloak / JWKS round-trip; the actual ``search_docs``
   backend call is mocked at the route's ``search_docs`` import so the tests
@@ -102,7 +102,7 @@ _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 
 #: The route-module symbol patched so the handlers get an entitled operator
 #: without a live JWKS round-trip.
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.corpus.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.corpus.routes.lift_ui_operator"
 
 #: The route-module symbol the search handler calls; mocked to control the
 #: returned chunk list / raised failure without a live corpus.
@@ -250,7 +250,7 @@ def _operator(
     capabilities: frozenset[str],
     sub: str = "op-42",
 ) -> Operator:
-    """Build an :class:`Operator` the patched ``_resolve_operator`` returns."""
+    """Build an :class:`Operator` the patched ``lift_ui_operator`` returns."""
     return Operator(
         sub=sub,
         raw_jwt="header.payload.signature",
@@ -1236,7 +1236,7 @@ def test_corpus_search_session_gone_propagates_401() -> None:
     """A 401 from the operator-reconstruction seam surfaces as 401.
 
     When the session has been revoked between the middleware check and the
-    handler, ``_resolve_operator`` raises 401; the handler does not swallow
+    handler, ``lift_ui_operator`` raises 401; the handler does not swallow
     it into an error card (it is an auth condition, not a search failure).
     """
     _seed_tenant(_TENANT_A, "tenant-a")

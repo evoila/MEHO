@@ -71,8 +71,7 @@ from meho_backplane.topology.health import (
 )
 from meho_backplane.topology.identity_mode import not_legacy_scope
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.operator import OperatorRoleProbe, resolve_role_probe
 from meho_backplane.ui.templating import get_templates
 

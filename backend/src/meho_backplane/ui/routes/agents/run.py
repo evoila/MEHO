@@ -131,7 +131,7 @@ from meho_backplane.operations.agent_run import (
     UnauthorizedCancellationError,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.agents.run_token import (
     claim_run_token,
     mint_run_token,
@@ -162,18 +162,6 @@ _log = structlog.get_logger(__name__)
 #: multi-paragraph instruction) but bounded so a pathological submit
 #: cannot blow the form-body parse or the signed token.
 INPUT_MAX: Final[int] = 16 * 1024
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Mirror the chassis CSRF cookie posture for the console renders."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _console_context(
@@ -239,7 +227,7 @@ async def render_run_console(
         "agents/_run_console_body.html" if is_htmx_request(request) else "agents/run_console.html"
     )
     response = get_templates().TemplateResponse(request, template, context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -273,7 +261,7 @@ def _render_run_error(
         context,
         status_code=status_code,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -367,7 +355,7 @@ async def submit_run(
         "remember_run": True,
     }
     response = get_templates().TemplateResponse(request, "agents/_run_transcript.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

@@ -88,7 +88,7 @@ from meho_backplane.auth.operator import Operator, is_human_principal
 from meho_backplane.operations.grant_touch import grant_touch_required
 from meho_backplane.ui.auth.human import ensure_ui_human
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.references import subject_ref
 from meho_backplane.ui.routes.agents.grants.views import _fetch_grant_or_404
 from meho_backplane.ui.templating import get_templates
@@ -133,18 +133,6 @@ TOUCH_ON_GRANTS_PAGE: str = (
     "(/ui/grants), which asks for your passkey touch. To raise a grant for a "
     "time, issue it there with an expiry."
 )
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Mirror the chassis CSRF cookie posture for the modal renders."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _validation_errors_by_field(exc: ValidationError) -> dict[str, str]:
@@ -197,7 +185,7 @@ async def render_create_modal(
         "agents/grants/_create_modal.html",
         _build_form_context(csrf_token, mode="create"),
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -212,7 +200,7 @@ async def render_elevate_modal(
         "agents/grants/_elevate_modal.html",
         _build_form_context(csrf_token, mode="elevate"),
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -249,7 +237,7 @@ async def render_revoke_modal(
     response = get_templates().TemplateResponse(
         request, "agents/grants/_revoke_modal.html", context
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -572,5 +560,5 @@ def _render_form_with_errors(
         context,
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response

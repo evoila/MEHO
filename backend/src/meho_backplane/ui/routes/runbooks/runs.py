@@ -74,7 +74,7 @@ CSRF
 Double-submit per :mod:`meho_backplane.ui.csrf`. The modal render mints a
 token, echoes it on the form via ``hx-headers``, and -- on the **same
 response** -- refreshes the ``meho_csrf`` cookie via
-:func:`~meho_backplane.ui.routes.runbooks.editor.set_csrf_cookie`. Skipping
+:func:`~meho_backplane.ui.csrf.set_csrf_cookie`. Skipping
 the cookie refresh is the desync footgun the memory create modal (#1693)
 and the runbooks list fragment fixed: the inherited page-level token goes
 stale the moment a fragment render rotates the cookie, and the chassis
@@ -126,9 +126,8 @@ from meho_backplane.ui.auth.middleware import (
     UISessionContext,
     require_ui_operator,
 )
-from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.query_filters import EMPTY_STR_TO_NONE
-from meho_backplane.ui.routes.runbooks.editor import set_csrf_cookie
 from meho_backplane.ui.routes.work_ref_form import form_work_ref
 from meho_backplane.ui.templating import get_templates
 

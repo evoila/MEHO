@@ -147,15 +147,15 @@ from meho_backplane.connectors.vault.tenant_scope import VaultTenantScopeError, 
 from meho_backplane.operations.ingest.list_connectors import list_ingested_connectors
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.render import parked_request_chain, set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import lift_ui_operator
+from meho_backplane.ui.routes.approvals.render import parked_request_chain
 from meho_backplane.ui.routes.vault.routes import (
     _DEFAULT_MOUNT,
     _MAX_MOUNT_LENGTH,
     _MAX_PATH_LENGTH,
     _MAX_TARGET_LENGTH,
     _default_path,
-    _resolve_operator,
     _vault_connector_id,
 )
 from meho_backplane.ui.routes.vault.scope_refusal import record_scope_refusal
@@ -413,7 +413,7 @@ async def _render_confirm(
     #1754). A deploy with no ingested vault connector renders the
     no-connector hint rather than a confirm form that would 404 on dispatch.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _vault_connector_id(operator)
     csrf_token = mint_csrf_token(str(session.session_id))
     context: dict[str, Any] = {
@@ -445,7 +445,7 @@ async def _render_move_confirm(
     -- the no-``--value`` invariant. Mints + re-sets the CSRF cookie like the
     put / delete confirms.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _secret_broker_connector_id(operator)
     csrf_token = mint_csrf_token(str(session.session_id))
     context: dict[str, Any] = {
@@ -482,7 +482,7 @@ async def _render_put_result(
     (``awaiting_approval`` is the common case; ``error`` / ``denied`` /
     ``ok``) is surfaced verbatim by the shared write-result fragment.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _vault_connector_id(operator)
     if connector_id is None:
         return _render_write_form_error(request, "put", "no_vault_connector")
@@ -528,7 +528,7 @@ async def _render_delete_result(
     structured envelope is surfaced verbatim by the shared write-result
     fragment.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _vault_connector_id(operator)
     if connector_id is None:
         return _render_write_form_error(request, "delete", "no_vault_connector")
@@ -564,7 +564,7 @@ async def _render_move_result(
     fragment renders only ``{status, value_fingerprint, length}``. A blank ``from``
     or ``to`` is a typed inline 400 form error (the schema requires both).
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     connector_id = await _secret_broker_connector_id(operator)
     if connector_id is None:
         return _render_write_form_error(request, "move", "no_secret_broker_connector")

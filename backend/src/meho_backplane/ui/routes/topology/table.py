@@ -91,7 +91,7 @@ from meho_backplane.db.engine import get_raw_session
 from meho_backplane.db.models import WELL_KNOWN_NODE_KINDS
 from meho_backplane.topology.query import list_nodes
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.query_filters import EMPTY_STR_TO_NONE
 from meho_backplane.ui.routes.connectors.operator import resolve_role_probe
 from meho_backplane.ui.routes.topology.graph import OverlayDirection, render_graph
@@ -276,14 +276,7 @@ async def _render_table(
     # the double-submit chain in place from request one. The cookie
     # is intentionally not ``HttpOnly`` -- HTMX needs to read it to
     # populate ``X-CSRF-Token`` on the outbound request.
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

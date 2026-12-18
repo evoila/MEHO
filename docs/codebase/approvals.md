@@ -6483,7 +6483,7 @@ in-process (same in-process-audit binding the REST routes get).
 #3282).** The console decide path carries the **same** access model the
 Bearer REST plane adopted in #3243/#3270, reached through the *same*
 shared service gate rather than a console-local role check. The BFF
-reconstructs the full `Operator` via `_resolve_operator` →
+reconstructs the full `Operator` via `lift_ui_operator` →
 `verify_access_token_with_refresh` → `_operator_from_claims` (which lifts
 the orthogonal `approver` flag, `Operator.approver`; MEHO does not read an
 `approver` claim, and no role gives the flag today), then calls

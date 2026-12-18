@@ -246,7 +246,7 @@ def _csrf_token(session_id: uuid.UUID) -> str:
 def _make_fake_admin_operator(tenant_id: uuid.UUID) -> Operator:
     """Return an :class:`Operator` with the ``TENANT_ADMIN`` role."""
     return Operator(
-        sub="op-admin",
+        sub="op-42",
         raw_jwt="",
         tenant_id=tenant_id,
         tenant_role=TenantRole.TENANT_ADMIN,
@@ -256,7 +256,7 @@ def _make_fake_admin_operator(tenant_id: uuid.UUID) -> Operator:
 def _make_fake_operator_operator(tenant_id: uuid.UUID) -> Operator:
     """Return an :class:`Operator` with the plain ``OPERATOR`` role."""
     return Operator(
-        sub="op-regular",
+        sub="op-42",
         raw_jwt="",
         tenant_id=tenant_id,
         tenant_role=TenantRole.OPERATOR,
@@ -374,7 +374,7 @@ def test_editor_save_creates_entry_and_redirects() -> None:
         client.cookies.set(CSRF_COOKIE_NAME, csrf)
         with (
             patch(
-                "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+                "meho_backplane.ui.roles.verify_access_token_with_refresh",
                 new_callable=AsyncMock,
                 return_value=(None, _make_fake_admin_operator(_TENANT_A)),
             ),
@@ -406,7 +406,7 @@ def test_editor_save_refuses_an_existing_slug_and_links_to_it() -> None:
         client.cookies.set(CSRF_COOKIE_NAME, csrf)
         with (
             patch(
-                "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+                "meho_backplane.ui.roles.verify_access_token_with_refresh",
                 new_callable=AsyncMock,
                 return_value=(None, _make_fake_admin_operator(_TENANT_A)),
             ),
@@ -444,7 +444,7 @@ def test_editor_save_operator_role_returns_403() -> None:
         client = _authenticated_client(session_id)
         client.cookies.set(CSRF_COOKIE_NAME, csrf)
         with patch(
-            "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+            "meho_backplane.ui.roles.verify_access_token_with_refresh",
             new_callable=AsyncMock,
             return_value=(None, _make_fake_operator_operator(_TENANT_A)),
         ):
@@ -476,7 +476,7 @@ def test_editor_save_invalid_slug_returns_200_with_error() -> None:
         client.cookies.set(CSRF_COOKIE_NAME, csrf)
         with (
             patch(
-                "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+                "meho_backplane.ui.roles.verify_access_token_with_refresh",
                 new_callable=AsyncMock,
                 return_value=(None, _make_fake_admin_operator(_TENANT_A)),
             ),
@@ -543,7 +543,7 @@ def test_editor_save_is_tenant_scoped() -> None:
         client.cookies.set(CSRF_COOKIE_NAME, csrf)
         with (
             patch(
-                "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+                "meho_backplane.ui.roles.verify_access_token_with_refresh",
                 new_callable=AsyncMock,
                 return_value=(None, _make_fake_admin_operator(_TENANT_A)),
             ),
@@ -709,7 +709,7 @@ def test_editor_save_error_rerender_sets_fresh_csrf_cookie() -> None:
         # --- Step 1: trigger a validation-error re-render ---
         with (
             patch(
-                "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+                "meho_backplane.ui.roles.verify_access_token_with_refresh",
                 new_callable=AsyncMock,
                 return_value=(None, _make_fake_admin_operator(_TENANT_A)),
             ),
@@ -770,7 +770,7 @@ def test_editor_save_error_rerenders_modal_with_editor_anchor_and_csrf() -> None
         client.cookies.set(CSRF_COOKIE_NAME, csrf)
         with (
             patch(
-                "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+                "meho_backplane.ui.roles.verify_access_token_with_refresh",
                 new_callable=AsyncMock,
                 return_value=(None, _make_fake_admin_operator(_TENANT_A)),
             ),
@@ -861,7 +861,7 @@ def test_editor_save_with_similar_entries_saves_nothing_and_shows_them() -> None
         client.cookies.set(CSRF_COOKIE_NAME, csrf)
         with (
             patch(
-                "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+                "meho_backplane.ui.roles.verify_access_token_with_refresh",
                 new_callable=AsyncMock,
                 return_value=(None, _make_fake_admin_operator(_TENANT_A)),
             ),
@@ -915,7 +915,7 @@ def test_editor_save_create_anyway_is_passed_on() -> None:
         client.cookies.set(CSRF_COOKIE_NAME, csrf)
         with (
             patch(
-                "meho_backplane.ui.routes.kb.routes.verify_access_token_with_refresh",
+                "meho_backplane.ui.roles.verify_access_token_with_refresh",
                 new_callable=AsyncMock,
                 return_value=(None, _make_fake_admin_operator(_TENANT_A)),
             ),

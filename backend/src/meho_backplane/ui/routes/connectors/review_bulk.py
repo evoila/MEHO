@@ -74,7 +74,7 @@ from meho_backplane.operations.ingest.group_attributes import (
 from meho_backplane.operations.ingest.service import ReviewService
 from meho_backplane.operations.ingest.ungrouped_confirm import BulkConfirmed
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.approvals.sign_in import console_run_auth, fresh_sign_in_url
 from meho_backplane.ui.routes.connectors.review_attributes import confirm_panel
 from meho_backplane.ui.routes.connectors.review_copy import (
@@ -85,7 +85,6 @@ from meho_backplane.ui.routes.connectors.review_copy import (
 from meho_backplane.ui.routes.connectors.review_drawer import (
     _panel_from_http_exception,
     _require_operator_role,
-    _set_csrf_cookie,
     _validate_connector_id,
 )
 from meho_backplane.ui.routes.connectors.review_ungrouped_rows import (
@@ -243,7 +242,7 @@ async def render_waiting_groups(
     response = get_templates().TemplateResponse(
         request, "connectors/_review_bulk_confirm.html", context
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

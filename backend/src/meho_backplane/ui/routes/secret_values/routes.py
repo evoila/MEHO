@@ -55,11 +55,9 @@ from meho_backplane.operations.approved_reveal import (
     fetch_approved_reveal,
     is_secret_reveal,
 )
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.auth.refresh import load_fresh_session, verify_access_token_with_refresh
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.routes.secret_values.audit import (
     SIGN_IN_TOO_OLD,
     run_reason,
@@ -100,7 +98,7 @@ def build_secret_values_router() -> APIRouter:
         session: UISessionContext = _require_operator,
     ) -> HTMLResponse:
         """Show the request and the next step. Never a value."""
-        operator = await _resolve_operator(session)
+        operator = await lift_ui_operator(session)
         row = await _own_reveal_request(operator, request_id)
         context = await _context(operator, session, row)
         return _page(request, session, "secret_values/page.html", context)
@@ -112,23 +110,10 @@ def build_secret_values_router() -> APIRouter:
         session: UISessionContext = _require_operator,
     ) -> HTMLResponse:
         """Check the sign-in, run the approved request once, and show the value."""
-        operator = await _resolve_operator(session)
+        operator = await lift_ui_operator(session)
         return await _show(request, session, operator, request_id)
 
     return router
-
-
-async def _resolve_operator(session: UISessionContext) -> Operator:
-    """The full :class:`Operator` of the console session, as the other pages lift it."""
-    decrypted = await load_fresh_session(session.session_id)
-    if decrypted is None:
-        raise HTTPException(status_code=401, detail="ui_session_required")
-    _refreshed, operator = await verify_access_token_with_refresh(
-        decrypted,
-        expected_audience=get_settings().keycloak_audience,
-        request_tenant=session.tenant_id,
-    )
-    return operator
 
 
 def _not_found() -> HTTPException:

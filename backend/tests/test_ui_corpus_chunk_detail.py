@@ -28,7 +28,7 @@ Acceptance criteria on issue #2462:
   (``test_chunk_detail_*``).
 
 Harness mirrors :mod:`backend.tests.test_ui_corpus`: the same BFF session +
-CSRF + ``_resolve_operator`` patch, with ``search_docs`` /
+CSRF + ``lift_ui_operator`` patch, with ``search_docs`` /
 ``run_ask_pipeline_capturing_retrieval`` mocked at the route so the tests
 focus on the UI layer.
 """
@@ -89,10 +89,10 @@ _BACKPLANE_URL = "https://meho.test"
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 
 #: The search-router operator seam (patched for the search / ask fragment tests).
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.corpus.routes._resolve_operator"
-#: The chunk-detail router imports ``_resolve_operator`` into its own namespace,
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.corpus.routes.lift_ui_operator"
+#: The chunk-detail router imports ``lift_ui_operator`` into its own namespace,
 #: so the detail-route tests must patch the name bound THERE, not in ``routes``.
-_RESOLVE_OPERATOR_DETAIL = "meho_backplane.ui.routes.corpus.chunk_detail._resolve_operator"
+_RESOLVE_OPERATOR_DETAIL = "meho_backplane.ui.routes.corpus.chunk_detail.lift_ui_operator"
 _SEARCH_DOCS = "meho_backplane.ui.routes.corpus.routes.search_docs"
 _RUN_ASK = "meho_backplane.ui.routes.corpus.routes.run_ask_pipeline_capturing_retrieval"
 

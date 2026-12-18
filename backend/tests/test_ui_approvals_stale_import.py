@@ -79,7 +79,7 @@ from ._fresh_sign_in_proof import fresh_proof
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _TENANT_B = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 _ADMIN_SUB = "admin-b"
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes.lift_ui_operator"
 _HX_HEADERS = {"HX-Request": "true"}
 
 #: The tenant's stored policy when the import was planned, and after a change.

@@ -59,6 +59,7 @@ from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.csrf import (
     CSRF_COOKIE_NAME,
     mint_csrf_token,
+    set_csrf_cookie,
     verify_csrf_token,
 )
 from meho_backplane.ui.templating import get_templates
@@ -182,18 +183,6 @@ def _detail_context(agent: AgentDefinitionRead, *, can_write: bool) -> dict[str,
     }
 
 
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Mirror the chassis CSRF cookie posture for state-changing pages."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
-
-
 def _resolve_list_csrf(request: Request, session_id: str, *, is_htmx: bool) -> tuple[str, bool]:
     """Pick the CSRF token the list render echoes + whether to set the cookie.
 
@@ -248,7 +237,7 @@ async def render_index(
     template_name = "agents/_cards.html" if is_htmx else "agents/index.html"
     response = get_templates().TemplateResponse(request, template_name, context)
     if set_csrf:
-        _set_csrf_cookie(response, csrf_token)
+        set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -294,5 +283,5 @@ async def render_detail(
     }
     template_name = "agents/_detail_body.html" if is_htmx_request(request) else "agents/detail.html"
     response = get_templates().TemplateResponse(request, template_name, context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response

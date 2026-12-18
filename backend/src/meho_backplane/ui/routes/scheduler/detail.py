@@ -54,7 +54,7 @@ from meho_backplane.scheduler.check_source import describe_check_source_filter
 from meho_backplane.scheduler.schemas import ScheduledTriggerRead
 from meho_backplane.scheduler.service import SchedulerAdminService
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.scheduler.operator import (
     OperatorRoleProbe,
     resolve_role_probe,
@@ -196,14 +196,7 @@ def build_detail_router() -> APIRouter:
             csrf_token=csrf_token,
         )
         response = get_templates().TemplateResponse(request, "scheduler/detail.html", context)
-        response.set_cookie(
-            key=CSRF_COOKIE_NAME,
-            value=csrf_token,
-            httponly=False,
-            secure=True,
-            samesite="strict",
-            path="/ui",
-        )
+        set_csrf_cookie(response, csrf_token)
         return response
 
     return router

@@ -111,8 +111,7 @@ from meho_backplane.runbooks.service import (
     TemplateNotPublishedError,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_admin
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.runbooks.editor import set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["register_lifecycle_routes"]

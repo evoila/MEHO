@@ -43,7 +43,7 @@ from meho_backplane.event_source.schemas import (
     EventSourceUpdate,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.operator import (
     resolve_operator_or_403,
     resolve_role_probe,
@@ -67,17 +67,6 @@ _raw_session_dep = Depends(get_raw_session)
 
 
 # --------------------------------------------------------------------------- helpers
-
-
-def _set_csrf_cookie(response: HTMLResponse, token: str) -> None:
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _form_context(
@@ -130,7 +119,7 @@ def _form_error(
         "event_source/form.html",
         _form_context(mode=mode, csrf_token=token, values=values, error=error, errors=placed),
     )
-    _set_csrf_cookie(response, token)
+    set_csrf_cookie(response, token)
     return response
 
 
@@ -279,7 +268,7 @@ async def _list(
         "csrf_token": token,
     }
     response = get_templates().TemplateResponse(request, "event_source/list.html", context)
-    _set_csrf_cookie(response, token)
+    set_csrf_cookie(response, token)
     return response
 
 
@@ -294,7 +283,7 @@ async def _new_form(
         "event_source/form.html",
         _form_context(mode="create", csrf_token=token, values={"status": "active"}),
     )
-    _set_csrf_cookie(response, token)
+    set_csrf_cookie(response, token)
     return response
 
 
@@ -386,7 +375,7 @@ async def _edit_form(
         "event_source/form.html",
         _form_context(mode="edit", csrf_token=token, values=values),
     )
-    _set_csrf_cookie(response, token)
+    set_csrf_cookie(response, token)
     return response
 
 

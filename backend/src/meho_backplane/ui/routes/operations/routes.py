@@ -214,19 +214,15 @@ from meho_backplane.operations.operation_run_service import (
     get_operation_run_service,
     run_result_visible_to,
 )
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import (
     UISessionContext,
     require_ui_any_role,
     require_ui_call_role,
     require_ui_operator,
 )
-from meho_backplane.ui.auth.refresh import (
-    load_fresh_session,
-    verify_access_token_with_refresh,
-)
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.render import parked_request_chain, set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import lift_ui_operator
+from meho_backplane.ui.routes.approvals.render import parked_request_chain
 from meho_backplane.ui.routes.connectors.operator import (
     OperatorRoleProbe,
     resolve_role_probe,
@@ -306,42 +302,6 @@ _require_operator = Depends(require_ui_operator)
 _require_call_role = Depends(require_ui_call_role)
 _require_any_role = Depends(require_ui_any_role)
 _role_probe_dep = Depends(resolve_role_probe)
-
-
-async def _resolve_operator(session: UISessionContext) -> Operator:
-    """Reconstruct the full :class:`Operator` from the BFF session.
-
-    The meta-tools need a real :class:`Operator` (they read
-    ``operator.tenant_id`` for the tenant-scoped queries). Mirrors the
-    connectors role-probe lift (these are read-only routes, like the
-    connectors detail page): load the decrypted session row and re-verify
-    its access token through the chassis JWT chain via
-    :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`,
-    which silently refreshes once on the ``token_expired`` 401 before
-    re-verifying -- so an expired-but-refreshable token serves the surface
-    instead of 401-ing mid-session. The JWT round-trip catches a
-    same-session role demotion the next time the operator browses; caching
-    a role on the session row would extend the demotion's effective window
-    to the session's absolute TTL.
-
-    Raises :class:`fastapi.HTTPException` 401 when the session was revoked
-    / expired between the middleware check and here, or when the refresh
-    attempt itself fails (``session_expired`` -- the BFF error handler maps
-    it to a login redirect for HTML requests).
-    """
-    decrypted = await load_fresh_session(session.session_id)
-    if decrypted is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_required",
-        )
-    settings = get_settings()
-    _refreshed, operator = await verify_access_token_with_refresh(
-        decrypted,
-        expected_audience=settings.keycloak_audience,
-        request_tenant=session.tenant_id,
-    )
-    return operator
 
 
 def _is_htmx(request: Request) -> bool:
@@ -537,7 +497,7 @@ def build_operations_router() -> APIRouter:
         may ask: a Reader's read that takes longer than a second is polled
         here too.
         """
-        operator = await _resolve_operator(session)
+        operator = await lift_ui_operator(session)
         try:
             row = await get_operation_run_service().poll(operator, run_id)
         except OperationRunNotFoundError as exc:
@@ -697,7 +657,7 @@ async def _render_results(
     q: str,
 ) -> HTMLResponse:
     """Render the ``operations/_results.html`` group-browse / search partial."""
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     context = await _build_results_context(operator, connector_id, q)
     return get_templates().TemplateResponse(request, "operations/_results.html", context)
 
@@ -749,7 +709,7 @@ async def _render_index(
     target: str = "",
 ) -> HTMLResponse:
     """Render the full-page launcher: picker + group list + search region."""
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     context = await _build_results_context(operator, connector_id, q)
     context["connectors"] = await _list_connectors(operator)
     context["open_run"] = await _open_run(operator, connector_id, op, target)
@@ -784,7 +744,7 @@ async def _render_drawer(
     envelope would be ``status="unavailable"`` -- the template hides the form
     for those. A destructive typed op gets a synthetic preview (#3198).
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     descriptor = await describe_descriptor(operator, descriptor_id)
     if descriptor is None:
         raise HTTPException(
@@ -840,7 +800,7 @@ async def _render_preview(
 
     No dispatch, no audit row -- the meta-tool guarantees both.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
 
     try:
         parsed_params = _parse_params_field(params)
@@ -1016,7 +976,7 @@ async def _render_run_modal(
     OPERATOR-tier (no tenant_admin step), and the policy gate -- not RBAC --
     is what escalates a ``requires_approval`` op to ``awaiting_approval``.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
     descriptor = await describe_descriptor(operator, descriptor_id)
     if descriptor is None:
         raise HTTPException(
@@ -1104,7 +1064,7 @@ async def _render_call_result(
     A ``reveal_secret: true`` in ``params`` is one try to show secret values
     (:func:`_render_reveal_call`). Other calls start a background run.
     """
-    operator = await _resolve_operator(session)
+    operator = await lift_ui_operator(session)
 
     try:
         parsed_params = _parse_params_field(params)

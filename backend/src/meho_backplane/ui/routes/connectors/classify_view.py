@@ -35,9 +35,8 @@ from meho_backplane.policy.bulk import (
 )
 from meho_backplane.policy.store import ClassificationEdit, load_classification
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.operator import resolve_operator_or_403
-from meho_backplane.ui.routes.connectors.review_drawer import _set_csrf_cookie
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["CLASSIFY_NEEDS_ADMIN", "build_classify_router", "parse_labels"]
@@ -125,7 +124,7 @@ async def _classify_page(
             "csrf_token": csrf_token,
         },
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

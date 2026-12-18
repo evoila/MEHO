@@ -35,7 +35,7 @@ The tests share one console app per test process
 outermost + ``CSRFMiddleware`` next.
 ``ApprovalRequest`` rows are seeded into the autouse SQLite engine; the
 operator-reconstruction seam
-(:func:`~meho_backplane.ui.routes.approvals.routes._resolve_operator`) is
+(:func:`~meho_backplane.ui.routes.approvals.routes.lift_ui_operator`) is
 patched to return a constructed :class:`Operator` so the tests do not need
 a live Keycloak / JWKS round-trip, and the post-approve re-dispatch
 (:func:`~meho_backplane.ui.routes.approvals.routes.resume_dispatch_after_approval`)
@@ -132,7 +132,7 @@ _HX_HEADERS = {"HX-Request": "true"}
 
 #: The route-module symbol patched so the handlers get a reconstructed
 #: operator without a live JWKS round-trip.
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes.lift_ui_operator"
 
 #: The route-module symbol the approve handler calls after committing the
 #: decision; mocked so the test does not drive the live dispatcher.
@@ -348,7 +348,7 @@ def _operator(
     acr: str | None = "1",
     sid: str = "kc-sid-1",
 ) -> Operator:
-    """Build an :class:`Operator` the patched ``_resolve_operator`` returns.
+    """Build an :class:`Operator` the patched ``lift_ui_operator`` returns.
 
     ``approver`` sets the orthogonal approve-only capability (#3243) that
     ``_operator_from_claims`` lifts from the JWT ``approver`` claim, so a

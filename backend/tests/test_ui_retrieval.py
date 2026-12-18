@@ -24,7 +24,7 @@ Acceptance criteria on issue #1888:
 Suite shape mirrors ``test_ui_corpus.py``: ``_build_app`` wires StaticFiles,
 the BFF auth router, the UI surface router (retrieval ahead of stubs),
 ``UISessionMiddleware`` outermost + ``CSRFMiddleware`` next. The operator-
-reconstruction seam (``_resolve_operator``) is patched to return a constructed
+reconstruction seam (``lift_ui_operator``) is patched to return a constructed
 :class:`Operator` so the tests do not need a live Keycloak / JWKS round-trip;
 the in-process ``retrieve`` is mocked at the route's import so the tests focus
 on the UI layer (the substrate is exercised in the retriever's own tests).
@@ -96,7 +96,7 @@ _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 
 #: The route-module symbol patched so the handlers get an operator without a
 #: live JWKS round-trip.
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.retrieval.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.retrieval.routes.lift_ui_operator"
 
 #: The route-module symbol the diagnostics handler calls; mocked to control the
 #: returned hit list / raised failure without a live corpus + embedder.
@@ -261,7 +261,7 @@ def _operator(
     tenant_id: uuid.UUID,
     sub: str = "op-42",
 ) -> Operator:
-    """Build an :class:`Operator` the patched ``_resolve_operator`` returns."""
+    """Build an :class:`Operator` the patched ``lift_ui_operator`` returns."""
     return Operator(
         sub=sub,
         raw_jwt="header.payload.signature",

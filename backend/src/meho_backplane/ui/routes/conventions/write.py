@@ -85,7 +85,7 @@ from meho_backplane.conventions.service import (
     ConventionsService,
     OverBudgetError,
 )
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.conventions.operator import ConventionsWriteContext
 from meho_backplane.ui.routes.memory.render import render_markdown
 from meho_backplane.ui.templating import get_templates
@@ -126,24 +126,6 @@ PRIORITY_MAX = 32767
 _OP_ID_CREATE = "conventions.create"
 _OP_ID_UPDATE = "conventions.update"
 _OP_ID_DELETE = "conventions.delete"
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the ``meho_csrf`` double-submit cookie on a modal response.
-
-    Mirrors the memory modal's cookie posture: ``Secure`` +
-    ``SameSite=Strict`` + ``path=/ui`` so the cookie the modal mints
-    rides the same response as the form's header echo and the chassis
-    middleware's double-submit check lines up on the next write POST.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _kind_options() -> list[dict[str, str]]:
@@ -197,7 +179,7 @@ async def render_create_modal(
         "max_tokens": DEFAULT_MAX_PREAMBLE_TOKENS,
     }
     response = get_templates().TemplateResponse(request, "conventions/_create_modal.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -239,7 +221,7 @@ async def render_edit_modal(
         "max_tokens": DEFAULT_MAX_PREAMBLE_TOKENS,
     }
     response = get_templates().TemplateResponse(request, "conventions/_edit_modal.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -521,7 +503,7 @@ async def render_delete_confirm(
     response = get_templates().TemplateResponse(
         request, "conventions/_delete_confirm.html", context
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

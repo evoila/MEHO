@@ -74,7 +74,7 @@ _SERVICE = "svc-run-touch"
 _CONNECTOR = "vmware-rest-9.0"
 _CAUTION_OP = "POST:/vcenter/vm"
 _DANGEROUS_OP = "POST:/vcenter/vm/{vm}/power?action=reset"
-_LIFT_TOKEN = "meho_backplane.ui.routes.connectors.operator.verify_access_token_with_refresh"
+_LIFT_TOKEN = "meho_backplane.ui.roles.verify_access_token_with_refresh"
 
 
 @pytest.fixture(autouse=True)
