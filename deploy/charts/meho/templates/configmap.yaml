@@ -97,8 +97,28 @@ data:
   # are read by the GSM backend (`connectors/_shared/gsm_creds.py`) and are
   # harmless empty strings on a Vault install. The env-var names are the
   # backplane's contract (`backend/src/meho_backplane/settings.py`).
+  {{- /*
+  With `gsm.enabled`, GSM_PROJECT is `config.gsmProject` when set, else
+  `gsm.project`, and GSM_PARAM_ALLOWED_PROJECTS is `gsm.allowedProjects`
+  when set, else that project. Without `gsm.enabled` and with no
+  `gsm.allowedProjects`, GSM_PARAM_ALLOWED_PROJECTS is not rendered and the
+  backplane's empty default (no project allowed) holds. `extraEnv` still
+  wins over both: a container's `env` beats its `envFrom`. A template
+  comment, so a render without these values stays byte-for-byte the same.
+  */}}
+  {{- $gsmProject := .Values.config.gsmProject }}
+  {{- if .Values.gsm.enabled }}
+  {{- $gsmProject = .Values.config.gsmProject | default .Values.gsm.project }}
+  {{- end }}
+  {{- $gsmAllowed := .Values.gsm.allowedProjects | default list }}
+  {{- if and (not $gsmAllowed) .Values.gsm.enabled $gsmProject }}
+  {{- $gsmAllowed = list $gsmProject }}
+  {{- end }}
   CREDENTIAL_BACKEND: {{ .Values.config.credentialBackend | quote }}
-  GSM_PROJECT: {{ .Values.config.gsmProject | quote }}
+  GSM_PROJECT: {{ $gsmProject | quote }}
+  {{- if $gsmAllowed }}
+  GSM_PARAM_ALLOWED_PROJECTS: {{ join "," $gsmAllowed | quote }}
+  {{- end }}
   GSM_IMPERSONATE_SA: {{ .Values.config.gsmImpersonateSa | quote }}
   # Workload Identity Federation for the GSM backend's per-operator read
   # path (#2232, chart-wired in #2642 — previously declared-only values no

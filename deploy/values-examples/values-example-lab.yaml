@@ -122,13 +122,11 @@ resources:
     cpu: 100m
     memory: 256Mi
 
-# ConfigMap-sourced env vars. These mirror the vault/keycloak block below
-# (the backplane reads its config from the ConfigMap, not from Helm values
-# directly) so the two must stay in lockstep. The example lab realm name is a
-# placeholder — substitute before install.
+# ConfigMap-sourced env vars. The Keycloak issuer and audience come from the
+# `keycloak` block below (set them once, there; `config.keycloakIssuerUrl` and
+# `config.keycloakAudience` are optional overrides). The example lab realm
+# name is a placeholder — substitute before install.
 config:
-  keycloakIssuerUrl: "https://keycloak.example.lab/realms/<REPLACE: realm-name>"
-  keycloakAudience: meho-backplane
   # (consumer feedback). Public OAuth client_id `meho
   # login` uses for device-code initiation. Must reference a
   # PRE-CREATED public Keycloak client in the realm above (the

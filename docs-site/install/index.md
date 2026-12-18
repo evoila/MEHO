@@ -907,9 +907,11 @@ ingress:
     enabled: true
     secretName: meho-tls
 
+keycloak:
+  issuer: "https://keycloak.example.com/realms/<realm>"
+  audience: meho-backplane
+
 config:
-  keycloakIssuerUrl: "https://keycloak.example.com/realms/<realm>"
-  keycloakAudience: meho-backplane
   keycloakCliClientId: meho-cli   # the public client from the realm setup
   vaultAddr: https://vault.example.com
 
@@ -996,9 +998,11 @@ not the load balancer address.
 
 Notes for your own parts:
 
-- `config.keycloakIssuerUrl` / `config.vaultAddr` mirror
-  `keycloak.issuer` / `vault.address` — the config block is what the
-  backplane process reads; the two must agree.
+- Set the Keycloak issuer and audience once, in `keycloak.issuer` and
+  `keycloak.audience`. `config.keycloakIssuerUrl` and
+  `config.keycloakAudience` are optional overrides that win when set.
+- `config.vaultAddr` mirrors `vault.address` — the config block is what
+  the backplane process reads; the two must agree.
 - If your Vault, Keycloak, or PostgreSQL use internal-CA certificates,
   add the trust-bundle `extraVolumes` / `extraEnv` block from
   [TLS and ingress](tls-ingress.md#the-backplanes-own-trust-internal-ca-bundle).

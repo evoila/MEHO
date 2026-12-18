@@ -734,18 +734,18 @@ def test_hand_set_issuer_fails_with_the_built_in_keycloak(key: str) -> None:
 
 
 def test_issuer_audience_and_cidr_stay_required_for_bring_your_own() -> None:
-    keys = (
-        "keycloak.issuer",
-        "config.keycloakIssuerUrl",
-        "config.keycloakAudience",
-        "networkPolicy.keycloakCIDR",
-    )
-    for key in keys:
-        result = _run("--set", f"{key}=")
-        assert result.returncode != 0, key
+    # The issuer has two keys: one is enough, both blank fails. The audience
+    # falls back to `keycloak.audience`, which may never be blank.
+    for key in ("keycloak.issuer", "config.keycloakIssuerUrl", "config.keycloakAudience"):
+        assert _run("--set", f"{key}=").returncode == 0, key
+    both = ("--set", "keycloak.issuer=", "--set", "config.keycloakIssuerUrl=")
+    assert _run(*both).returncode != 0
+    assert _run("--set", "keycloak.audience=").returncode != 0
+    assert _run("--set", "networkPolicy.keycloakCIDR=").returncode != 0
     # The built-in Keycloak needs none of them: the chart derives the
     # settings, and the NetworkPolicy reaches the pod by its labels.
-    blank = [arg for key in keys[2:] for arg in ("--set", f"{key}=")]
+    keys = ("config.keycloakAudience", "networkPolicy.keycloakCIDR")
+    blank = [arg for key in keys for arg in ("--set", f"{key}=")]
     assert _run(*_ON, *blank).returncode == 0
 
 

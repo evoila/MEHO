@@ -56,11 +56,10 @@ keycloak:
   audience: meho-backplane
 
 config:
-  keycloakIssuerUrl: https://keycloak.gsm-wif.example/realms/meho # CHANGE ME (must match keycloak.issuer)
-  keycloakAudience: meho-backplane
+  # The Keycloak issuer and audience come from `keycloak.*` above, and the
+  # GCP project from `gsm.project` below: each is set once.
   # --- GSM credential backend (Initiative #2227) ---
   credentialBackend: gsm
-  gsmProject: my-gcp-project # CHANGE ME (project hosting MEHO secrets + the probe secret)
   # Optional: impersonate a dedicated reader SA for the *SA-direct* fallback
   # reads (background dispatch on GKE). Leave "" when the checkRunner principal
   # below owns background reads. Rendered as GSM_IMPERSONATE_SA.
@@ -68,7 +67,11 @@ config:
 
 gsm:
   enabled: true
-  project: my-gcp-project # CHANGE ME (typically identical to config.gsmProject)
+  project: my-gcp-project # CHANGE ME (project hosting MEHO secrets + the probe secret)
+  # Projects MEHO may read gsm: secrets from (a target's login, a ref in an
+  # operation parameter). Empty allows only `project` above; list more ids
+  # here, and keep `project` in the list if you still need it.
+  allowedProjects: []
   # Per-operator Workload Identity Federation (#2232). A non-empty `audience`
   # switches credential reads onto the operator's identity. These five keys
   # render as GSM_WIF_AUDIENCE / GSM_WIF_POOL_ID / GSM_WIF_PROVIDER_ID /
