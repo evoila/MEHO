@@ -966,3 +966,60 @@ def test_the_gap_list_may_not_hold_a_stored_secret_operation() -> None:
 
 def test_the_live_gap_list_holds_no_stored_secret_rule() -> None:
     assert not {gap for gap in load_gaps() if gap[2] == "stored_secret_address"}
+
+
+@pytest.mark.parametrize("name", ["limit", "max", "max_results", "page_size", "per_page", "top"])
+@pytest.mark.parametrize("type_", ["integer", ["integer", "null"]])
+def test_a_row_count_field_without_a_maximum_fails(name: str, type_: Any) -> None:
+    problems = _only_rule(_with_field(name, {"type": type_, "minimum": 1}), "limit_maximum")
+    assert problems == [
+        f"parameter field {name!r} sets how many rows come back but has no 'maximum'"
+    ]
+
+
+@pytest.mark.parametrize("bound", [{"maximum": 500}, {"exclusiveMaximum": 501}])
+def test_a_row_count_field_with_a_maximum_passes(bound: dict[str, int]) -> None:
+    assert check_operation(_with_field("limit", {"type": "integer", **bound})) == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "schema"),
+    [
+        # Not a row count: a setting written to the system.
+        ("max_lease_ttl", {"type": "integer"}),
+        ("storage_limit", {"type": "integer"}),
+        # Not a whole number.
+        ("limit", {"type": "string"}),
+        ("limit", {"type": "boolean"}),
+        ("limit", {}),
+    ],
+)
+def test_other_fields_are_not_held_to_the_rule(name: str, schema: dict[str, Any]) -> None:
+    assert "limit_maximum" not in check_operation(_with_field(name, schema))
+
+
+def test_a_nested_row_count_field_is_checked() -> None:
+    op = _good_op(
+        parameter_schema={
+            **_GOOD_PARAMS,
+            "properties": {
+                **_GOOD_PARAMS["properties"],
+                "paging": {
+                    "type": "object",
+                    "description": "x",
+                    "properties": {"page_size": {"type": "integer", "description": "x"}},
+                },
+                "queries": {
+                    "type": "array",
+                    "description": "x",
+                    "items": {
+                        "anyOf": [{"properties": {"top": {"type": "integer", "description": "x"}}}]
+                    },
+                },
+            },
+        }
+    )
+    assert _only_rule(op, "limit_maximum") == [
+        "parameter field 'paging.page_size' sets how many rows come back but has no 'maximum'",
+        "parameter field 'queries[].top' sets how many rows come back but has no 'maximum'",
+    ]

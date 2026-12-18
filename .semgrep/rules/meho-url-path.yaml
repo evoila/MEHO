@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-url-path-param-unquoted
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A value of the call goes into a URL path through an f-string with no
+      encoding. A value such as ../admin or team%2F.. then moves the request
+      to another place on the system. Build the path with
+      vendor_path("/api/items/{name}", name=value) from
+      connectors/_shared/vendor_path.py (the connector kit has it too), or
+      encode the value with quote(value, safe="").
+    metadata:
+      category: security
+      cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
+    paths:
+      include:
+        - "/backend/src/meho_backplane/connectors/**"
+    patterns:
+      - pattern: f"...{$VALUE}..."
+      # A path: the text starts with "/", or with one {part} and then "/".
+      - pattern-regex: (?s)f["']([^"'{]*/|\{[^}]*\}/)
+      # The value is read straight from the call's input: params["x"], params.get("x").
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: ^(params|parameters|args|arguments|kwargs|payload|body|inputs?)(\[|\.get\()

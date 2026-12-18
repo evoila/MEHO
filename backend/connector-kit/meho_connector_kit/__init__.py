@@ -38,6 +38,7 @@ from meho_backplane.connectors._shared.system_operator import (
     is_system_operator,
     synthesise_system_operator,
 )
+from meho_backplane.connectors._shared.vendor_path import VendorPathError, vendor_path
 from meho_backplane.connectors._shared.vault_creds import (
     OperatorTokenRequiredError,
     VaultCredentialsReadError,
@@ -292,6 +293,7 @@ __all__ = [
     "TargetField",
     "VaultClientError",
     "VaultCredentialsReadError",
+    "VendorPathError",
     "build_http_client",
     "check_before_send",
     "compute_audit_digest_hash",
@@ -314,6 +316,7 @@ __all__ = [
     "strip_credential_value",
     "synthesise_system_operator",
     "target_cache_key",
+    "vendor_path",
 ]
 
 #: The parts of a class that the kit promises. For any other class in

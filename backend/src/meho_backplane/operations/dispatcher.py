@@ -605,6 +605,7 @@ from meho_backplane.redaction import (
     apply_connector_boundary_redaction,
     manifest_to_audit_payload,
 )
+from meho_backplane.redaction.active_secrets import scrub_error_result, scrub_target_secrets
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.caller_view import binds_caller_view
 from meho_backplane.targets.keycloak_realm_warnings import target_managed_realm, target_warnings
@@ -941,6 +942,8 @@ async def _run_source_kind_branch(
 
     Raises that refusal (:exc:`PrincipalBlockedStepError`) also when the
     handler caught the error of the step and went on or failed another way.
+    The answer comes back with the target's own login secret removed
+    (:func:`~meho_backplane.redaction.active_secrets.scrub_target_secrets`).
     """
     try:
         raw = await _run_source_kind_handler(
@@ -955,7 +958,7 @@ async def _run_source_kind_branch(
         raise_if_step_was_refused()
         raise
     raise_if_step_was_refused()
-    return raw
+    return scrub_target_secrets(raw, target)
 
 
 #: The handlers of the Vault connector note each request they send: every
@@ -2589,9 +2592,11 @@ async def _audit_error_and_return(
     #5031: then, for every operation, secrets are removed from the whole
     result (:func:`~meho_backplane.operations._vendor_text.redact_error_result`):
     secret-named fields and Tier-1 shapes in every string of ``error``,
-    ``extras`` and ``result``.
+    ``extras`` and ``result``. The target's own login secret is removed
+    first (:func:`~meho_backplane.redaction.active_secrets.scrub_error_result`).
     """
     result = mark_when_a_step_is_unknown(result, audit_id)
+    result = scrub_error_result(result, target)
     result = withhold_vendor_text(
         result,
         op_id=descriptor.op_id,

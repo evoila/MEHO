@@ -16,6 +16,9 @@
 #
 # The 'example_placeholders' entries were on main when that rule came in. Fix
 # one by putting a placeholder such as <vm-id> in place of the real-looking value.
+#
+# The 'limit_maximum' entries were on main when that rule came in. Fix one by
+# giving the row-count field a 'maximum' (and capping the value in the code).
 
 argocd-api:
   argocd.app.delete:
@@ -215,6 +218,7 @@ harbor-rest:
     - summary
     - response_schema
     - examples
+    - limit_maximum
   harbor.artifact.vulnerabilities:
     - summary
     - llm_instructions
@@ -230,6 +234,7 @@ harbor-rest:
     - field_descriptions
     - response_schema
     - examples
+    - limit_maximum
   harbor.project.summary:
     - summary
     - llm_instructions
@@ -244,6 +249,7 @@ harbor-rest:
   harbor.repository.list:
     - response_schema
     - examples
+    - limit_maximum
   harbor.robot.create:
     - summary
     - llm_instructions
@@ -259,6 +265,7 @@ harbor-rest:
     - response_schema
     - examples
     - no_ticket_numbers
+    - limit_maximum
 hyperv-ssh:
   hyperv.about:
     - summary
@@ -480,6 +487,7 @@ keycloak-admin:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   keycloak.client.update:
     - summary
     - response_schema
@@ -506,6 +514,7 @@ keycloak-admin:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   keycloak.group.member.add:
     - summary
     - response_schema
@@ -515,6 +524,7 @@ keycloak-admin:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   keycloak.group.member.remove:
     - summary
     - response_schema
@@ -576,6 +586,7 @@ keycloak-admin:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   keycloak.user.logout:
     - summary
     - response_schema
@@ -651,10 +662,12 @@ loki-api:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   loki.query_range:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   loki.series:
     - summary
     - llm_instructions
@@ -725,6 +738,7 @@ msad-ssh:
   msad.computer.list:
     - llm_instructions
     - examples
+    - limit_maximum
   msad.computer.unjoin:
     - llm_instructions
     - examples
@@ -752,6 +766,7 @@ msad-ssh:
   msad.group.list:
     - llm_instructions
     - examples
+    - limit_maximum
   msad.group.members:
     - llm_instructions
     - examples
@@ -766,6 +781,7 @@ msad-ssh:
   msad.ou.list:
     - llm_instructions
     - examples
+    - limit_maximum
   # A dangerous change without its own approval flag: every call waits by its level; the flag is a decision for the connector, not for this check.
   msad.ou.move:
     - llm_instructions
@@ -793,6 +809,7 @@ msad-ssh:
   msad.user.list:
     - llm_instructions
     - examples
+    - limit_maximum
   # msad.user.password-expiry landed on main after this list was first written.
   # Its gaps go on the list once, like every other gap that was already on main.
   msad.user.password-expiry:
@@ -802,6 +819,7 @@ msad-ssh:
   msad.user.search:
     - llm_instructions
     - examples
+    - limit_maximum
   # A caution change that a person runs at once today; the approval flag is a decision for the connector, not for this check.
   msad.user.set:
     - llm_instructions
@@ -1219,14 +1237,17 @@ tempo-api:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   tempo.search_tag_values:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   tempo.search_tags:
     - summary
     - llm_instructions
     - examples
+    - limit_maximum
   tempo.trace:
     - summary
     - response_schema

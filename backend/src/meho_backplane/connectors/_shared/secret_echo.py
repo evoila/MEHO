@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import httpx
 
-__all__ = ["mentions_secret", "response_text"]
+__all__ = ["mentions_secret", "response_text", "secret_forms"]
 
 
 def response_text(response: httpx.Response) -> str:
@@ -30,8 +30,8 @@ def response_text(response: httpx.Response) -> str:
         return ""
 
 
-def mentions_secret(texts: Iterable[str], secret: str) -> bool:
-    """True when any text holds *secret* as is, JSON-escaped, URL-encoded or HTML-escaped.
+def secret_forms(secret: str) -> frozenset[str]:
+    """*secret* as is, JSON-escaped, URL-encoded and HTML-escaped; empty forms left out.
 
     The JSON form comes twice: with a non-ASCII character as ``\\uXXXX`` and
     as it is. Both escape ``\\`` and ``"``.
@@ -43,4 +43,10 @@ def mentions_secret(texts: Iterable[str], secret: str) -> bool:
         quote(secret, safe=""),
         html.escape(secret),
     }
-    return any(form in text for text in texts for form in forms if form)
+    return frozenset(form for form in forms if form)
+
+
+def mentions_secret(texts: Iterable[str], secret: str) -> bool:
+    """True when any text holds *secret* in one of its forms (:func:`secret_forms`)."""
+    forms = secret_forms(secret)
+    return any(form in text for text in texts for form in forms)

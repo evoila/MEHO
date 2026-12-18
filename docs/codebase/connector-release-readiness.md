@@ -252,7 +252,7 @@ connector. It reads what MEHO registers at start-up and calls no vendor
 system. It runs in the normal unit test sweep. A new connector is covered
 as soon as its registrar runs; nothing needs to be added to the test.
 
-The fourteen rules (the rule name is in brackets):
+The fifteen rules (the rule name is in brackets):
 
 1. A one-line summary of at most 120 characters, and a description of at
    most 300 characters. Longer guidance goes into `llm_instructions`
@@ -341,6 +341,10 @@ The fourteen rules (the rule name is in brackets):
     depth, also inside a schema definition (`$defs`, `definitions`). A
     field in `NOT_CALLER_ADDRESSES` does not count as an address here.
     (`stored_secret_address`)
+15. A whole-number field that sets how many rows come back (`limit`,
+    `max`, `max_results`, `page_size`, `per_page` or `top`, at any depth)
+    has a `maximum` (or `exclusiveMaximum`). Without one a call can ask a
+    system for an answer with no end. (`limit_maximum`)
 
 Ingested (generic) operations are not checked here. Their safety level
 comes from the HTTP method and the safety floors in

@@ -361,14 +361,14 @@ declare_safe_writes((MOVE_OP_ID,))
 
 def _move_sentence(params: Mapping[str, Any]) -> str:
     owner, repo = params.get("owner"), params.get("repo")
-    child = params.get("sub_issue_number")
+    child, parent = params.get("sub_issue_number"), params.get("issue_number")
     return (
         f"MEHO checks that {owner}/{repo} is the repository of the target. When a check "
         f"fails, MEHO refuses the call and sends nothing. Otherwise it reads #{child} on "
         f"GitHub. When #{child} is a pull request or an issue of another repository, or "
         "GitHub gives no database id for it, MEHO "
         "refuses the call and sends nothing more. Otherwise it sends POST "
-        f"/repos/{owner}/{repo}/issues/{params.get('issue_number')}/sub_issues to GitHub "
+        f"/repos/{owner}/{repo}/issues/{parent}/sub_issues to GitHub "
         f"with sub_issue_id set to the database id that GitHub gave for #{child}, and "
         "replace_parent=true. MEHO cannot undo this change."
     )

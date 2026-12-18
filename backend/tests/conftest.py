@@ -547,6 +547,21 @@ def _reset_checks_watchdog_state() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _forget_target_secrets() -> Iterator[None]:
+    """Start and end every test with no kept target secret.
+
+    :mod:`meho_backplane.redaction.active_secrets` keeps the secrets a
+    store read returned, per target, for the rest of the process. A test
+    that reads a made-up secret must not scrub a later test's answer.
+    """
+    from meho_backplane.redaction.active_secrets import forget_all_target_secrets
+
+    forget_all_target_secrets()
+    yield
+    forget_all_target_secrets()
+
+
+@pytest.fixture(autouse=True)
 def _reset_jwks_module_state() -> Iterator[None]:
     """Reset the JWKS decoder's per-process state around every test.
 

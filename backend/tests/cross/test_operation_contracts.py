@@ -6,7 +6,7 @@
 An AI picks an operation from its summary, description, group text and
 safety level, and fills in the parameters from the field descriptions. This
 test checks every hand-written (typed and multi-step) operation that MEHO
-registers at start-up, of every connector, against fourteen rules:
+registers at start-up, of every connector, against fifteen rules:
 
 1. ``summary`` -- a one-line summary (at most 120 characters) and a short
    description (at most 300 characters).
@@ -59,6 +59,10 @@ registers at start-up, of every connector, against fourteen rules:
     stored secret (``secret_ref``, ``password_ref``, ...) and an address the
     caller gives runs at ``caution`` or higher and waits for approval,
     because MEHO reads the secret and the call sends it to that address.
+15. ``limit_maximum`` -- a whole-number field that sets how many rows come
+    back (``limit``, ``max``, ``max_results``, ``page_size``, ``per_page``,
+    ``top``, at any depth) has a ``maximum``, so a call cannot ask a system
+    for an unbounded answer.
 
 Today's gaps live in ``tests/data/operation_contract_gaps.yaml``. The test
 fails on a gap that is not in that list (a new gap) and on a listed gap that
@@ -121,6 +125,7 @@ RULES: Final[tuple[str, ...]] = (
     "named_operations_exist",
     "caller_address",
     "stored_secret_address",
+    "limit_maximum",
 )
 
 #: Real reads whose id holds a write word, with the reason. The live test
@@ -187,7 +192,7 @@ class OperationContract:
 
 
 # ---------------------------------------------------------------------------
-# The fourteen rules. Each returns a list of problems; an empty list means pass.
+# The fifteen rules. Each returns a list of problems; an empty list means pass.
 # ---------------------------------------------------------------------------
 
 
@@ -438,6 +443,46 @@ def check_stored_secret_address(op: OperationContract) -> list[str]:
     ]
 
 
+#: Field names that set how many rows an answer holds.
+ROW_COUNT_FIELDS: Final[frozenset[str]] = frozenset(
+    {"limit", "max", "max_results", "page_size", "per_page", "top"}
+)
+
+
+def _is_unbounded_integer(schema: object) -> bool:
+    """Whether *schema* allows a whole number and sets no upper bound."""
+    if not isinstance(schema, Mapping):
+        return False
+    types = schema.get("type")
+    allows_integer = "integer" in types if isinstance(types, list) else types == "integer"
+    return allows_integer and "maximum" not in schema and "exclusiveMaximum" not in schema
+
+
+def _row_count_fields_without_maximum(schema: object, path: str) -> Iterator[str]:
+    """The path of every whole-number row-count field with no ``maximum``, at any depth."""
+    if not isinstance(schema, Mapping):
+        return
+    properties = schema.get("properties")
+    if isinstance(properties, Mapping):
+        for name, sub in properties.items():
+            field_path = f"{path}.{name}" if path else str(name)
+            if name in ROW_COUNT_FIELDS and _is_unbounded_integer(sub):
+                yield field_path
+            yield from _row_count_fields_without_maximum(sub, field_path)
+    for key in _NESTED_SCHEMA_KEYS:
+        yield from _row_count_fields_without_maximum(schema.get(key), f"{path}[]" if path else path)
+    for key in _SCHEMA_LIST_KEYS:
+        for sub in schema.get(key) or ():
+            yield from _row_count_fields_without_maximum(sub, path)
+
+
+def check_limit_maximum(op: OperationContract) -> list[str]:
+    return [
+        f"parameter field {path!r} sets how many rows come back but has no 'maximum'"
+        for path in _row_count_fields_without_maximum(op.parameter_schema, "")
+    ]
+
+
 CHECKS: Final[Mapping[str, Any]] = {
     "summary": check_summary,
     "field_descriptions": check_field_descriptions,
@@ -452,6 +497,7 @@ CHECKS: Final[Mapping[str, Any]] = {
     "example_placeholders": check_example_placeholders,
     "caller_address": check_caller_address,
     "stored_secret_address": check_stored_secret_address,
+    "limit_maximum": check_limit_maximum,
 }
 
 
@@ -602,7 +648,7 @@ async def _registered_operations() -> list[OperationContract]:
 
 @pytest.mark.asyncio
 async def test_operation_contracts_match_the_gap_list() -> None:
-    """Every hand-written operation meets the fourteen rules, or its gap is in the list."""
+    """Every hand-written operation meets the fifteen rules, or its gap is in the list."""
     ops = await _registered_operations()
     assert ops, "no typed or multi-step operation was registered"
 

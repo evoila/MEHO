@@ -475,6 +475,33 @@ named like a secret, tool names in capitals or with `.EXE`, a tool that
 `find -exec` starts, a value that the `api_key` rule hides only in part,
 and the three places that do not use this rule.
 
+## The target's own login secret in an answer
+
+A system can repeat the login MEHO sent it: a debug field, a URL with the
+password in it, a refused `Authorization: Basic ...` header quoted back in
+an error. The patterns above find a secret by its shape or its name. This
+step finds it by its value. `redaction/active_secrets.py`:
+
+- `remember_target_secrets(target, fields)` runs in both secret-store
+  loaders of `connectors/_shared/vault_creds.py` (`load_basic_credentials`,
+  `load_vault_secret_data`). It keeps, per target (tenant id and target
+  id), each field with a secret name (`is_secret_param_name`: `password`,
+  `token`, `api_key`, ...) and the Basic login text
+  `base64(username:password)`. User names are not kept.
+- `scrub_target_secrets(answer, target)` runs on the connector's answer in
+  the dispatcher (`_run_source_kind_branch`), before the redaction, the
+  audit row and the caller see it. `scrub_error_result(result, target)` runs
+  first in `_audit_error_and_return`, so every error result is covered.
+  A kept value becomes `[REDACTED:target_secret]`.
+- Each value is looked for as is, JSON-escaped, URL-encoded and
+  HTML-escaped (`secret_echo.secret_forms`). A value of 8 characters or more
+  is replaced anywhere in a text. A shorter one only when a whole text
+  equals it, so the password `admin` does not cut `administrator`.
+- The values stay until the process ends, so a call on a cached login,
+  which reads no secret, is covered too. They are kept per target, so a
+  call never scrubs with another tenant's values: that would tell the
+  caller that their text holds the other tenant's secret.
+
 ## Errors, diagnostics and saved test captures (#5031)
 
 The secret removal also covers what is not a normal result: error texts,
