@@ -1555,9 +1555,12 @@ async def test_flipping_verify_tls_yields_distinct_client_not_served_stale() -> 
     # The insecure client really is insecure; the secure one really verifies.
     assert _client_ssl_context(client_insecure).verify_mode == ssl.CERT_NONE
     assert _client_ssl_context(client_secure).verify_mode == ssl.CERT_REQUIRED
-    # Re-fetching the secure target returns the original secure client,
-    # never the insecure one minted in between.
-    assert await conn._http_client(secure) is client_secure
+    # Re-fetching the secure target never returns the insecure client minted
+    # in between. Building that one closed the first secure client (one
+    # client per target), so a fresh secure client is built.
+    refetched = await conn._http_client(secure)
+    assert refetched is not client_insecure
+    assert _client_ssl_context(refetched).verify_mode == ssl.CERT_REQUIRED
     await conn.aclose()
 
 
@@ -1644,9 +1647,11 @@ async def test_scheme_change_yields_distinct_client_not_served_stale() -> None:
     assert key_https != key_http
     # The (tenant_id, id) tenant-isolation prefix is untouched by the append.
     assert key_https[:2] == key_http[:2] == ("same-tenant", "same-id")
-    # Re-fetching the https target returns the original https client, never
-    # the http one minted after the scheme PATCH.
-    assert await conn._http_client(https) is client_https
+    # Re-fetching the https target never returns the http one minted after
+    # the scheme PATCH (that build closed the first https client).
+    refetched = await conn._http_client(https)
+    assert refetched is not client_http
+    assert str(refetched.base_url) == "https://h.example.com:8080"
     await conn.aclose()
 
 
@@ -2001,8 +2006,8 @@ async def test_changing_ca_pin_yields_distinct_client_not_served_stale() -> None
     key_b = conn._client_cache_key(pin_b)
     assert key_a != key_b
     assert key_a[:2] == key_b[:2] == ("ten", "id")
-    # Re-fetching the first pin returns the original client, not the second.
-    assert await conn._http_client(pin_a) is client_a
+    # Re-fetching the first pin never returns the second pin's client.
+    assert await conn._http_client(pin_a) is not client_b
     await conn.aclose()
 
 

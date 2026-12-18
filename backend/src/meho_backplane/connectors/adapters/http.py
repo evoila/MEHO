@@ -93,6 +93,7 @@ import functools
 import hashlib
 import os
 import ssl
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Any, ClassVar, cast
 
@@ -132,6 +133,11 @@ from meho_backplane.targets.ssrf_guard import (
 )
 
 logger = structlog.get_logger(__name__)
+
+#: A pooled client unused for this long is closed and dropped on the next
+#: acquisition of any client. Well above any request time limit, so a client
+#: still in use is not closed.
+_CLIENT_IDLE_TTL_S: float = 900.0
 
 
 class SsrfBlockedError(httpx.ConnectError):
@@ -1321,6 +1327,9 @@ class HttpConnector(Connector):
         # port, evoila/meho#2873) from being served the stale client built
         # under the old material.
         self._clients: dict[tuple[str, ...], httpx.AsyncClient] = {}
+        # Pool key -> ``time.monotonic()`` of the last acquisition. A client
+        # idle past ``_CLIENT_IDLE_TTL_S`` is closed on a later acquisition.
+        self._client_last_used: dict[tuple[str, ...], float] = {}
         self._lock = asyncio.Lock()
 
     def extra_cache_dimensions(self, target: Target) -> tuple[object, ...]:
@@ -1416,10 +1425,39 @@ class HttpConnector(Connector):
         except TargetDestinationBlockedError as exc:
             raise SsrfBlockedError(str(exc), refusal=exc) from exc
         cache_key = self._client_cache_key(target)
+        now = time.monotonic()
         async with self._lock:
-            if cache_key not in self._clients:
-                self._clients[cache_key] = self._build_http_client(target)
-            return self._clients[cache_key]
+            stale = self._drop_unused_clients(cache_key, now)
+            client = self._clients.get(cache_key)
+            if client is None:
+                client = self._clients[cache_key] = self._build_http_client(target)
+            self._client_last_used[cache_key] = now
+        for key, old in stale:
+            await _close_quietly(key, old)
+        return client
+
+    def _drop_unused_clients(
+        self, cache_key: tuple[str, ...], now: float
+    ) -> list[tuple[tuple[str, ...], httpx.AsyncClient]]:
+        """Take out of the pool the clients no call will use again.
+
+        Two kinds: a client of the same target (``(tenant_id, id)``) built
+        with older TLS trust or base URL than *cache_key* (no call builds
+        that key again), and a client of any target unused for longer than
+        ``_CLIENT_IDLE_TTL_S``. The caller holds ``_lock`` and closes the
+        returned clients after it lets the lock go.
+        """
+        target_key = cache_key[:2]
+        dropped = []
+        for key in list(self._clients):
+            if key == cache_key:
+                continue
+            last_used = self._client_last_used.get(key)
+            idle = last_used is not None and now - last_used > _CLIENT_IDLE_TTL_S
+            if key[:2] == target_key or idle:
+                dropped.append((key, self._clients.pop(key)))
+                self._client_last_used.pop(key, None)
+        return dropped
 
     def _build_http_client(self, target: Target) -> httpx.AsyncClient:
         """Construct a new pinned-transport client for *target* (no SSRF pre-check).
@@ -1923,3 +1961,21 @@ class HttpConnector(Connector):
             for client in self._clients.values():
                 await client.aclose()
             self._clients.clear()
+            self._client_last_used.clear()
+
+
+async def _close_quietly(key: tuple[str, ...], client: httpx.AsyncClient) -> None:
+    """Close a client taken out of the pool; a close error is logged, not raised.
+
+    The caller already has its own client; a failed close of an old one must
+    not fail the call. The log names the tenant and target ids only.
+    """
+    try:
+        await client.aclose()
+    except Exception as exc:
+        logger.warning(
+            "http_pooled_client_close_failed",
+            tenant_id=key[0],
+            target_id=key[1] if len(key) > 1 else None,
+            error_type=type(exc).__name__,
+        )

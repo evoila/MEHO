@@ -88,7 +88,7 @@ not on the shared `SshConnector`. See
 caller logs in once after their own Vault read, and neither a Sensor run
 by the check runner under a person's `sub` nor a runbook verification
 without a token under that `sub` gets that person's login;
-5-minute idle TTL; one handshake lock per key), the per-command timeout,
+5-minute idle TTL; one handshake lock per key, forgotten when no call uses it; each connect also closes other callers' connections idle past the TTL, except one a command still runs on), the per-command timeout,
 the one-flight-recorder-span-per-command
 seam, the 16 MiB cap on the output of one command (`run_capped`), the
 address check at connect time (it dials only an address it checked,
