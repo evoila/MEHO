@@ -53,6 +53,7 @@ from meho_backplane.mcp.schemas import (
     PROTOCOL_VERSION,
 )
 from meho_backplane.mcp.server import _MAX_REQUEST_BODY_BYTES
+from meho_backplane.mcp.session_binding import issue_session_id
 from meho_backplane.settings import get_settings
 from meho_backplane.version import deployed_version_label
 
@@ -310,14 +311,14 @@ def test_initialize_does_not_overwrite_client_supplied_session_id(
     """A resume / replay attempt that carries an inbound ``Mcp-Session-Id``
     is not overwritten by the server's issuance side.
 
-    Rationale: MEHO holds no session-state to validate against (v0.2
-    has no session registry), so the lenient posture is to accept the
-    client-supplied id (it's already on the contextvar via the
-    earlier ``_bind_mcp_session_id``) and not overwrite it on the
-    response. This preserves the client's correlation key across a
-    re-initialize handshake on the same logical session.
+    Rationale: the client-supplied id was given to this login before
+    (``_bind_mcp_session_id`` refuses any other id and has already put
+    this one on the contextvar), so the server accepts it and does not
+    overwrite it on the response. This preserves the client's
+    correlation key across a re-initialize handshake on the same
+    logical session.
     """
-    client_session = "11111111-2222-3333-4444-555555555555"
+    client_session = str(issue_session_id(_DISPATCH_TEST_OPERATOR))
     response = client.post(
         "/mcp",
         json={

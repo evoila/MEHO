@@ -1406,7 +1406,10 @@ header, next to `Meho-Work-Ref`, on every backplane request.
   token stored by an older `meho` has no id, so the CLI sends no header
   until the next login.
 - The backplane reads the header in the audit middleware
-  (`audit.py`) and binds it for the whole request. It stores the id as
+  (`audit.py`) and binds it for the whole request. It does not read it
+  on `/mcp`, and it ignores a version-8 id, the shape of a signed MCP
+  session id (B-031): the header is not signed, so it must not put rows
+  in the MCP session of another person. It stores the id as
   `audit_log.agent_session_id` on the rows of the request, but only when
   no agent run or MCP session is bound. Such a row also gets
   `payload.session_from_client = true`. That key tells a CLI login
