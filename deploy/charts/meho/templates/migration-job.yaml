@@ -8,6 +8,26 @@ init container of the backplane Deployment instead (templates/deployment.yaml,
 backend/tests/test_chart_migrate_init_container.py compares them.
 */}}
 {{- if not .Values.corePostgres.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "meho.fullname" . }}-migrate-config
+  labels:
+    {{- include "meho.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  # The Job below runs before Helm creates the release objects, so the
+  # ConfigMap <release>-config may not exist yet (first install) or may
+  # still hold the old settings (upgrade). This hook copy has the same data
+  # and comes first (weight -20 before the Job's -10). `helm uninstall`
+  # leaves it, as it leaves the failed Job; `kubectl delete cm
+  # <release>-migrate-config` removes it.
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+{{- include "meho.configData" . }}
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -123,11 +143,12 @@ spec:
           # cannot accidentally pin to an intermediate revision).
           command: ["python", "-m", "meho_backplane.db.migrate"]
           envFrom:
-            # Reuse the backplane's ConfigMap so any Alembic-relevant
-            # env vars (pool sizes, timeouts) stay in lock-step. The
-            # runner ignores the FastAPI-only keys.
+            # The hook copy of the backplane's ConfigMap (same data, see
+            # above), so any Alembic-relevant env vars (pool sizes,
+            # timeouts) stay in lock-step. The runner ignores the
+            # FastAPI-only keys.
             - configMapRef:
-                name: {{ include "meho.fullname" . }}-config
+                name: {{ include "meho.fullname" . }}-migrate-config
           env:
             - name: DATABASE_URL
               valueFrom:

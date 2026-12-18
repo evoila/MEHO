@@ -155,6 +155,28 @@ write_place_values() {
     ok "wrote the answers of this place to $MEHO_PLACE_VALUES"
 }
 
+# mark_settings_configmap: an older chart made the ConfigMap <release>-config
+# (the settings of MEHO) as a Helm hook, and Helm does not count a hook as
+# part of the release. The chart now makes it a normal release object, and
+# Helm refuses to take over an object without the marks of its release. So
+# the ConfigMap gets these marks, and loses the hook marks, before Helm
+# runs; Helm then takes it over. Safe to run twice. When kubectl cannot read
+# the ConfigMap (a new install, or the cluster does not answer), nothing is
+# marked, and Helm stops on its own when an unmarked ConfigMap is there.
+mark_settings_configmap() {
+    local name="$HELM_RELEASE-config"
+    rke2_kubectl -n "$HELM_NAMESPACE" get configmap "$name" -o name >/dev/null || return 0
+    if ! rke2_kubectl -n "$HELM_NAMESPACE" annotate --overwrite configmap "$name" \
+        "meta.helm.sh/release-name=$HELM_RELEASE" \
+        "meta.helm.sh/release-namespace=$HELM_NAMESPACE" \
+        helm.sh/hook- helm.sh/hook-weight- helm.sh/hook-delete-policy- >/dev/null ||
+        ! rke2_kubectl -n "$HELM_NAMESPACE" label --overwrite configmap "$name" \
+            app.kubernetes.io/managed-by=Helm >/dev/null; then
+        fail "The ConfigMap $name could not be marked for Helm, so Helm cannot update the MEHO core. Nothing was changed." \
+            "run the command again. If it fails again, run 'meho-host support-bundle' and send the file to support."
+    fi
+}
+
 # install_core <download dir>: Helm installs the chart, or upgrades it when
 # the release exists, and waits until every pod and Job is done (form-2
 # design, section 5, step 4). Helm's own output is not shown: it names
@@ -163,6 +185,7 @@ write_place_values() {
 install_core() {
     local download_dir=$1
     note "installing the MEHO core. Each part of it may take up to ${HELM_TIMEOUT%m} minutes."
+    mark_settings_configmap
     "$download_dir/$HELM_FILE" upgrade --install "$HELM_RELEASE" "$download_dir/$CHART_FILE" \
         --kubeconfig "${HOST_ROOT}${RKE2_KUBECONFIG}" \
         --namespace "$HELM_NAMESPACE" --create-namespace \

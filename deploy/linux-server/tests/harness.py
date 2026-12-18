@@ -281,6 +281,8 @@ KUBECTL_STUB = textwrap.dedent("""\
       *"get secret meho-core-vault-unseal "*)
         cat "$MEHO_FAKE/kube_secret_unseal"
         exit "$(cat "$MEHO_FAKE/kube_secret_unseal_rc")" ;;
+      *"get configmap meho-config "*) exit "$(cat "$MEHO_FAKE/kube_configmap_rc")" ;;
+      *" annotate "*|*" label "*) exit "$(cat "$MEHO_FAKE/kube_mark_rc")" ;;
       *"get secret meho-core-tls "*)
         cat "$MEHO_FAKE/kube_secret_tls"
         exit "$(cat "$MEHO_FAKE/kube_secret_tls_rc")" ;;
@@ -367,6 +369,8 @@ DEFAULT_ANSWERS = {
     "kube_secret_first_login_rc": "0",
     "kube_secret_unseal": f"{UNSEAL_KEY}\n",
     "kube_secret_unseal_rc": "0",
+    "kube_configmap_rc": "1",
+    "kube_mark_rc": "0",
     "kube_secret_tls": CONSOLE_CA,
     "kube_secret_tls_rc": "0",
     "rke2_installer_rc": "0",

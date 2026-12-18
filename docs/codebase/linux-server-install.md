@@ -249,6 +249,15 @@ can be read, the rule is written without the `/32` entries, and a
 `[WARN]` line says that the ports of this machine are not closed to MEHO.
 The decision and the lab test are on #6612.
 
+Before Helm runs, `install_core` marks an existing ConfigMap `meho-config`
+for the release (`mark_settings_configmap`). An older chart made it as a
+Helm hook, without the release marks, and Helm refuses to take over such
+an object. The step sets the two `meta.helm.sh/release-*` annotations and
+the `app.kubernetes.io/managed-by=Helm` label, and removes the hook
+annotations. On a new install kubectl finds no ConfigMap and the step does
+nothing. When the marks cannot be set, the script stops with one `[FAIL]`
+line before Helm runs.
+
 `install_core` runs the download's Helm:
 
 ```text
