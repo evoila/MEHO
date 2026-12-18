@@ -43,6 +43,7 @@ from meho_backplane.db.models import Target
 from tests._hard_to_undo_helpers import add_connector, register_op, seed_target
 from tests._oidc_jwt_helpers import mint_token
 from tests._policy_doors_helpers import doors_env, seed_tenant
+from tests._probe_waits import make_the_probe_wait
 from tests._shared_role_check_logins import Login, rest
 from tests.approval_table import register_all_descriptors
 from tests.test_api_v1_connectors_group_attributes import (
@@ -214,6 +215,8 @@ def system() -> uuid.UUID:
     register_connector_v2(
         product=_PROBED_PRODUCT, version="2.0", impl_id="probed-rest", cls=_ProbedConnector
     )
+    # The approve checks below need a probe that waits, as an admin can make it.
+    asyncio.run(make_the_probe_wait())
     return asyncio.run(seed_target("the-system", product=_PROBED_PRODUCT, version=""))
 
 

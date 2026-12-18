@@ -74,7 +74,7 @@ from meho_backplane.connectors.targets.ops import (
     TARGETS_REGISTRY_CONNECTOR_ID,
 )
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.op_classes import declare_safe_writes
+from meho_backplane.op_classes import declare_op_classes, declare_safe_writes
 from meho_backplane.operations.secondary_target_policy import (
     SecondaryTargetWrite,
     secondary_target_refusal,
@@ -459,5 +459,7 @@ async def register_targets_probe_operation(
 
 # The dispatcher finds the target that ``name`` names before its policy check.
 register_target_param(TARGETS_PROBE_OP_ID, "name", ids_only=False)
-# It stores what it found: a health check or a satellite runner never runs it as a read.
+# It stores what it found: its class is ``write`` (for the audit row and the
+# feed), and a health check or a satellite runner never runs it as a read.
+declare_op_classes(write=(TARGETS_PROBE_OP_ID,))
 declare_safe_writes((TARGETS_PROBE_OP_ID,))

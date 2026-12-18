@@ -1138,7 +1138,8 @@ params={"name": "<target-name>"})`. So a target the agent registered with
   approval on; registration never lowers a stored level, so the first start
   of a newer release sets that one stored row to `safe`
   (`operations/targets_probe_upgrade.py`, only when the row holds exactly
-  the values 0.50 wrote and is turned on). It is also declared a safe write
+  the values 0.50 wrote and is turned on). Its class is `write` (for the
+  audit row and the feed), and it is declared a safe write
   (`declare_safe_writes`): a health check never runs it, a satellite runner
   never takes it as a read, and the role check counts a Reader's call as a
   change. The handler refuses a Reader too.
