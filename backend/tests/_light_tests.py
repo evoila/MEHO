@@ -102,6 +102,7 @@ LIGHT_TESTS: tuple[str, ...] = (
     "tests/test_ci_runner_site_extra_shards.py",
     "tests/test_ci_second_runner_site.py",
     "tests/test_ci_security_weekly_issue.py",
+    "tests/test_ci_semgrep_scan_limits.py",
     "tests/test_ci_spec_shelf_lists.py",
     "tests/test_ci_third_runner_site.py",
     "tests/test_ci_upgrade_release_lookup.py",
