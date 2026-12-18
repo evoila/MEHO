@@ -4389,9 +4389,9 @@ of your shell history.</p>
 <ul>
 <li>sets Traefik as the way in, on HTTPS only (port 80 answers 404);</li>
 <li>turns on the web console;</li>
-<li>turns on the network rules of the built-in OpenBao and Keycloak. They
-  are off by default. Without them, every pod in the cluster can reach
-  OpenBao and Keycloak.</li>
+<li>lets Traefik, in the namespace <code>traefik</code>, reach MEHO and the Keycloak
+  login page. The built-in OpenBao and Keycloak have their own network
+  rules, on by default: no other pod in the cluster reaches them.</li>
 </ul>
 <p>It expects Traefik in the namespace <code>traefik</code>. If yours is in another
 namespace, change <code>traefik</code> in the file.</p>

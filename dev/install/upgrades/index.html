@@ -5464,6 +5464,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.51.2</strong></td>
+<td>The network rules of the built-in OpenBao and the built-in Keycloak are now on by default (<code>coreVault.networkPolicy.enabled</code> and <code>coreKeycloak.networkPolicy.enabled</code>). Only MEHO's own pods reach OpenBao on port 8200. Only MEHO's own pods and the namespace in <code>networkPolicy.ingressControllerNamespace</code> reach Keycloak on port 8080, and no pod reaches Keycloak's port 9000. Each rule needs a network plugin that enforces network rules.</td>
+<td>Check that <code>networkPolicy.ingressControllerNamespace</code> names the namespace of your ingress controller, or browser and CLI logins stop with 504. If your ingress controller does not run in one namespace (for example OpenShift's router on the host network), set <code>coreKeycloak.networkPolicy.enabled: false</code> or list it in <code>coreKeycloak.networkPolicy.extraFrom</code>. If another pod of yours calls OpenBao or Keycloak, list it in <code>coreVault.networkPolicy.extraFrom</code> or <code>coreKeycloak.networkPolicy.extraFrom</code>.</td>
+</tr>
+<tr>
+<td><strong>v0.51.2</strong></td>
 <td>Install form 2 (the Linux server) has a new command: <code>sudo meho-host keycloak-console on</code>. It opens the Keycloak admin console on the MEHO address. There you add people, connect an AD or LDAP directory and put people in their groups. The command also writes the login of the console admin to <code>/var/lib/meho/console-admin-password</code>, for root only. <code>sudo meho-host keycloak-console off</code> closes the console and deletes that file. <code>sudo meho-host check</code> shows a warning while the console is open. An update writes the key <code>keycloak_console</code> to <code>/etc/meho/install.json</code> and <code>coreKeycloak.ingress.exposeAdmin</code> to <code>/etc/meho/values-place.yaml</code>. It keeps the console open or closed, as it was. The first update with this version keeps it closed. See https://evoila.github.io/meho/latest/install/form-2-linux-server/#add-more-people.</td>
 <td>None.</td>
 </tr>
