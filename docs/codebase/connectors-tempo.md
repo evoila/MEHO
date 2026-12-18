@@ -90,6 +90,13 @@ Ops and their endpoints:
 | `tempo.metrics_query_range` | `GET /api/metrics/query_range` | `tempo-metrics` |
 | `tempo.get` | GET passthrough under `/api` | `tempo-search` |
 
+A `tempo.search` answer gets `complete`: `false` when it holds `limit` traces
+(20 when the call sets none) or when Tempo did not run all its search jobs
+(`metrics.completedJobs` below `metrics.totalJobs`); then more traces may
+match. Tempo leaves an empty `traces` list out but always sends `metrics`, so an
+answer with no `metrics` object (an empty body too), or with `traces` that is
+not a list, raises `TempoAnswerError`.
+
 The v2 tags/tag-values endpoints are used deliberately (the consumer's request):
 scoped tag names and typed tag values. `tempo.metrics_query_range` requires the
 target's metrics-generator local-blocks processor; it errors on a Tempo without

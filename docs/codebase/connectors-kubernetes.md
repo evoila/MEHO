@@ -537,7 +537,10 @@ The check runs at two points:
   (`load_kubernetes_credential`, the default, and the legacy-injectable
   `load_kubeconfig_from_vault`), right after `parse_kubeconfig_yaml`. A bad
   secret fails at credential load. `parse_kubeconfig_yaml` itself stays a
-  pure parse.
+  pure parse. When the YAML does not parse, its error names only the line
+  and column (`yaml_error_place`) and is not chained to the YAML error: the
+  YAML error text quotes the bad line, which can hold a token. The WCP
+  `kube_config` parse in `wcp.py` does the same.
 - **At every load into the library.** Two helpers in the same module are
   the only code in `backend/src` that hands a kubeconfig mapping to
   `kubernetes_asyncio`: `load_passive_kubeconfig(config, configuration)`
@@ -1442,7 +1445,10 @@ omit some knobs of the full base:
 - `k8s.event.list` keeps `field_selector` + `limit` but omits
   `continue_token` -- the handler's client-side recency-sort +
   truncation contract supersedes server-side paging; the omission is
-  documented in `K8S_EVENT_LIST_PAGINATION_HINT`.
+  documented in `K8S_EVENT_LIST_PAGINATION_HINT`. The answer carries
+  `complete`: `false` when more than `MAX_EVENT_LIMIT` (500) events match:
+  the server keeps the rest behind a continue token, and the newest events
+  may be among them.
 - `k8s.service.list`, `k8s.ingress.list`, `k8s.configmap.list`,
   `k8s.secret.list` omit `field_selector` + `limit` + `continue_token` -- these resources
   are typically O(10) per namespace and the

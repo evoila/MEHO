@@ -167,6 +167,38 @@ class KeycloakOp:
 # ---------------------------------------------------------------------------
 
 
+#: Rows a paged list op returns when the call sets no ``max``: Keycloak's
+#: own page size for users and members.
+_DEFAULT_MAX = 100
+
+
+async def _capped_rows(
+    self: KeycloakConnector,
+    target: KeycloakTargetLike,
+    path: str,
+    *,
+    operator: Operator,
+    query: dict[str, Any],
+    max_results: Any,
+    default_max: int | None,
+) -> dict[str, Any]:
+    """Read at most ``max`` rows and say whether they are all of them.
+
+    Asks Keycloak for one row more than the cap: a list with that extra
+    row has more rows than returned, so ``complete`` is ``False``. With no
+    ``max`` from the call, *default_max* is the cap; ``None`` means the
+    endpoint returns every row when no ``max`` is sent. Returns
+    ``{rows, total, complete}`` with every row scrubbed.
+    """
+    cap = max_results if type(max_results) is int and max_results > 0 else default_max
+    if cap is not None:
+        query = {**query, "max": cap + 1}
+    rows = await self._get_admin_list(target, path, operator=operator, params=query or None)
+    complete = cap is None or len(rows) <= cap
+    scrubbed = [redact_secret_fields(row) for row in rows[:cap]]
+    return {"rows": scrubbed, "total": len(scrubbed), "complete": complete}
+
+
 async def keycloak_realm_get(
     self: KeycloakConnector,
     operator: Operator,
@@ -200,7 +232,7 @@ async def keycloak_client_list(
 
     Op-id: ``keycloak.client.list``. Optional ``client_id`` param maps to
     Keycloak's ``?clientId=`` exact-match filter; ``max`` caps the result
-    count. Returns ``{rows, total}``; confidential-client secrets are
+    count. Returns ``{rows, total, complete}``; confidential-client secrets are
     scrubbed from every row.
     """
     realms = resolve_realm_config(target)
@@ -208,17 +240,15 @@ async def keycloak_client_list(
     client_id = params.get("client_id")
     if isinstance(client_id, str) and client_id:
         query["clientId"] = client_id
-    max_results = params.get("max")
-    if isinstance(max_results, int):
-        query["max"] = max_results
-    rows = await self._get_admin_list(
+    return await _capped_rows(
+        self,
         target,
         fill_path(_CLIENTS_PATH, {"realm": realms.managed_realm}),
         operator=operator,
-        params=query or None,
+        query=query,
+        max_results=params.get("max"),
+        default_max=None,
     )
-    scrubbed = [redact_secret_fields(row) for row in rows]
-    return {"rows": scrubbed, "total": len(scrubbed)}
 
 
 async def keycloak_client_get(
@@ -280,7 +310,7 @@ async def keycloak_user_list(
 
     Op-id: ``keycloak.user.list``. Optional ``username`` maps to
     Keycloak's ``?username=`` filter; ``max`` caps the result count.
-    Returns ``{rows, total}``. User credential material
+    Returns ``{rows, total, complete}``. User credential material
     (``UserRepresentation.credentials``) is scrubbed from every row — the
     op never surfaces credentials.
     """
@@ -289,17 +319,15 @@ async def keycloak_user_list(
     username = params.get("username")
     if isinstance(username, str) and username:
         query["username"] = username
-    max_results = params.get("max")
-    if isinstance(max_results, int):
-        query["max"] = max_results
-    rows = await self._get_admin_list(
+    return await _capped_rows(
+        self,
         target,
         fill_path(_USERS_PATH, {"realm": realms.managed_realm}),
         operator=operator,
-        params=query or None,
+        query=query,
+        max_results=params.get("max"),
+        default_max=_DEFAULT_MAX,
     )
-    scrubbed = [redact_secret_fields(row) for row in rows]
-    return {"rows": scrubbed, "total": len(scrubbed)}
 
 
 async def keycloak_role_mapping_get(
@@ -369,22 +397,24 @@ async def keycloak_role_users(
     Op-id: ``keycloak.role.users``. ``name`` is the realm role's **name**
     (from ``keycloak.role.list``), not a UUID — Keycloak keys this endpoint
     on the role name, so the segment is only ``quote_segment``-encoded (no
-    UUID-pattern gate). Returns ``{rows, total}``; each row is a
+    UUID-pattern gate). Returns ``{rows, total, complete}``; each row is a
     :class:`UserRepresentation` with its ``credentials`` scrubbed — the
     same discipline ``keycloak.user.list`` applies, non-optional for any op
     returning ``UserRepresentation`` rows. Keycloak sorts the members by
-    username and returns its default first page (100 users); a very large
-    role is capped at that page.
+    username; the op returns the first 100 and ``complete`` is ``False``
+    when the role has more.
     """
     realms = resolve_realm_config(target)
     role_name = str(params["name"])
-    rows = await self._get_admin_list(
+    return await _capped_rows(
+        self,
         target,
         fill_path(_ROLE_USERS_PATH, {"realm": realms.managed_realm, "role-name": role_name}),
         operator=operator,
+        query={},
+        max_results=None,
+        default_max=_DEFAULT_MAX,
     )
-    scrubbed = [redact_secret_fields(row) for row in rows]
-    return {"rows": scrubbed, "total": len(scrubbed)}
 
 
 async def keycloak_group_list(
@@ -403,7 +433,7 @@ async def keycloak_group_list(
     ``attributes`` — pass ``brief=false`` to include them
     (``?briefRepresentation=false``), which is what an identity-bootstrap
     flow needs to verify the ``tenant_id`` / ``tenant_role`` attributes a
-    role group carries. Returns ``{rows, total}``; the scrubber runs over
+    role group carries. Returns ``{rows, total, complete}``; the scrubber runs over
     every row for defence-in-depth consistency with the sibling read ops
     (a group representation carries no credential material).
     """
@@ -413,9 +443,6 @@ async def keycloak_group_list(
     search = params.get("search")
     if isinstance(search, str) and search:
         query["search"] = search
-    max_results = params.get("max")
-    if isinstance(max_results, int):
-        query["max"] = max_results
     # Keycloak defaults briefRepresentation=true for the group list (attributes
     # omitted); only send the flag when the caller opts into the full body.
     if params.get("brief") is False:
@@ -427,9 +454,17 @@ async def keycloak_group_list(
         )
     else:
         path = fill_path(_GROUPS_PATH, {"realm": realms.managed_realm})
-    rows = await self._get_admin_list(target, path, operator=operator, params=query or None)
-    scrubbed = [redact_secret_fields(row) for row in rows]
-    return {"rows": scrubbed, "total": len(scrubbed)}
+    # Keycloak pages sub-groups at its own default size when no max is sent,
+    # so a max always goes.
+    return await _capped_rows(
+        self,
+        target,
+        path,
+        operator=operator,
+        query=query,
+        max_results=params.get("max"),
+        default_max=_DEFAULT_MAX,
+    )
 
 
 async def keycloak_group_member_list(
@@ -442,26 +477,23 @@ async def keycloak_group_member_list(
 
     Op-id: ``keycloak.group.member.list``. ``id`` is the group's internal
     UUID (from ``keycloak.group.list``). Optional ``max`` caps the result
-    count. Returns ``{rows, total}``; each row is a UserRepresentation with
+    count. Returns ``{rows, total, complete}``; each row is a UserRepresentation with
     its ``credentials`` scrubbed — the same discipline ``keycloak.user.list``
     applies, non-optional for any op returning UserRepresentation rows.
-    Keycloak returns the members in its default first page (100 users); a
-    very large group is capped at that page.
+    With no ``max`` the op returns the first 100 members; ``complete`` is
+    ``False`` when the group has more.
     """
     realms = resolve_realm_config(target)
     group_uuid = str(params["id"])
-    query: dict[str, Any] = {}
-    max_results = params.get("max")
-    if isinstance(max_results, int):
-        query["max"] = max_results
-    rows = await self._get_admin_list(
+    return await _capped_rows(
+        self,
         target,
         fill_path(_GROUP_MEMBERS_PATH, {"realm": realms.managed_realm, "group-id": group_uuid}),
         operator=operator,
-        params=query or None,
+        query={},
+        max_results=params.get("max"),
+        default_max=_DEFAULT_MAX,
     )
-    scrubbed = [redact_secret_fields(row) for row in rows]
-    return {"rows": scrubbed, "total": len(scrubbed)}
 
 
 # ---------------------------------------------------------------------------
@@ -569,6 +601,10 @@ _ROWS_SCHEMA: dict[str, Any] = {
     "properties": {
         "rows": {"type": "array", "items": {"type": "object"}},
         "total": {"type": "integer"},
+        "complete": {
+            "type": "boolean",
+            "description": "False when the list has more rows than returned (see 'max').",
+        },
     },
     "required": ["rows", "total"],
     "additionalProperties": True,
@@ -618,7 +654,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
         summary="List Keycloak clients in the managed realm (secrets redacted).",
         description=(
             "GETs ``/admin/realms/{realm}/clients`` and returns the "
-            "clients as ``{rows, total}``. Optional ``client_id`` maps to "
+            "clients as ``{rows, total, complete}``. Optional ``client_id`` maps to "
             "Keycloak's ``?clientId=`` exact-match filter; ``max`` caps the "
             "result count. Each row is a ClientRepresentation with its "
             "``secret`` redacted. Use ``keycloak.client.get`` for one "
@@ -652,7 +688,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
             },
             "output_shape": (
                 "``{rows: [{<ClientRepresentation, secret redacted>}], "
-                "total: N}``. Each row's ``id`` is the internal UUID for "
+                "total: N, complete}``. Each row's ``id`` is the internal UUID for "
                 "``keycloak.client.get``."
             ),
         },
@@ -766,7 +802,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
         summary="List Keycloak users in the managed realm (no credentials).",
         description=(
             "GETs ``/admin/realms/{realm}/users`` and returns the users as "
-            "``{rows, total}``. Optional ``username`` maps to Keycloak's "
+            "``{rows, total, complete}``. Optional ``username`` maps to Keycloak's "
             "``?username=`` filter; ``max`` caps the result count. Each row "
             "is a UserRepresentation with its ``credentials`` redacted — "
             "the op never surfaces credential material. Use "
@@ -800,7 +836,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
             },
             "output_shape": (
                 "``{rows: [{<UserRepresentation, credentials redacted>}], "
-                "total: N}``. Each row's ``id`` is the internal UUID for "
+                "total: N, complete}``. Each row's ``id`` is the internal UUID for "
                 "``keycloak.role_mapping.get``."
             ),
         },
@@ -908,7 +944,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
             "GETs ``/admin/realms/{realm}/roles/{role-name}/users`` where "
             "``name`` is the realm role's **name** (from "
             "``keycloak.role.list`` — NOT a UUID) and returns the users "
-            "holding that role as ``{rows, total}``. Each row is a "
+            "holding that role as ``{rows, total, complete}``. Each row is a "
             "UserRepresentation with its ``credentials`` redacted — the op "
             "never surfaces credential material. Keycloak sorts by username "
             "and returns its default first page (100 users); a very large "
@@ -937,7 +973,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
             },
             "output_shape": (
                 "``{rows: [{<UserRepresentation, credentials redacted>}], "
-                "total: N}`` — the realm-role members."
+                "total: N, complete}`` — the realm-role members."
             ),
         },
         effect="read",
@@ -957,7 +993,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
         description=(
             "GETs ``/admin/realms/{realm}/groups`` (top-level groups) or — "
             "when ``parent_id`` is set — ``.../groups/{group-id}/children`` "
-            "(that group's direct children), returning ``{rows, total}``. "
+            "(that group's direct children), returning ``{rows, total, complete}``. "
             "Optional ``search`` maps to Keycloak's ``?search=`` substring "
             "filter; ``max`` caps the count. Keycloak's default projection is "
             "brief and omits group ``attributes`` — pass ``brief=false`` to "
@@ -1003,7 +1039,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 "brief": "Pass false to include the tenant_id / tenant_role attributes.",
             },
             "output_shape": (
-                "``{rows: [{<GroupRepresentation>}], total: N}``. Each row's "
+                "``{rows: [{<GroupRepresentation>}], total: N, complete}``. Each row's "
                 "``id`` is the internal UUID for the membership ops; with "
                 "``brief=false`` each row carries ``attributes``."
             ),
@@ -1026,7 +1062,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
             "GETs ``/admin/realms/{realm}/groups/{group-id}/members`` where "
             "``id`` is the group's internal UUID (from "
             "``keycloak.group.list``) and returns the member users as "
-            "``{rows, total}``. Each row is a UserRepresentation with its "
+            "``{rows, total, complete}``. Each row is a UserRepresentation with its "
             "``credentials`` redacted — the op never surfaces credential "
             "material. ``max`` caps the count; Keycloak returns its default "
             "first page (100 users) otherwise. Dispatches via the admin-auth "
@@ -1060,7 +1096,7 @@ READ_OPS: tuple[KeycloakOp, ...] = (
             },
             "output_shape": (
                 "``{rows: [{<UserRepresentation, credentials redacted>}], "
-                "total: N}`` — the group's members."
+                "total: N, complete}`` — the group's members."
             ),
         },
         effect="read",

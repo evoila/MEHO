@@ -83,8 +83,9 @@ from meho_backplane.connectors.schemas import (
     ProbeResult,
 )
 from meho_backplane.connectors.target_form import CredentialField, CredentialWay, TargetField
+from meho_backplane.own_message import ConnectorOwnMessage
 
-__all__ = ["LokiConnector", "LokiTenantRequiredError"]
+__all__ = ["LokiAnswerError", "LokiConnector", "LokiTenantRequiredError"]
 
 _log = structlog.get_logger(__name__)
 
@@ -96,6 +97,38 @@ _BUILDINFO_PATH = "/loki/api/v1/status/buildinfo"
 _READY_PATH = "/ready"
 _LABELS_PATH = "/loki/api/v1/labels"
 _TENANT_HEADER = "X-Scope-OrgID"
+#: Loki's own cap on log lines when the call sets no ``limit``.
+_DEFAULT_LINE_LIMIT = 100
+
+
+class LokiAnswerError(ConnectorOwnMessage, RuntimeError):
+    """A Loki query answer does not have the shape the Loki API documents."""
+
+
+def _mark_log_lines_complete(payload: dict[str, Any], limit: Any) -> dict[str, Any]:
+    """Add ``complete`` to a log-line answer: ``False`` when it holds ``limit`` lines.
+
+    Loki stops at ``limit`` log lines (100 when the call sets none) and does
+    not say whether more lines match. An answer with that many lines is
+    marked ``complete: False``, so a caller does not read it as all lines.
+    A metric answer (``vector`` / ``matrix``) is not cut by ``limit`` and is
+    returned unchanged. An answer with no ``data.resultType`` (an empty
+    body too) or a log-line answer with a wrong shape raises
+    :class:`LokiAnswerError` instead of passing as an empty or partial list.
+    """
+    data = payload.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("resultType"), str):
+        raise LokiAnswerError("the Loki answer has no data.resultType")
+    if data["resultType"] != "streams":
+        return payload
+    streams = data.get("result")
+    if not isinstance(streams, list) or not all(
+        isinstance(stream, dict) and isinstance(stream.get("values"), list) for stream in streams
+    ):
+        raise LokiAnswerError("the Loki answer has no list of log lines in data.result")
+    lines = sum(len(stream["values"]) for stream in streams)
+    cap = limit if isinstance(limit, int) and not isinstance(limit, bool) else _DEFAULT_LINE_LIMIT
+    return {**payload, "complete": lines < cap}
 
 
 class LokiTenantRequiredError(RuntimeError):
@@ -274,9 +307,10 @@ class LokiConnector(HttpConnector):
     ) -> dict[str, Any]:
         """``loki.query`` -- ``GET /loki/api/v1/query`` (LogQL instant query)."""
         query = {"query": params["query"], **self._forward(params, ("time", "limit", "direction"))}
-        return await self._loki_get(
+        payload = await self._loki_get(
             operator, target, "/loki/api/v1/query", params=query, tenant=params.get("tenant")
         )
+        return _mark_log_lines_complete(payload, params.get("limit"))
 
     async def query_range(
         self, operator: Operator, target: Target, params: dict[str, Any]
@@ -288,9 +322,10 @@ class LokiConnector(HttpConnector):
                 params, ("start", "end", "since", "step", "interval", "limit", "direction")
             ),
         }
-        return await self._loki_get(
+        payload = await self._loki_get(
             operator, target, "/loki/api/v1/query_range", params=query, tenant=params.get("tenant")
         )
+        return _mark_log_lines_complete(payload, params.get("limit"))
 
     async def labels(
         self, operator: Operator, target: Target, params: dict[str, Any]

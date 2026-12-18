@@ -56,6 +56,7 @@ from typing import Any, Final, Literal
 
 from meho_backplane.operations._validate import params_problem, register_params_check
 from meho_backplane.operations.attribute_rules import Credential
+from meho_backplane.own_message import ConnectorOwnMessage
 
 __all__ = [
     "API_BASE",
@@ -65,6 +66,7 @@ __all__ = [
     "READ_METHODS",
     "STATE_CHANGING_READS",
     "WRITE_METHODS",
+    "ProxmoxAnswerError",
     "ProxmoxMethodError",
     "ProxmoxOp",
     "ProxmoxPathError",
@@ -73,6 +75,7 @@ __all__ = [
     "state_changing_read",
     "validate_api_path",
     "validate_method",
+    "validate_path_segment",
 ]
 
 #: The constant Proxmox REST base every op path is mounted under. Prepended
@@ -117,6 +120,10 @@ class ProxmoxPathError(ValueError):
     """
 
 
+class ProxmoxAnswerError(ConnectorOwnMessage, RuntimeError):
+    """A Proxmox answer does not have the shape the Proxmox API documents."""
+
+
 class ProxmoxMethodError(ValueError):
     """Raised by :func:`validate_method` when a verb is outside the op's set.
 
@@ -155,6 +162,17 @@ def validate_api_path(path: str) -> str:
             f"digits, and '._@:/-'); got {path!r}"
         )
     return path
+
+
+def validate_path_segment(value: str) -> str:
+    """Return *value* when it is a safe single path part, else raise.
+
+    The checks of :func:`validate_api_path`, no ``/`` and not ``.``: a
+    ``node`` or ``upid`` like that would move the read to another API path.
+    """
+    if "/" in value or value == ".":
+        raise ProxmoxPathError("proxmox path value must be one path part (no '/', not '.')")
+    return validate_api_path(value)
 
 
 def validate_method(method: str, allowed: frozenset[str]) -> str:

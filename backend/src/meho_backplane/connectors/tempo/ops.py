@@ -290,8 +290,10 @@ _SEARCH = TempoOp(
         "output_shape": (
             "{traces:[{traceID, rootServiceName, rootTraceName, "
             "startTimeUnixNano, durationMs, spanSets:[...]}], metrics:{...}}. "
-            "Take traceID from a hit and pass it to tempo.trace. Page by "
-            "lowering 'limit' or advancing 'end' back in time."
+            "Take traceID from a hit and pass it to tempo.trace. 'complete' is "
+            "false when the answer holds 'limit' traces (20 by default) or "
+            "Tempo did not run all search jobs, so more traces may match. Page "
+            "by raising 'limit' or moving 'end' back in time."
         ),
     },
 )

@@ -96,6 +96,7 @@ __all__ = [
     "load_kubeconfig_from_vault",
     "load_kubernetes_credential",
     "parse_kubeconfig_yaml",
+    "yaml_error_place",
 ]
 
 
@@ -238,10 +239,21 @@ def parse_kubeconfig_yaml(kubeconfig_text: str) -> dict[str, Any]:
     try:
         parsed = yaml.safe_load(kubeconfig_text)
     except yaml.YAMLError as exc:
-        raise ValueError(f"kubeconfig YAML failed to parse: {exc}") from exc
+        # The YAML error text quotes the bad line, which can hold a token:
+        # only the line and column go into the message, and the error is
+        # not chained, so no log or traceback shows the text either.
+        raise ValueError(f"kubeconfig YAML failed to parse{yaml_error_place(exc)}") from None
     if not isinstance(parsed, dict):
         raise ValueError(f"kubeconfig YAML must parse to a mapping, got {type(parsed).__name__}")
     return parsed
+
+
+def yaml_error_place(exc: yaml.YAMLError) -> str:
+    """Return ``" at line L, column C"`` for *exc*, or ``""``; never the YAML text."""
+    mark = getattr(exc, "problem_mark", None)
+    if mark is None:
+        return ""
+    return f" at line {mark.line + 1}, column {mark.column + 1}"
 
 
 def _extract_kubeconfig_text(

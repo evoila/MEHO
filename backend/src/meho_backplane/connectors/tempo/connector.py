@@ -84,8 +84,9 @@ from meho_backplane.connectors.schemas import (
 from meho_backplane.connectors.target_form import CredentialField, CredentialWay, TargetField
 from meho_backplane.connectors.tempo.ops import TEMPO_OPS, TEMPO_WHEN_TO_USE_BY_GROUP
 from meho_backplane.connectors.tempo.read_only import assert_tempo_read_only
+from meho_backplane.own_message import ConnectorOwnMessage
 
-__all__ = ["TempoConnector", "TempoTenantRequiredError"]
+__all__ = ["TempoAnswerError", "TempoConnector", "TempoTenantRequiredError"]
 
 _log = structlog.get_logger(__name__)
 
@@ -97,6 +98,36 @@ _BUILDINFO_PATH = "/api/status/buildinfo"
 _READY_PATH = "/ready"
 _ECHO_PATH = "/api/echo"
 _TENANT_HEADER = "X-Scope-OrgID"
+#: Tempo's own cap on search hits when the call sets no ``limit``.
+_DEFAULT_SEARCH_LIMIT = 20
+
+
+class TempoAnswerError(ConnectorOwnMessage, RuntimeError):
+    """A Tempo search answer does not have the shape the Tempo API documents."""
+
+
+def _mark_search_complete(payload: dict[str, Any], limit: Any) -> dict[str, Any]:
+    """Add ``complete`` to a search answer: ``False`` when more traces may match.
+
+    Tempo stops at ``limit`` traces (20 when the call sets none) and does
+    not say whether more match. It may also stop before all search jobs
+    ran (``metrics.completedJobs`` below ``metrics.totalJobs``). Either case
+    marks the answer ``complete: False``, so a caller does not read it as
+    all traces. Tempo leaves an empty ``traces`` list out, but always sends
+    ``metrics``; an answer with no ``metrics`` object (an empty body too) or
+    with ``traces`` that is not a list raises :class:`TempoAnswerError`.
+    """
+    metrics = payload.get("metrics")
+    traces = payload.get("traces")
+    if traces is None:
+        traces = []
+    if not isinstance(metrics, dict) or not isinstance(traces, list):
+        raise TempoAnswerError("the Tempo search answer has no metrics object or traces list")
+    cap = limit if isinstance(limit, int) and not isinstance(limit, bool) else _DEFAULT_SEARCH_LIMIT
+    completed = metrics.get("completedJobs")
+    total = metrics.get("totalJobs")
+    all_jobs_ran = not (isinstance(completed, int) and isinstance(total, int) and completed < total)
+    return {**payload, "complete": len(traces) < cap and all_jobs_ran}
 
 
 class TempoTenantRequiredError(RuntimeError):
@@ -274,9 +305,10 @@ class TempoConnector(HttpConnector):
         query = self._forward(
             params, ("q", "tags", "minDuration", "maxDuration", "start", "end", "limit", "spss")
         )
-        return await self._tempo_get(
+        payload = await self._tempo_get(
             operator, target, "/api/search", params=query or None, tenant=params.get("tenant")
         )
+        return _mark_search_complete(payload, params.get("limit"))
 
     async def trace(
         self, operator: Operator, target: Target, params: dict[str, Any]

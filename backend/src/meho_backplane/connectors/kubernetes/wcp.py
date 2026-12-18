@@ -90,6 +90,7 @@ from kubernetes_asyncio.client.configuration import Configuration
 
 from meho_backplane.connectors._shared.dial_guard import screen_dial_addresses
 from meho_backplane.connectors._shared.pinned_transport import build_pinned_async_transport
+from meho_backplane.connectors.kubernetes.kubeconfig import yaml_error_place
 from meho_backplane.connectors.kubernetes.kubeconfig_schema import load_passive_kubeconfig
 
 __all__ = [
@@ -342,7 +343,9 @@ def _coerce_kube_config(raw: object) -> dict[str, Any] | None:
         try:
             parsed = yaml.safe_load(raw)
         except yaml.YAMLError as exc:
-            raise WcpLoginError(f"/wcp/login kube_config failed to parse as YAML: {exc}") from exc
+            raise WcpLoginError(
+                f"/wcp/login kube_config failed to parse as YAML{yaml_error_place(exc)}"
+            ) from None
         if isinstance(parsed, dict):
             return parsed
     raise WcpLoginError(

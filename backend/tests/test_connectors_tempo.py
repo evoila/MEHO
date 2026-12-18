@@ -282,7 +282,8 @@ class _RecordingTempo(TempoConnector):
     ) -> dict[str, Any]:
         del operator, target, params, tenant
         self.paths.append(path)
-        return {}
+        # The smallest answer every curated op accepts.
+        return {"metrics": {}}
 
 
 def _minimal_params(parameter_schema: dict[str, Any]) -> dict[str, Any]:
@@ -440,7 +441,9 @@ async def test_each_read_op_dispatches_live_and_returns_payload(
         )
 
     assert result.status == "ok", result.error
-    assert result.result == payload
+    # A short list answer gets ``complete: True`` on top of the vendor body.
+    expected = {**payload, "complete": True} if op_id == "tempo.search" else payload
+    assert result.result == expected
     assert route.called and route.call_count == 1
     # Unauthenticated target: no Authorization header on the wire.
     assert route.calls[0].request.headers.get("authorization") is None

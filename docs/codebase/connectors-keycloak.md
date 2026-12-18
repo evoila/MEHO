@@ -276,7 +276,12 @@ See [connector-target-form.md](connector-target-form.md).
   409 id-resolution and the group write ops' name resolution.
 - `_user_in_group(target, realm, user_id, group_id, *, operator)` — reads
   the user's group membership so the membership writes report an idempotent
-  `unchanged` result without re-issuing the mutation.
+  `unchanged` result without re-issuing the mutation. It reads every page
+  (100 groups each), so a group past the first page still counts and a
+  remove is never skipped while the user is a member. Over 50 pages, or when
+  Keycloak sends the same page twice, it raises instead of guessing.
+- `_get_admin_list` raises `ValueError` when the answer is not a JSON array,
+  so a list MEHO could not read never passes as an empty one.
 
 ## Read ops (G3.13-T2, extended by #2843 + #3280)
 
@@ -291,19 +296,19 @@ realm is the target's `managed_realm` (no per-op realm param):
 | op_id | Admin REST API | returns |
 |---|---|---|
 | `keycloak.realm.get` | `GET /admin/realms/{realm}` | realm config |
-| `keycloak.client.list` | `GET .../clients` (`?clientId=`/`?max=`) | `{rows, total}` |
+| `keycloak.client.list` | `GET .../clients` (`?clientId=`/`?max=`) | `{rows, total, complete}` |
 | `keycloak.client.get` | `GET .../clients/{id}` | one client (flows, redirect URIs, mappers) |
 | `keycloak.client_scope.list` | `GET .../client-scopes` | `{rows, total}` |
-| `keycloak.user.list` | `GET .../users` (`?username=`/`?max=`) | `{rows, total}`, no credentials |
+| `keycloak.user.list` | `GET .../users` (`?username=`/`?max=`) | `{rows, total, complete}`, no credentials |
 | `keycloak.user.get` | `GET .../users/{user-id}` and `.../credentials` | one user's state, credential type and date only |
 | `keycloak.user.sessions` | `GET .../users/{user-id}/sessions` | `{count, sessions}`, no session id, no token |
 | `keycloak.user.lock_status` | `GET .../attack-detection/brute-force/users/{user-id}` | `{locked, numFailures, numTemporaryLockouts, lastFailure}`, no IP address |
 | `keycloak.realm.lock_settings` | `GET /admin/realms/{realm}` | the realm's lock rules only |
 | `keycloak.role_mapping.get` | `GET .../users/{id}/role-mappings` | realm + client role mappings |
 | `keycloak.role.list` | `GET .../roles` | `{rows, total}` — realm role catalogue |
-| `keycloak.role.users` | `GET .../roles/{role-name}/users` | `{rows, total}`, no credentials — role members |
-| `keycloak.group.list` | `GET .../groups` (or `.../groups/{group-id}/children`) | `{rows, total}` — `brief=false` includes attributes |
-| `keycloak.group.member.list` | `GET .../groups/{group-id}/members` | `{rows, total}`, no credentials — group members |
+| `keycloak.role.users` | `GET .../roles/{role-name}/users` | `{rows, total, complete}`, no credentials — role members |
+| `keycloak.group.list` | `GET .../groups` (or `.../groups/{group-id}/children`) | `{rows, total, complete}` — `brief=false` includes attributes |
+| `keycloak.group.member.list` | `GET .../groups/{group-id}/members` | `{rows, total, complete}`, no credentials — group members |
 
 `keycloak.group.list` lists top-level groups, or a parent's children when
 `parent_id` is set. Keycloak's default group projection is **brief** and
@@ -318,8 +323,15 @@ op first. `role.users` is the exception: it keys on the role **name**
 (from `role.list`), not a UUID. `role.list` + `role.users` are the
 access-review pair — "which realm roles exist?" and "who holds role X?" —
 the reverse direction of the per-user `role_mapping.get`. Keycloak returns
-`role.users` sorted by username, its default first page (100 members); a
-larger role is capped at that page.
+`role.users` sorted by username.
+
+The paged list ops (`user.list`, `role.users`, `group.list`,
+`group.member.list`, and `client.list` when `max` is set) ask Keycloak for one
+row more than they return. With that extra row the list has more rows, so
+`complete` is `false`. With no `max` the cap is 100 rows; `client.list`
+without `max` reads every client, as Keycloak sends them all. `group.list`
+always sends a `max`, since without one Keycloak cuts sub-groups at its own
+default page size.
 
 ### Secret redaction
 

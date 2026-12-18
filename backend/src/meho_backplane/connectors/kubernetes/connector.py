@@ -90,6 +90,7 @@ from meho_backplane.connectors.kubernetes._node_resources import (
     node_list_resources_on,
     with_node_resources,
 )
+from meho_backplane.connectors.kubernetes._path_guard import guard_ws_api_client
 from meho_backplane.connectors.kubernetes._wire_span import instrument_api_client
 from meho_backplane.connectors.kubernetes.kubeconfig import (
     CredentialLoader,
@@ -1103,7 +1104,8 @@ class KubernetesConnector(Connector):
         operator is better served by a ``field_selector`` /
         ``label_selector`` than by a bigger result set (the K8s API
         itself paginates above ~1k items per response in most
-        deployments).
+        deployments). When more events than that match, ``complete`` is
+        ``False``: the newest events may be among those not read.
         """
         from meho_backplane.connectors.kubernetes.ops_events import (
             DEFAULT_EVENT_LIMIT,
@@ -1111,6 +1113,7 @@ class KubernetesConnector(Connector):
             event_row,
             sort_event_rows_recent_first,
         )
+        from meho_backplane.connectors.kubernetes.ops_workload import _next_continue_token
 
         namespace: str | None = params.get("namespace")
         all_namespaces = bool(params.get("all_namespaces", False))
@@ -1146,7 +1149,10 @@ class KubernetesConnector(Connector):
         rows = [event_row(e) for e in resp.items]
         sorted_rows = sort_event_rows_recent_first(rows)
         truncated = sorted_rows[:limit]
-        return {"rows": truncated, "total": len(truncated)}
+        # Over MAX_EVENT_LIMIT events the server keeps the rest behind a
+        # continue token, and those may be the most recent ones.
+        complete = _next_continue_token(resp) is None
+        return {"rows": truncated, "total": len(truncated), "complete": complete}
 
     async def k8s_storageclass_list(
         self,
@@ -2499,7 +2505,7 @@ class KubernetesConnector(Connector):
                 await load_passive_kubeconfig(
                     _kubeconfig_dialing_target(credential.config, target), ws_config
                 )
-            ws_client = WsApiClient(configuration=ws_config)
+            ws_client = guard_ws_api_client(WsApiClient(configuration=ws_config))
             try:
                 await check_api_client_dials(ws_client)
             except BaseException:

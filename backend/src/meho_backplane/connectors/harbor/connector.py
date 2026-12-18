@@ -94,6 +94,7 @@ from meho_backplane.connectors.harbor.session import (
     HarborTargetLike,
     load_credentials_from_vault,
 )
+from meho_backplane.connectors.harbor.typed_reads import HarborListError
 from meho_backplane.connectors.schemas import (
     AuthModel,
     FingerprintResult,
@@ -1000,8 +1001,10 @@ class HarborConnector(HttpConnector):
         Returns
         -------
         dict[str, Any]
-            ``{"quotas": [{id, ref, hard, used}, ...]}`` ordered per ``sort``;
-            ``quotas`` is ``[]`` when no project quotas exist and is
+            ``{"complete", "quotas": [{id, ref, hard, used}, ...]}`` ordered
+            per ``sort``; ``complete`` is ``False`` when the page is full, so
+            the next page may hold more; ``quotas`` is ``[]`` when no project
+            quotas exist and is
             JSONFlux-reduced to a result handle by the dispatcher for large
             fleets.
 
@@ -1010,6 +1013,8 @@ class HarborConnector(HttpConnector):
         httpx.HTTPStatusError
             On any 4xx/5xx from Harbor. The dispatcher wraps it as a
             ``connector_error`` OperationResult.
+        HarborListError
+            The answer is not a JSON array.
         """
         query: dict[str, Any] = {
             "reference": "project",
@@ -1018,8 +1023,12 @@ class HarborConnector(HttpConnector):
             "page_size": int(params.get("page_size") or 50),
         }
         payload: Any = await self._get_json(target, _QUOTAS_PATH, operator=operator, params=query)
-        quotas = payload if isinstance(payload, list) else []
+        if not isinstance(payload, list):
+            raise HarborListError("the Harbor quota answer is not a JSON array")
+        quotas = payload
         return {
+            # A full page may have more quotas after it.
+            "complete": len(quotas) < query["page_size"],
             "quotas": [
                 {
                     "id": quota.get("id"),
@@ -1029,7 +1038,7 @@ class HarborConnector(HttpConnector):
                 }
                 for quota in quotas
                 if isinstance(quota, dict)
-            ]
+            ],
         }
 
     async def invalidate_credentials(self, target: HarborTargetLike) -> None:

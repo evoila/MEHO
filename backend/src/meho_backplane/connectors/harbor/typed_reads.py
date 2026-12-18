@@ -80,12 +80,14 @@ from meho_backplane.connectors.harbor._paths import (
     fill_path,
 )
 from meho_backplane.connectors.harbor.session import HarborTargetLike
+from meho_backplane.own_message import ConnectorOwnMessage
 
 if TYPE_CHECKING:
     from meho_backplane.connectors.harbor.connector import HarborConnector
 
 __all__ = [
     "HARBOR_READ_LLM_INSTRUCTIONS",
+    "HarborListError",
     "harbor_about_impl",
     "harbor_artifact_info_impl",
     "harbor_artifact_list_impl",
@@ -109,6 +111,56 @@ def _query(params: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any] | No
     """
     query = {key: params[key] for key in keys if params.get(key) is not None}
     return query or None
+
+
+#: Harbor's largest page. A larger ``page_size`` is not a bigger page.
+_MAX_PAGE_SIZE = 100
+
+#: Pages one list call reads at most before it stops with an error.
+_MAX_PAGES = 50
+
+
+class HarborListError(ConnectorOwnMessage, RuntimeError):
+    """A Harbor list read did not end with the whole list."""
+
+
+async def _list_rows(
+    connector: HarborConnector,
+    operator: Operator,
+    target: HarborTargetLike,
+    path: str,
+    query: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Read a Harbor list: the asked page, or every page when no ``page`` is set.
+
+    Harbor answers one page (10 rows when no ``page_size`` is sent) and
+    the list ops return a bare array, so a first page alone would pass as
+    the whole list. With no ``page`` the read goes on until a page holds
+    fewer rows than asked for. It stops with :class:`HarborListError`
+    after :data:`_MAX_PAGES` pages, or when an answer is not a JSON array,
+    instead of returning a part as the whole list.
+    """
+    query = dict(query or {})
+    if "page" in query:
+        rows = await connector._get_json(target, path, operator=operator, params=query)
+        if not isinstance(rows, list):
+            raise HarborListError("the Harbor list answer is not a JSON array")
+        return cast("list[dict[str, Any]]", rows)
+    size = min(int(query.get("page_size") or _MAX_PAGE_SIZE), _MAX_PAGE_SIZE)
+    collected: list[dict[str, Any]] = []
+    for page in range(1, _MAX_PAGES + 1):
+        rows = await connector._get_json(
+            target, path, operator=operator, params={**query, "page": page, "page_size": size}
+        )
+        if not isinstance(rows, list):
+            raise HarborListError("the Harbor list answer is not a JSON array")
+        collected.extend(rows)
+        if len(rows) < size:
+            return collected
+    raise HarborListError(
+        f"the Harbor list has more than {_MAX_PAGES * size} rows; "
+        "pass 'page' and 'page_size' to read it page by page"
+    )
 
 
 async def harbor_about_impl(
@@ -162,8 +214,7 @@ async def harbor_project_list_impl(
     array in a handle.
     """
     query = _query(params, ("public", "q", "sort", "page", "page_size"))
-    raw = await connector._get_json(target, _PROJECTS_PATH, operator=operator, params=query)
-    return cast("list[dict[str, Any]]", raw)
+    return await _list_rows(connector, operator, target, _PROJECTS_PATH, query)
 
 
 async def harbor_project_info_impl(
@@ -201,8 +252,7 @@ async def harbor_repository_list_impl(
         {"project_name": encode_segment(params["project_name"])},
     )
     query = _query(params, ("q", "sort", "page", "page_size"))
-    raw = await connector._get_json(target, path, operator=operator, params=query)
-    return cast("list[dict[str, Any]]", raw)
+    return await _list_rows(connector, operator, target, path, query)
 
 
 async def harbor_repository_info_impl(
@@ -265,8 +315,7 @@ async def harbor_artifact_list_impl(
             "with_accessory",
         ),
     )
-    raw = await connector._get_json(target, path, operator=operator, params=query)
-    return cast("list[dict[str, Any]]", raw)
+    return await _list_rows(connector, operator, target, path, query)
 
 
 async def harbor_artifact_info_impl(
@@ -321,8 +370,7 @@ async def harbor_robot_list_impl(
     JSON array.
     """
     query = _query(params, ("q", "sort", "page", "page_size"))
-    raw = await connector._get_json(target, _ROBOTS_PATH, operator=operator, params=query)
-    return cast("list[dict[str, Any]]", raw)
+    return await _list_rows(connector, operator, target, _ROBOTS_PATH, query)
 
 
 # ---------------------------------------------------------------------------

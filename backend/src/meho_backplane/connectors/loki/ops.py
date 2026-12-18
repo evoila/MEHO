@@ -230,7 +230,9 @@ _QUERY = LokiOp(
         },
         "output_shape": (
             "{status:'success', data:{resultType, result:[...]}}. resultType is "
-            "'streams' for a log query or 'vector'/'matrix' for a metric query."
+            "'streams' for a log query or 'vector'/'matrix' for a metric query. "
+            "A log query answer also carries 'complete': false when it holds "
+            "'limit' lines (100 by default), so more lines may match."
         ),
     },
 )
@@ -312,7 +314,8 @@ _QUERY_RANGE = LokiOp(
         "output_shape": (
             "{status:'success', data:{resultType, result:[...]}}. For a log "
             "query each result entry carries 'stream' (labels) and 'values' "
-            "([[ts, line], ...])."
+            "([[ts, line], ...]), and the answer carries 'complete': false when "
+            "it holds 'limit' lines (100 by default), so more lines may match."
         ),
         "pagination_hint": {
             "params": {

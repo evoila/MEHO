@@ -159,7 +159,11 @@ _LIST_FILTER_PROPS: dict[str, Any] = {
         "type": "string",
         "description": "Sort expression, e.g. 'name' or '-creation_time'.",
     },
-    "page": {"type": "integer", "minimum": 1, "description": "1-based page number."},
+    "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "1-based page number. Leave it out to get every page.",
+    },
     "page_size": {"type": "integer", "minimum": 1, "description": "Rows per page."},
 }
 

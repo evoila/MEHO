@@ -411,7 +411,7 @@ async def test_quota_list_empty_fleet_returns_empty_list(
         mock.get(_QUOTAS_URL).mock(return_value=respx.MockResponse(200, json=[]))
         result = await connector.quota_list(_make_operator(), _TARGET, {})
 
-    assert result == {"quotas": []}
+    assert result == {"complete": True, "quotas": []}
     await connector.aclose()
 
 

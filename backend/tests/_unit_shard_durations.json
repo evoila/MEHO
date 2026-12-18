@@ -1932,6 +1932,7 @@
   "tests/test_consumer_doc_tool_names.py": 1.59,
   "tests/test_consumer_routing_render.py": 0.47,
   "tests/test_core_keycloak_realm.py": 1.46,
+  "tests/test_core_pack_hardening_wave_a.py": 6.0,
   "tests/test_imported_read_steps.py": 24.0,
   "tests/test_topology_writes_checked_before_wait.py": 12.0,
   "tests/test_release_security_sheet.py": 7.16,

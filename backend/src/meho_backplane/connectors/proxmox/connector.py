@@ -72,11 +72,13 @@ from meho_backplane.connectors.adapters.http import HttpConnector, follow_no_red
 from meho_backplane.connectors.proxmox.ops import (
     PROXMOX_READ_OPS,
     READ_METHODS,
+    ProxmoxAnswerError,
     ProxmoxPathError,
     join_api_path,
     state_changing_read,
     validate_api_path,
     validate_method,
+    validate_path_segment,
 )
 from meho_backplane.connectors.proxmox.session import (
     ProxmoxCredentials,
@@ -517,10 +519,11 @@ class ProxmoxConnector(HttpConnector):
         Reads ``GET /nodes/{node}/tasks/{upid}/status``. With ``wait=true``,
         polls until ``status == "stopped"`` (terminal) or the bounded timeout
         elapses, returning the last-observed status with ``timed_out=True`` on
-        expiry.
+        expiry. ``node`` and ``upid`` must each be one path part. An
+        answer with no ``data.status`` raises :class:`ProxmoxAnswerError`.
         """
-        node = validate_api_path(str(params["node"]))
-        upid = validate_api_path(str(params["upid"]))
+        node = validate_path_segment(str(params["node"]))
+        upid = validate_path_segment(str(params["upid"]))
         wire_path = join_api_path(f"nodes/{node}/tasks/{upid}/status")
         wait = bool(params.get("wait", False))
         timeout = int(params.get("poll_timeout_seconds") or _DEFAULT_TASK_POLL_TIMEOUT)
@@ -528,7 +531,11 @@ class ProxmoxConnector(HttpConnector):
         async def _read_once() -> dict[str, Any]:
             payload = await self._get_json(target, wire_path, operator=operator)
             data = payload.get("data") if isinstance(payload, dict) else None
-            return data if isinstance(data, dict) else {}
+            if not isinstance(data, dict) or not isinstance(data.get("status"), str):
+                # Never an empty status: a caller would read it as a task
+                # that is neither running nor stopped.
+                raise ProxmoxAnswerError("the Proxmox task answer has no data.status")
+            return data
 
         if not wait:
             data = await _read_once()
@@ -716,17 +723,18 @@ class ProxmoxConnector(HttpConnector):
         await super().aclose()
 
 
-def _node_status_list(nodes_payload: Any) -> list[dict[str, Any]]:
+def _node_status_list(nodes_payload: Any) -> list[dict[str, Any]] | None:
     """Return ``[{node, status}]`` from a ``GET /nodes`` payload.
 
     ``GET /api2/json/nodes`` returns ``{"data": [{"node": ..., "status":
-    "online"|"offline", ...}, ...]}``. Non-list / malformed payloads yield an
-    empty list rather than raising — the fingerprint stays best-effort on the
-    per-node detail while the version block is authoritative.
+    "online"|"offline", ...}, ...]}``. A non-list / malformed payload yields
+    ``None`` (unknown), never an empty list that reads as "no nodes" — the
+    fingerprint stays best-effort on the per-node detail while the version
+    block is authoritative.
     """
     data = nodes_payload.get("data") if isinstance(nodes_payload, dict) else None
     if not isinstance(data, list):
-        return []
+        return None
     result: list[dict[str, Any]] = []
     for entry in data:
         if isinstance(entry, dict):

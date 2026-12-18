@@ -110,7 +110,8 @@ class _RecordingLoki(LokiConnector):
     ) -> dict[str, Any]:
         del operator, target, params, tenant
         self.paths.append(path)
-        return {}
+        # The smallest answer every curated op accepts.
+        return {"data": {"resultType": "vector", "result": []}}
 
 
 def _minimal_params(parameter_schema: dict[str, Any]) -> dict[str, Any]:

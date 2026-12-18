@@ -153,6 +153,23 @@ the connector's own HTTP-Basic-authenticated client. Harbor list endpoints
 return a bare JSON array (no `results` / `elements` envelope); a large array is
 reduced to a JSONFlux handle by the dispatcher's default reducer.
 
+Harbor answers one page (10 rows when no `page_size` is sent), and a bare
+array cannot say that more rows exist. So the four list reads (`project`,
+`repository`, `artifact`, `robot`) go through `_list_rows`: with no `page` in
+the call they read page after page (100 rows each) until a page holds fewer
+rows than asked for, and stop with `HarborListError` after 50 pages. With a
+`page` they read that one page. An answer that is not a JSON array raises
+`HarborListError` instead of passing as an empty list. `harbor.quota.list`
+reads one page and returns `complete`: `false` when that page is full; a
+quota answer that is not a JSON array raises `HarborListError` too.
+
+`fill_path` refuses an empty, `.` or `..` value with `HarborPathValueError`.
+Percent-encoding keeps `/`, `?`, `#` and `%` inside one path part but leaves
+dots alone, and the HTTP client resolves a `..` part before it sends: a
+`project_name` of `..` would turn a repository list of one project into
+`GET /api/v2.0/repositories`, the list across all projects. No Harbor
+project, repository or tag name is empty, `.` or `..`.
+
 ### Per-target credentials + HTTP Basic auth
 
 Harbor uses HTTP Basic auth — no session cookie or XSRF token is established.

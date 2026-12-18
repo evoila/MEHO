@@ -170,6 +170,11 @@ _DEFAULT_TOKEN_TTL_SECONDS: float = 60.0
 #: 5xx is the bug that guard prevents).
 _MUTATING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "DELETE"})
 
+#: Page size and page limit of the group membership check
+#: (:meth:`KeycloakConnector._user_in_group`).
+_MEMBERSHIP_PAGE: int = 100
+_MEMBERSHIP_MAX_PAGES: int = 50
+
 #: What the flight recorder stores in place of an Admin REST answer that is
 #: not JSON, or that the mask could not walk. Keycloak answers JSON on every
 #: recorded call; anything else is left out of the trace rather than stored
@@ -782,7 +787,7 @@ class KeycloakConnector(HttpConnector):
         *,
         operator: Operator,
         params: dict[str, Any] | None = None,
-        strict: bool = False,
+        strict: bool = True,
     ) -> list[Any]:
         """Retried admin-auth GET for an **array** response.
 
@@ -793,10 +798,10 @@ class KeycloakConnector(HttpConnector):
         contract — same idempotent-GET backoff as
         :meth:`~meho_backplane.connectors.adapters.http.HttpConnector._request_json`
         — but returns the parsed list. A non-list body (an error envelope
-        Keycloak occasionally returns as an object) yields an empty list
-        so a handler never iterates a dict. With *strict*, a non-list body
-        raises :exc:`ValueError` instead, for a caller that must tell an
-        empty list from a list it could not read. The realm is checked first
+        Keycloak occasionally returns as an object) raises
+        :exc:`ValueError`, so a list MEHO could not read never passes as an
+        empty one. Only ``strict=False`` turns it into an empty list; no
+        caller should need that. The realm is checked first
         (:class:`.ManagedRealmChecks`).
         """
         await self._realm_checks.ensure(self, target, operator, "GET", path)
@@ -1024,12 +1029,35 @@ class KeycloakConnector(HttpConnector):
         the idempotency contract of the membership writes: an add whose user
         is already a member — or a remove whose user is not — is reported
         ``unchanged`` rather than re-issuing the mutation. Keycloak returns
-        the membership in its default first page (100 groups); a user in more
-        groups than that is an unrealistic edge for role-group membership.
+        the membership one page at a time, so every page is read until one
+        holds fewer rows than asked for: a group past the first page still
+        counts, and a remove is never skipped while the user is a member.
+        Over :data:`_MEMBERSHIP_MAX_PAGES` pages, or when Keycloak sends the
+        same page twice, the check raises instead of guessing.
         """
         path = fill_path(_USER_GROUPS_PATH, {"realm": managed_realm, "user-id": user_id})
-        rows = await self._get_admin_list(target, path, operator=operator)
-        return any(isinstance(row, dict) and row.get("id") == group_id for row in rows)
+        previous: list[Any] | None = None
+        for page in range(_MEMBERSHIP_MAX_PAGES):
+            rows = await self._get_admin_list(
+                target,
+                path,
+                operator=operator,
+                params={"first": str(page * _MEMBERSHIP_PAGE), "max": str(_MEMBERSHIP_PAGE)},
+            )
+            if any(isinstance(row, dict) and row.get("id") == group_id for row in rows):
+                return True
+            if len(rows) < _MEMBERSHIP_PAGE:
+                return False
+            if rows == previous:
+                raise ValueError(
+                    "Keycloak sent the same page of the user's groups twice; "
+                    "the group membership is not known"
+                )
+            previous = rows
+        raise ValueError(
+            f"the user is in more than {_MEMBERSHIP_MAX_PAGES * _MEMBERSHIP_PAGE} groups; "
+            "the group membership is not known"
+        )
 
     # -- typed-op handler shims (G3.13-T2 #1394) ------------------------
 

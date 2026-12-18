@@ -90,6 +90,14 @@ for a private key printed one line per entry, also when Loki returns the
 newest entry first (`direction=backward`, the default). The answer keeps
 Loki's order. See `redaction.md`.
 
+Loki stops a log query at `limit` lines (100 when the call sets none) and
+does not say whether more lines match. So a `loki.query` / `loki.query_range`
+answer with log lines (`resultType: streams`) gets `complete`: `false` when it
+holds `limit` lines, `true` when it holds fewer. A metric answer (`vector` /
+`matrix`) is returned unchanged. An answer with no `data.resultType` (an empty
+body too), or log lines in the wrong shape, raises `LokiAnswerError` instead of
+passing as an empty list.
+
 ### Auth (optional)
 
 `auth_headers` returns `{}` when `target.secret_ref is None` — the common

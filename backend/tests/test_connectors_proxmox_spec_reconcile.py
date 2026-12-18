@@ -108,7 +108,8 @@ class _RecordingProxmox(ProxmoxConnector):
     ) -> Any:
         del target, operator, params
         self.paths.append(path)
-        return {}
+        # The smallest answer every read op accepts.
+        return {"data": {"status": "stopped"}}
 
 
 def _captured_paths_by_op() -> dict[str, set[str]]:

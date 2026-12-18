@@ -33,10 +33,12 @@ import re
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from meho_backplane.own_message import ConnectorOwnMessage
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-__all__ = ["encode_segment", "fill_path"]
+__all__ = ["HarborPathValueError", "encode_segment", "fill_path"]
 
 # -- templates reconciled against the pinned Harbor 2.12 spec ---------------
 
@@ -61,6 +63,11 @@ _QUOTAS_PATH = "/api/v2.0/quotas"
 
 
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
+_DOT_SEGMENTS = frozenset({"", ".", ".."})
+
+
+class HarborPathValueError(ConnectorOwnMessage, ValueError):
+    """A value for a Harbor URL path part is empty, ``.`` or ``..``."""
 
 
 def encode_segment(value: object) -> str:
@@ -84,10 +91,16 @@ def fill_path(template: str, values: Mapping[str, str]) -> str:
     Fail-loud contract, both directions: every placeholder in *template*
     must have a value and every provided key must name a placeholder — a
     typo'd key or a missing segment raises :exc:`ValueError` at the call
-    site instead of dispatching a malformed URL. Values are inserted
+    site instead of dispatching a malformed URL. An empty, ``.`` or ``..``
+    value raises :class:`HarborPathValueError`. Values are inserted
     verbatim; callers pre-encode caller-controlled segments with
     :func:`encode_segment` exactly as the pre-#2990 f-strings did.
     """
+    if any(value in _DOT_SEGMENTS for value in values.values()):
+        # The HTTP client resolves a '.' or '..' part before it sends, so
+        # 'projects/../summary' would reach '/api/v2.0/summary'. No Harbor
+        # project, repository or tag name is empty, '.' or '..'.
+        raise HarborPathValueError("a Harbor name in the path is empty, '.' or '..'")
     placeholders = set(_PLACEHOLDER_RE.findall(template))
     provided = set(values)
     if placeholders != provided:
