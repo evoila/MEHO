@@ -9,10 +9,14 @@ The handler and the parsers are in
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from meho_backplane.connectors.pfsense.ops import PfSenseOp
 from meho_backplane.connectors.pfsense.redaction import REDACTED
+from meho_backplane.operations.effect_sentence import register_effect_sentence
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 __all__ = ["CONFIG_HISTORY_OPS"]
 
@@ -204,3 +208,21 @@ CONFIG_HISTORY_OPS: tuple[PfSenseOp, ...] = (
         caller_address=False,
     ),
 )
+
+
+def _config_history_sentence(params: Mapping[str, Any]) -> str:
+    revision, section, since = params.get("revision"), params.get("section"), params.get("since")
+    if revision is not None:
+        part = f" in the section {section!r}" if section else ""
+        what = f"what the configuration revision {revision} changed{part}"
+    else:
+        part = f" from the unix time {since} on" if since is not None else ""
+        what = f"the list of configuration revisions{part}"
+    return (
+        f"MEHO reads {what} on the firewall over SSH. A free-text field can still hold "
+        "a secret that a person typed in, also one removed from the live file."
+    )
+
+
+# The approver sees which revision or which part of the history the call reads.
+register_effect_sentence("pfsense.config.history", _config_history_sentence)

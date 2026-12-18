@@ -192,10 +192,11 @@ _SAFE_METHODS: Final[frozenset[str]] = frozenset({"GET", "HEAD", "OPTIONS"})
 #: own request validation via Bearer-token signatures.
 _UI_PREFIX: Final[str] = "/ui/"
 
-#: BFF auth surfaces -- ``/ui/auth/login`` / ``/ui/auth/callback`` /
-#: ``/ui/auth/logout`` are all ``GET`` per Task #865, so they fall
-#: through ``_SAFE_METHODS`` already. The constant is documented for
-#: greppability rather than as a runtime branch.
+#: BFF auth surfaces -- ``/ui/auth/login`` / ``/ui/auth/callback`` are
+#: ``GET`` per Task #865, so they fall through ``_SAFE_METHODS``.
+#: ``POST /ui/auth/logout`` is not exempt: it needs the token.
+#: The constant is documented for greppability rather than as a runtime
+#: branch.
 _AUTH_PREFIX: Final[str] = "/ui/auth/"
 
 #: Nonce byte length. 32 bytes = 256 bits, and matches the SHA-256

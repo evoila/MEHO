@@ -31,20 +31,25 @@ the always-on assertion.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import sqlite3
+import threading
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine as sa_create_engine
+from sqlalchemy import event, text
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from meho_backplane.db import engine as engine_module
 from meho_backplane.db.engine import (
+    _CursorClosingConnection,
     create_engine_for_url,
     dispose_engine,
     get_engine,
@@ -236,6 +241,191 @@ async def test_sqlite_pragma_before_a_savepoint_still_applies(tmp_path: Path) ->
         assert await _stored(engine) == [4]
     finally:
         await engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# SQLite: a read cancelled during its query keeps no lock
+# ---------------------------------------------------------------------------
+
+
+def _write_now(path: Path) -> None:
+    """Write one row from a new connection that does not wait for a lock."""
+    other = sqlite3.connect(path, timeout=0.1)
+    try:
+        other.execute("INSERT INTO item VALUES (9)")
+        other.commit()
+    finally:
+        other.close()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_read_cancelled_during_its_query_keeps_no_lock(tmp_path: Path) -> None:
+    """A write works after a read was cancelled in the middle of its query.
+
+    This is what the app does at its end: it cancels its background loops,
+    one of them can be in a query, and the next start writes. The test keeps
+    the cancel and its traceback, which keep the cursor of the read alive,
+    as a reference cycle does until the garbage collector runs.
+    """
+    engine = await _sqlite_table(tmp_path)
+    async with engine.begin() as conn:
+        await conn.execute(text("INSERT INTO item VALUES (1), (2)"))
+    started, release = threading.Event(), threading.Event()
+
+    def hold() -> int:
+        started.set()
+        release.wait(5)
+        return 0
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _add_hold(dbapi_connection: Any, _record: Any) -> None:
+        dbapi_connection.create_function("hold", 0, hold)
+
+    # The read gets a new connection, so it has hold().
+    await engine.dispose()
+
+    async def read() -> None:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT n, hold() FROM item"))
+
+    try:
+        reader = asyncio.create_task(read())
+        assert await asyncio.to_thread(started.wait, 5)
+        reader.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError) as kept:
+            await reader
+        await engine.dispose()
+
+        _write_now(tmp_path / "savepoint.db")
+
+        assert kept.value.__traceback__ is not None
+        assert await _stored(engine) == [1, 2, 9]
+    finally:
+        release.set()
+        await engine.dispose()
+
+
+def _plain_table(path: Path) -> None:
+    setup = sqlite3.connect(path)
+    setup.execute("CREATE TABLE item (n INTEGER)")
+    setup.execute("INSERT INTO item VALUES (1), (2)")
+    setup.commit()
+    setup.close()
+
+
+def test_sqlite_connection_closes_its_open_cursors(tmp_path: Path) -> None:
+    """A cursor left in the middle of a read holds no lock after its connection closes."""
+    path = tmp_path / "plain.db"
+    _plain_table(path)
+
+    reader = sqlite3.connect(path, factory=_CursorClosingConnection)
+    left_open = reader.cursor()
+    left_open.execute("SELECT n FROM item")
+    reader.close()
+
+    _write_now(path)
+    with pytest.raises(sqlite3.ProgrammingError):
+        left_open.fetchone()
+
+
+def test_sqlite_connection_closes_the_cursor_of_execute(tmp_path: Path) -> None:
+    """execute() makes its cursor without cursor(); that cursor holds no lock either."""
+    path = tmp_path / "plain.db"
+    _plain_table(path)
+
+    reader = sqlite3.connect(path, factory=_CursorClosingConnection)
+    left_open = reader.execute("SELECT n FROM item")
+    reader.close()
+
+    _write_now(path)
+    with pytest.raises(sqlite3.ProgrammingError, match="closed cursor"):
+        left_open.fetchone()
+
+
+def test_sqlite_connection_closes_the_cursors_of_executemany_and_executescript(
+    tmp_path: Path,
+) -> None:
+    """executemany() and executescript() give back cursors that close with the connection."""
+    conn = sqlite3.connect(tmp_path / "plain.db", factory=_CursorClosingConnection)
+    from_script = conn.executescript("CREATE TABLE item (n INTEGER);")
+    from_many = conn.executemany("INSERT INTO item VALUES (?)", [(1,), (2,)])
+    conn.close()
+
+    for made in (from_script, from_many):
+        with pytest.raises(sqlite3.ProgrammingError, match="closed cursor"):
+            made.execute("SELECT 1")
+
+
+def test_sqlite_connection_close_twice_and_with_closed_cursors(tmp_path: Path) -> None:
+    """Closing twice, or with cursors already closed or never made, raises nothing.
+
+    The test keeps every cursor alive across both closes, so the second close
+    would see them if the first one did not forget them.
+    """
+    path = tmp_path / "plain.db"
+    _plain_table(path)
+    empty = sqlite3.connect(path, factory=_CursorClosingConnection)
+    empty.close()
+    empty.close()
+
+    used = sqlite3.connect(path, factory=_CursorClosingConnection)
+    already_closed = used.cursor()
+    already_closed.close()
+    left_open = used.execute("SELECT n FROM item")
+    used.close()
+    used.close()
+
+    _write_now(path)
+    with pytest.raises(sqlite3.ProgrammingError):
+        left_open.fetchone()
+
+
+class _CursorThatFailsToClose(sqlite3.Cursor):
+    def close(self) -> None:
+        raise sqlite3.OperationalError("made-up close error")
+
+
+def test_sqlite_connection_closes_even_when_a_cursor_fails_to_close(tmp_path: Path) -> None:
+    """A cursor that fails to close: the other cursors and the connection still close.
+
+    The error is raised after that, so nobody thinks the close went well.
+    """
+    path = tmp_path / "plain.db"
+    _plain_table(path)
+    reader = sqlite3.connect(path, factory=_CursorClosingConnection)
+    failing = reader.cursor(_CursorThatFailsToClose)
+    left_open = reader.execute("SELECT n FROM item")
+
+    with pytest.raises(sqlite3.OperationalError, match="made-up close error"):
+        reader.close()
+
+    _write_now(path)
+    with pytest.raises(sqlite3.ProgrammingError):
+        reader.execute("SELECT 1")
+    with pytest.raises(sqlite3.ProgrammingError):
+        left_open.fetchone()
+    assert failing is not None
+    reader.close()
+
+
+def test_postgres_engine_gets_no_sqlite_connection_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only SQLite gets the cursor-closing connection; PostgreSQL keeps its pool settings."""
+    seen: dict[str, Any] = {}
+
+    def record(url: str, **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        raise RuntimeError("stop after the settings are seen")
+
+    monkeypatch.setattr(engine_module, "create_async_engine", record)
+    with pytest.raises(RuntimeError, match="stop after"):
+        create_engine_for_url("postgresql+asyncpg://u@db.test/meho", pool_size=3, pool_timeout=2.0)
+
+    assert "connect_args" not in seen
+    assert seen["pool_size"] == 3
+    assert seen["pool_timeout"] == 2.0
 
 
 # ---------------------------------------------------------------------------

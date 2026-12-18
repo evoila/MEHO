@@ -29,6 +29,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.principal_block import PrincipalBlockedStepError, check_before_send
 from meho_backplane.auth.vault import VaultClientError
+from meho_backplane.connectors._shared.authenticated_tls import (
+    AuthenticatedTls,
+    InsecureTransportError,
+    require_authenticated_tls,
+)
 from meho_backplane.connectors._shared.cache_key import DEFAULT_PORTS, TenantScopedTargetLike
 from meho_backplane.connectors._shared.cache_key import target_cache_key as _target_cache_key
 from meho_backplane.connectors._shared.credential_backend import CredentialsReadError
@@ -269,6 +274,7 @@ __all__ = [
     "FILE_REF_PARAMS_SWITCH",
     "SWITCH_MARKER",
     "AuthModel",
+    "AuthenticatedTls",
     "Connector",
     "ConnectorAuthError",
     "ConnectorOwnMessage",
@@ -279,6 +285,7 @@ __all__ = [
     "EmbeddingService",
     "FingerprintResult",
     "HttpConnector",
+    "InsecureTransportError",
     "OperationResult",
     "Operator",
     "OperatorTokenRequiredError",
@@ -310,6 +317,7 @@ __all__ = [
     "register_retired_operations",
     "register_typed_op_registrar",
     "register_typed_operation",
+    "require_authenticated_tls",
     "send_login_request",
     "strip_credential_value",
     "synthesise_system_operator",
@@ -328,6 +336,7 @@ _PROMISED_PARTS: dict[str, tuple[str, ...]] = {
         "_post_json",
     ),
     "CredentialField": ("name", "label", "help", "required", "hidden", "multiline"),
+    "AuthenticatedTls": ("ssl_context", "server_name"),
     "CredentialWay": ("key", "label", "fields"),
     "PreviewContext": ("target", "operator", "params", "connector_instance", "connector_id"),
     "Target": ("name", "host", "extras", "auth_model", "verify_tls", "secret_ref"),

@@ -104,7 +104,7 @@ Have these ready too:
   MEHO. You add them after the install (see
   [Step 6](#step-6-set-up-meho-for-your-team)).
 
-**Plan for a second platform admin.** One platform admin is enough: as a platform admin you approve your own changes of rights, also in MEHO's own login realm. A second platform admin is good practice, in case the first one loses access, and for the one change only another person approves: a new password for your own login. MEHO refuses some changes in its own login realm completely. The approvals guide lists them. See [who approves a change of rights](../guides/approvals-and-break-glass.md#changes-of-rights-need-another-admin). On this form you cannot add the second person yourself yet (see [Add more people](#add-more-people)).
+**Plan for a second platform admin.** One platform admin is enough: as a platform admin you approve your own changes of rights, also in MEHO's own login realm. A second platform admin is good practice, in case the first one loses access, and for the one change only another person approves: a new password for your own login. MEHO refuses some changes in its own login realm completely. The approvals guide lists them. See [who approves a change of rights](../guides/approvals-and-break-glass.md#changes-of-rights-need-another-admin). You add the second person after the install (see [Add more people](#add-more-people)).
 
 MEHO runs on your management network only, never on the internet. Users
 reach it on ports 80 and 443 from the management network. The MEHO
@@ -633,21 +633,72 @@ read-only question.
 
 ### Add more people
 
-On this form you cannot add people yourself yet. The install made one
-login, the admin. More people, a company login and a second tenant all
-need changes in Keycloak, the login server of MEHO:
+The install made one login, the admin. You add more people in the
+Keycloak admin console. Keycloak is the login server of MEHO. In the
+console you also connect your AD or LDAP directory and put people in
+their groups. The install keeps the console closed. Open it only while
+you need it.
 
-- [Local users](login/local-users.md) and [AD / LDAP](login/ad-ldap.md)
-  use the Keycloak admin console. The install keeps it closed, and the
-  login for it is inside the built-in Kubernetes.
-- [Entra ID](login/entra-id.md) and
-  [authentik](company-login-authentik.md) use Helm values. This form
-  has no command that changes them.
-- [Add a tenant](../guides/tenant-bootstrap.md) needs the built-in
-  Keycloak as a target, with a Keycloak admin login. That login is also
-  inside the built-in Kubernetes.
+1. Open the console:
 
-Ask evoila when you need more people.
+    ```bash
+    sudo meho-host keycloak-console on
+    ```
+
+    The command prints the address of the console,
+    `https://meho.example.com/auth/admin/master/console/#/meho`. It also
+    writes the user name and the temporary password of the console admin
+    to `/var/lib/meho/console-admin-password`. Only root can read the
+    file.
+
+2. Read the login:
+
+    ```bash
+    sudo cat /var/lib/meho/console-admin-password
+    ```
+
+3. Open the address in a browser and log in with this user name and
+   password. The console admin is a user of the realm `master`. A realm is
+   one set of users in Keycloak. At the first login, Keycloak asks for a
+   new password and sets up a one-time code app. Keep the new password in
+   your password safe. The password in the file then no longer works.
+4. Pick the realm `meho` and add the people. The steps are in
+   [Local users](login/local-users.md), or in
+   [AD / LDAP](login/ad-ldap.md) for the people of your directory.
+   For a second admin, join the person to the group **MEHO-Admins**. In
+   MEHO's own login realm only a platform admin approves a change of
+   rights. If this person should do that, also join them to the group
+   **MEHO-Platform-Admins**. The rule is in
+   [More rules for a change of one login or one group](../guides/approvals-and-break-glass.md#more-rules-for-a-change-of-one-login-or-one-group).
+5. The person logs in with `meho login https://meho.example.com`.
+   `meho status` then shows their tenant and role.
+6. Close the console when you are done:
+
+    ```bash
+    sudo meho-host keycloak-console off
+    ```
+
+    The command also deletes `/var/lib/meho/console-admin-password`.
+
+While the console is open, `sudo meho-host check` shows a `[WARN]` line
+`keycloak-console`. An update keeps the console open or closed, as it
+was. The next time, open the console the same way, and log in with the
+password and the one-time code you set at the first login.
+
+An install made before MEHO 0.44.0 has no console admin. The command then
+opens the console without the file, and says so. Make a console admin
+once by hand, as
+[Console admin on an older install](keycloak-realm.md#console-admin-on-an-older-install)
+says.
+
+Two more changes of the login need more than the console:
+
+- A company login through [Entra ID](login/entra-id.md) or
+  [authentik](company-login-authentik.md) uses Helm values. This form
+  has no command that changes them. Ask evoila when you need one.
+- [Add a tenant](../guides/tenant-bootstrap.md) works through MEHO's own
+  Keycloak as a target, with a Keycloak admin login. The install of this
+  form registers no such target.
 
 **MEHO is now ready for work.**
 [Run your first operations](../guides/first-operations.md) and the
@@ -754,6 +805,7 @@ The command prints a red/green list:
 | `cis-profile` | The CIS hardening profile of RKE2 is on. |
 | `console-certificate` | The certificate of the console is valid, names the DNS name, and has more than 30 days left. |
 | `connector-packages` | Only information, never red: evoila's connector packages in this MEHO, or `none`. |
+| `keycloak-console` | A warning while the Keycloak admin console is open. Close it with `sudo meho-host keycloak-console off` (see [Add more people](#add-more-people)). |
 
 Each line is `[ok]`, `[WARN]` or `[FAIL]`. A line that is not ok says
 what to do. The exit code is 0 when every line is ok or a warning, and 1
@@ -1019,6 +1071,10 @@ The profile hardens the built-in Kubernetes, not the operating system.
 - Only root can read `/var/lib/meho/first-login-passwords` and
   `/var/lib/meho/unseal-key`. Delete both after the first login
   ([Step 4](#step-4-first-login)).
+- Only root can read `/var/lib/meho/console-admin-password`, the login
+  of the console admin. `sudo meho-host keycloak-console on` writes it,
+  and `sudo meho-host keycloak-console off` deletes it
+  ([Add more people](#add-more-people)).
 - Only root can open the folders `/etc/meho` and `/var/lib/meho`.
 - `/var/lib/meho/console-ca.crt` holds only the CA certificate of the
   console. It is not secret.

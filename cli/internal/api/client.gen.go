@@ -20111,8 +20111,11 @@ type ClientInterface interface {
 	// UiAuthLoginUiAuthLoginGet request
 	UiAuthLoginUiAuthLoginGet(ctx context.Context, params *UiAuthLoginUiAuthLoginGetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UiAuthLogoutUiAuthLogoutGet request
-	UiAuthLogoutUiAuthLogoutGet(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// UiAuthLogoutPageUiAuthLogoutGet request
+	UiAuthLogoutPageUiAuthLogoutGet(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UiAuthLogoutUiAuthLogoutPost request
+	UiAuthLogoutUiAuthLogoutPost(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UiAutomationListUiAutomationGet request
 	UiAutomationListUiAutomationGet(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -26092,8 +26095,20 @@ func (c *Client) UiAuthLoginUiAuthLoginGet(ctx context.Context, params *UiAuthLo
 	return c.Client.Do(req)
 }
 
-func (c *Client) UiAuthLogoutUiAuthLogoutGet(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUiAuthLogoutUiAuthLogoutGetRequest(c.Server)
+func (c *Client) UiAuthLogoutPageUiAuthLogoutGet(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUiAuthLogoutPageUiAuthLogoutGetRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UiAuthLogoutUiAuthLogoutPost(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUiAuthLogoutUiAuthLogoutPostRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -49447,8 +49462,8 @@ func NewUiAuthLoginUiAuthLoginGetRequest(server string, params *UiAuthLoginUiAut
 	return req, nil
 }
 
-// NewUiAuthLogoutUiAuthLogoutGetRequest generates requests for UiAuthLogoutUiAuthLogoutGet
-func NewUiAuthLogoutUiAuthLogoutGetRequest(server string) (*http.Request, error) {
+// NewUiAuthLogoutPageUiAuthLogoutGetRequest generates requests for UiAuthLogoutPageUiAuthLogoutGet
+func NewUiAuthLogoutPageUiAuthLogoutGetRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -49467,6 +49482,33 @@ func NewUiAuthLogoutUiAuthLogoutGetRequest(server string) (*http.Request, error)
 	}
 
 	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUiAuthLogoutUiAuthLogoutPostRequest generates requests for UiAuthLogoutUiAuthLogoutPost
+func NewUiAuthLogoutUiAuthLogoutPostRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/ui/auth/logout")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -60182,8 +60224,11 @@ type ClientWithResponsesInterface interface {
 	// UiAuthLoginUiAuthLoginGetWithResponse request
 	UiAuthLoginUiAuthLoginGetWithResponse(ctx context.Context, params *UiAuthLoginUiAuthLoginGetParams, reqEditors ...RequestEditorFn) (*UiAuthLoginUiAuthLoginGetResponse, error)
 
-	// UiAuthLogoutUiAuthLogoutGetWithResponse request
-	UiAuthLogoutUiAuthLogoutGetWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UiAuthLogoutUiAuthLogoutGetResponse, error)
+	// UiAuthLogoutPageUiAuthLogoutGetWithResponse request
+	UiAuthLogoutPageUiAuthLogoutGetWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UiAuthLogoutPageUiAuthLogoutGetResponse, error)
+
+	// UiAuthLogoutUiAuthLogoutPostWithResponse request
+	UiAuthLogoutUiAuthLogoutPostWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UiAuthLogoutUiAuthLogoutPostResponse, error)
 
 	// UiAutomationListUiAutomationGetWithResponse request
 	UiAutomationListUiAutomationGetWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UiAutomationListUiAutomationGetResponse, error)
@@ -68084,13 +68129,13 @@ func (r UiAuthLoginUiAuthLoginGetResponse) StatusCode() int {
 	return 0
 }
 
-type UiAuthLogoutUiAuthLogoutGetResponse struct {
+type UiAuthLogoutPageUiAuthLogoutGetResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 }
 
 // Status returns HTTPResponse.Status
-func (r UiAuthLogoutUiAuthLogoutGetResponse) Status() string {
+func (r UiAuthLogoutPageUiAuthLogoutGetResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -68098,7 +68143,28 @@ func (r UiAuthLogoutUiAuthLogoutGetResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r UiAuthLogoutUiAuthLogoutGetResponse) StatusCode() int {
+func (r UiAuthLogoutPageUiAuthLogoutGetResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UiAuthLogoutUiAuthLogoutPostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r UiAuthLogoutUiAuthLogoutPostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UiAuthLogoutUiAuthLogoutPostResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -76157,13 +76223,22 @@ func (c *ClientWithResponses) UiAuthLoginUiAuthLoginGetWithResponse(ctx context.
 	return ParseUiAuthLoginUiAuthLoginGetResponse(rsp)
 }
 
-// UiAuthLogoutUiAuthLogoutGetWithResponse request returning *UiAuthLogoutUiAuthLogoutGetResponse
-func (c *ClientWithResponses) UiAuthLogoutUiAuthLogoutGetWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UiAuthLogoutUiAuthLogoutGetResponse, error) {
-	rsp, err := c.UiAuthLogoutUiAuthLogoutGet(ctx, reqEditors...)
+// UiAuthLogoutPageUiAuthLogoutGetWithResponse request returning *UiAuthLogoutPageUiAuthLogoutGetResponse
+func (c *ClientWithResponses) UiAuthLogoutPageUiAuthLogoutGetWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UiAuthLogoutPageUiAuthLogoutGetResponse, error) {
+	rsp, err := c.UiAuthLogoutPageUiAuthLogoutGet(ctx, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseUiAuthLogoutUiAuthLogoutGetResponse(rsp)
+	return ParseUiAuthLogoutPageUiAuthLogoutGetResponse(rsp)
+}
+
+// UiAuthLogoutUiAuthLogoutPostWithResponse request returning *UiAuthLogoutUiAuthLogoutPostResponse
+func (c *ClientWithResponses) UiAuthLogoutUiAuthLogoutPostWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UiAuthLogoutUiAuthLogoutPostResponse, error) {
+	rsp, err := c.UiAuthLogoutUiAuthLogoutPost(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUiAuthLogoutUiAuthLogoutPostResponse(rsp)
 }
 
 // UiAutomationListUiAutomationGetWithResponse request returning *UiAutomationListUiAutomationGetResponse
@@ -88419,15 +88494,31 @@ func ParseUiAuthLoginUiAuthLoginGetResponse(rsp *http.Response) (*UiAuthLoginUiA
 	return response, nil
 }
 
-// ParseUiAuthLogoutUiAuthLogoutGetResponse parses an HTTP response from a UiAuthLogoutUiAuthLogoutGetWithResponse call
-func ParseUiAuthLogoutUiAuthLogoutGetResponse(rsp *http.Response) (*UiAuthLogoutUiAuthLogoutGetResponse, error) {
+// ParseUiAuthLogoutPageUiAuthLogoutGetResponse parses an HTTP response from a UiAuthLogoutPageUiAuthLogoutGetWithResponse call
+func ParseUiAuthLogoutPageUiAuthLogoutGetResponse(rsp *http.Response) (*UiAuthLogoutPageUiAuthLogoutGetResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &UiAuthLogoutUiAuthLogoutGetResponse{
+	response := &UiAuthLogoutPageUiAuthLogoutGetResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseUiAuthLogoutUiAuthLogoutPostResponse parses an HTTP response from a UiAuthLogoutUiAuthLogoutPostWithResponse call
+func ParseUiAuthLogoutUiAuthLogoutPostResponse(rsp *http.Response) (*UiAuthLogoutUiAuthLogoutPostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UiAuthLogoutUiAuthLogoutPostResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
