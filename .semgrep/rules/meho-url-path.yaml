@@ -8,9 +8,9 @@ rules:
       A value of the call goes into a URL path through an f-string with no
       encoding. A value such as ../admin or team%2F.. then moves the request
       to another place on the system. Build the path with
-      vendor_path("/api/items/{name}", name=value) from
-      connectors/_shared/vendor_path.py (the connector kit has it too), or
-      encode the value with quote(value, safe="").
+      vendor_path("api", "items", value) or vendor_segment(value) from
+      connectors/_shared/url_safety.py, or encode the value with
+      quote(value, safe="").
     metadata:
       category: security
       cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"

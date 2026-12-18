@@ -907,16 +907,6 @@ without an import of a core module. The kit does not have
 connectors inside this repository call them today. A package that needs
 one asks for it in a kit change of its own.
 
-From kit 1.19 the kit has `vendor_path` and `VendorPathError`
-(`connectors/_shared/vendor_path.py`). `vendor_path("/api/items/{name}",
-name=value)` puts each value of a call into the path as one encoded path
-segment. It refuses a value that is empty or `.`, holds `/`, `\`, `..`, a
-control character or an encoded `%2F`, `%5C` or `%2E`, and a template whose
-`{name}` fields and values do not match. The error message names the field,
-never the value. The Semgrep rule `meho-url-path-param-unquoted` flags a
-connector in this repository that puts a call value into a URL path with an
-f-string.
-
 For three classes, the kit also promises some of their insides:
 `HttpConnector` (`__init__`, `auth_headers`, `aclose`,
 `trace_response_body`, `_get_json`, `_post_json`), `PreviewContext`

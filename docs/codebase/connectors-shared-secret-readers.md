@@ -26,12 +26,6 @@ login. `SecretReaders` keeps that check when the cache is warm:
   login made from the new secret.
 - A refused read raises, and the caller is not recorded. So Vault's answer
   reaches every caller, also when the cache is warm.
-- A read counts for `READ_TTL_SECONDS` (five minutes) only. After that
-  the caller reads the secret again under their own login before the next
-  cached entry is handed out. So a caller whose Vault access was taken
-  away loses the cached entry within five minutes, also on a warm cache.
-  The time comes from `time.monotonic`; a test passes its own `clock` and
-  `ttl_seconds`.
 - The vendor still sees one login per credential. A new caller gets the
   cached token after their read, without a second vendor login. This
   matters because some vendors allow only one active session per user
@@ -63,8 +57,8 @@ caller and target instead (see `docs/architecture/connector-auth.md`).
   this process. Keyed on the tenant-unique target key
   (`target_cache_key`), the target's `secret_ref` and `caller_id`.
   - `has_read(target, operator) -> bool` — whether the caller has read
-    the target's present secret reference in the last `READ_TTL_SECONDS`.
-    An older read is forgotten. Always `False` for the system operator.
+    the target's present secret reference. Always `False` for the system
+    operator.
   - `record(target, operator)` — remember a passed read. Call it right
     after the loader returned. The system operator is not recorded.
   - `ensure_read(target, operator, read)` — run `read` (the connector's

@@ -135,9 +135,26 @@ async def _fail_with_login(operator: Operator, target: Any, params: dict[str, An
     raise RuntimeError(f"login refused for {_USERNAME} with password {_PASSWORD}")
 
 
+async def _result_with_login(operator: Operator, target: Any, params: dict[str, Any]) -> Any:
+    """A handler that builds its own result, with the password in a key, a value and extras."""
+    credentials = await load_basic_credentials(target, operator)
+    password = credentials["password"].strip()
+    return OperationResult(
+        op_id="vault.result.read",
+        status=params.get("status", "ok"),
+        result={f"https://u:{password}@host/x": {"seen": f"sent {password}"}},
+        extras={"note": f"Basic {base64.b64encode(f'{_USERNAME}:{password}'.encode()).decode()}"},
+        duration_ms=1.0,
+    )
+
+
 async def _register(embedding_service: AsyncMock) -> None:
     register_connector_v2(product="vault", version="", impl_id="", cls=_StubConnector)
-    for op_id, handler in (("vault.echo.read", _echo_login), ("vault.fail.read", _fail_with_login)):
+    for op_id, handler in (
+        ("vault.echo.read", _echo_login),
+        ("vault.fail.read", _fail_with_login),
+        ("vault.result.read", _result_with_login),
+    ):
         await register_typed_operation(
             product="vault",
             version="1.x",
@@ -148,7 +165,7 @@ async def _register(embedding_service: AsyncMock) -> None:
             description="Read.",
             parameter_schema={
                 "type": "object",
-                "properties": {"login": {"type": "boolean"}},
+                "properties": {"login": {"type": "boolean"}, "status": {"type": "string"}},
             },
             safety_level="safe",
             when_to_use=None,
@@ -270,3 +287,38 @@ async def test_a_secret_of_tenant_a_is_not_used_on_a_target_of_tenant_b(
     assert result.status == "ok", result.error
     assert result.result is not None
     assert result.result["items"] == [_PASSWORD, "kept"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["ok", "denied"])
+async def test_a_result_the_handler_builds_itself_is_scrubbed(
+    monkeypatch: pytest.MonkeyPatch, embedding_service: AsyncMock, status: str
+) -> None:
+    """The store value ends with a line end; the handler cuts it off and repeats the rest.
+
+    A ``denied`` result also writes an audit row with the result's extras.
+    """
+    install_fake_client(monkeypatch, secret={"username": _USERNAME, "password": f"{_PASSWORD}\n"})
+    await _register(embedding_service)
+
+    result = await dispatch(
+        operator=_operator(),
+        connector_id="vault-1.x",
+        op_id="vault.result.read",
+        target=_Target(_TENANT_A),
+        params={"status": status},
+    )
+
+    assert result.status == status, result.error
+    whole = result.model_dump_json()
+    assert _PASSWORD not in whole
+    assert _BASIC not in whole
+    assert result.result == {
+        f"https://u:{ACTIVE_SECRET_MARK}@host/x": {"seen": f"sent {ACTIVE_SECRET_MARK}"}
+    }
+    for row in await _audit_rows("vault.result.read"):
+        stored = str(row.raw_payload) + str(row.payload)
+        assert _PASSWORD not in stored
+        assert _BASIC not in stored
+    if status == "denied":
+        assert len(await _audit_rows("vault.result.read")) == 1

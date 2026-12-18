@@ -2,7 +2,7 @@
 # "ok" lines must not.
 from urllib.parse import quote
 
-from meho_backplane.connectors._shared.vendor_path import vendor_path
+from meho_backplane.connectors._shared.url_safety import vendor_path
 
 
 async def unquoted(client, params, args, base):
@@ -17,7 +17,7 @@ async def unquoted(client, params, args, base):
 
 async def quoted(client, params, parts, base):
     # ok: meho-url-path-param-unquoted
-    await client.get(vendor_path("/api/v1/projects/{project}", project=params["project"]))
+    await client.get(vendor_path("api", "v1", "projects", params["project"]))
     # ok: meho-url-path-param-unquoted
     await client.get(f"/api/v1/projects/{quote(params['project'], safe='')}")
     # ok: meho-url-path-param-unquoted

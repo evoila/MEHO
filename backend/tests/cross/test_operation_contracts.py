@@ -474,6 +474,11 @@ def _row_count_fields_without_maximum(schema: object, path: str) -> Iterator[str
     for key in _SCHEMA_LIST_KEYS:
         for sub in schema.get(key) or ():
             yield from _row_count_fields_without_maximum(sub, path)
+    for key in _SCHEMA_MAP_KEYS:
+        defs = schema.get(key)
+        if isinstance(defs, Mapping):
+            for name, sub in defs.items():
+                yield from _row_count_fields_without_maximum(sub, f"{key}/{name}")
 
 
 def check_limit_maximum(op: OperationContract) -> list[str]:

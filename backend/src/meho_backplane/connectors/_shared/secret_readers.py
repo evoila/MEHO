@@ -41,11 +41,6 @@ used was read from the store (``secret_read_as``, see
   the present caller. A login that the call has already noted then stays.
 * The call uses no secret: nothing is noted.
 
-A read counts for :data:`READ_TTL_SECONDS` only. After that the caller
-reads the secret again under their own login before the next kept entry is
-handed out, so a caller whose store access was taken away loses the kept
-entry within that time too.
-
 A target change forgets the readers of that target
 (:meth:`SecretReaders.forget`), together with the cached entries, so the
 next call of every caller reads the new secret.
@@ -77,9 +72,8 @@ own cache lock without a second lock.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Awaitable, Callable
-from typing import Final, Literal
+from typing import Literal
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.secret_read_as import (
@@ -93,10 +87,7 @@ from meho_backplane.connectors._shared.cache_key import (
 )
 from meho_backplane.connectors._shared.system_operator import is_system_operator
 
-__all__ = ["READ_TTL_SECONDS", "SecretReaders", "caller_id"]
-
-#: How long one caller's passed read counts, in seconds.
-READ_TTL_SECONDS: Final[float] = 300.0
+__all__ = ["SecretReaders", "caller_id"]
 
 #: The kind of a caller: how it logs in to Vault.
 SecretReaderKind = Literal["operator", "check-runner"]
@@ -134,29 +125,16 @@ class SecretReaders:
     (:func:`~meho_backplane.connectors._shared.cache_key.target_cache_key`),
     the target's secret reference and the caller (:func:`caller_id`: kind and
     ``sub``). For each read it keeps the login id that the caller's store read
-    noted, or ``None``, and the time of the read on *clock*. A read older
-    than *ttl_seconds* no longer counts.
+    noted, or ``None``.
     """
 
-    def __init__(
-        self,
-        *,
-        ttl_seconds: float = READ_TTL_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self._ttl_seconds = ttl_seconds
-        self._clock = clock
-        self._callers: dict[tuple[str, str], dict[_ReadKey, tuple[str | None, float]]] = {}
-
-    def _fresh(self, read_at: float) -> bool:
-        """Whether a read made at *read_at* still counts."""
-        return self._clock() - read_at < self._ttl_seconds
+    def __init__(self) -> None:
+        self._callers: dict[tuple[str, str], dict[_ReadKey, str | None]] = {}
 
     def has_read(self, target: TenantScopedTargetLike, operator: Operator) -> bool:
         """Return whether *operator* has read the secret of *target* in this process.
 
-        Only a read of the target's present secret reference counts, and
-        only for :data:`READ_TTL_SECONDS`; an older read is forgotten.
+        Only a read of the target's present secret reference counts.
 
         Ask it last, only when a kept entry is there and is used on yes: on
         yes it notes the login that read the secret when it was kept, for the
@@ -172,11 +150,7 @@ class SecretReaders:
         key = _read_key(target, operator)
         if key not in readers:
             return False
-        login, read_at = readers[key]
-        if not self._fresh(read_at):
-            del readers[key]
-            return False
-        record_secret_read_as(login or KEPT_LOGIN_READER_UNKNOWN)
+        record_secret_read_as(readers[key] or KEPT_LOGIN_READER_UNKNOWN)
         return True
 
     def record(self, target: TenantScopedTargetLike, operator: Operator) -> None:
@@ -189,7 +163,7 @@ class SecretReaders:
         if is_system_operator(operator):
             return
         readers = self._callers.setdefault(target_cache_key(target), {})
-        readers[_read_key(target, operator)] = (current_secret_read_as(), self._clock())
+        readers[_read_key(target, operator)] = current_secret_read_as()
 
     async def ensure_read(
         self,
@@ -218,11 +192,7 @@ class SecretReaders:
         self._callers.clear()
 
     def callers(self, target: TenantScopedTargetLike) -> frozenset[tuple[SecretReaderKind, str]]:
-        """Whose read of the present secret of *target* counts, as ``(kind, sub)`` (for tests)."""
+        """Who read the present secret of *target*, as ``(kind, sub)`` (for tests)."""
         ref = _secret_ref(target)
-        reads = self._callers.get(target_cache_key(target), {})
-        return frozenset(
-            caller
-            for (read_ref, caller), (_login, read_at) in reads.items()
-            if read_ref == ref and self._fresh(read_at)
-        )
+        reads = self._callers.get(target_cache_key(target), ())
+        return frozenset(caller for read_ref, caller in reads if read_ref == ref)

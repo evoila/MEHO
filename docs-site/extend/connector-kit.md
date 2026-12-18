@@ -66,7 +66,7 @@ Your package imports MEHO only through one module:
 import meho_connector_kit as kit
 ```
 
-The kit version this page describes: **1.19**.
+The kit version this page describes: **1.18**.
 
 The names below are the promise. Every other MEHO module is private. It
 can change in any MEHO release, without notice. A module whose path has a
@@ -123,8 +123,6 @@ part that starts with an underscore is private by its name too.
 | Requests | `PrincipalBlockedStepError` | The refusal that `check_before_send` raises when the caller is blocked. Let it pass: do not retry it and do not turn it into a vendor error. Needs kit 1.8 or higher. |
 | Requests | `login_request` | Name the requests sent inside it as a login, so they follow a redirect on the same address. See "Logins and redirects" below. Needs kit 1.13 or higher. |
 | Requests | `send_login_request` | Send one login request for a target through the client of `HttpConnector`, named as a login. See "Logins and redirects" below. Needs kit 1.13 or higher. |
-| Requests | `vendor_path` | Put the values of a call into a vendor URL path, each as one encoded path segment: `vendor_path("/api/items/{name}", name=value)`. It refuses a value that could move the request to another path, such as `../admin` or `team%2F..`. Needs kit 1.19 or higher. |
-| Requests | `VendorPathError` | The refusal of `vendor_path`. Its message names the field, never the value. Needs kit 1.19 or higher. |
 | Audit | `compute_audit_digest_hash` | A hash made with a secret key of MEHO, for a value that lands in an audit or approval row. |
 
 Inside six classes, the kit also promises some parts:

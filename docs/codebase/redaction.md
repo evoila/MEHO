@@ -487,20 +487,32 @@ step finds it by its value. `redaction/active_secrets.py`:
   `load_vault_secret_data`). It keeps, per target (tenant id and target
   id), each field with a secret name (`is_secret_param_name`: `password`,
   `token`, `api_key`, ...) and the Basic login text
-  `base64(username:password)`. User names are not kept.
+  `base64(username:password)`. Each value is kept as read and without the
+  spaces and line ends around it, and the Basic text is made from both.
+  User names are not kept. A blank value is not kept.
 - `scrub_target_secrets(answer, target)` runs on the connector's answer in
   the dispatcher (`_run_source_kind_branch`), before the redaction, the
-  audit row and the caller see it. `scrub_error_result(result, target)` runs
-  first in `_audit_error_and_return`, so every error result is covered.
-  A kept value becomes `[REDACTED:target_secret]`.
+  audit row and the caller see it. It also scrubs an `OperationResult` that
+  a handler builds itself (`result`, `error`, `extras`; the status and ids
+  stay). `scrub_error_result(result, target)` runs first in
+  `_audit_error_and_return`, so every error result is covered. A kept
+  value becomes `[REDACTED:target_secret]`, in texts and in text keys of a
+  mapping. When two keys become the same text, the later one gets ` (2)`,
+  ` (3)`, ... after it.
 - Each value is looked for as is, JSON-escaped, URL-encoded and
   HTML-escaped (`secret_echo.secret_forms`). A value of 8 characters or more
-  is replaced anywhere in a text. A shorter one only when a whole text
-  equals it, so the password `admin` does not cut `administrator`.
-- The values stay until the process ends, so a call on a cached login,
-  which reads no secret, is covered too. They are kept per target, so a
-  call never scrubs with another tenant's values: that would tell the
-  caller that their text holds the other tenant's secret.
+  is replaced anywhere in a text. A shorter one is replaced where no letter,
+  digit or `_` stands right before or after it: the password `admin` is
+  removed from `user admin` but does not cut `administrator`. Places that
+  overlap become one mark.
+- A target keeps the values of its last 4 different reads, so the value of
+  a secret that was just changed is still removed. At most 4096 targets
+  keep values; the one used longest ago is dropped first. Until then a call
+  on a cached login, which reads no secret, is covered too.
+  `forget_target_secrets(target)` drops the values of one target.
+- The values are kept per target, so a call never scrubs with another
+  tenant's values: that would tell the caller that their text holds the
+  other tenant's secret.
 
 ## Errors, diagnostics and saved test captures (#5031)
 

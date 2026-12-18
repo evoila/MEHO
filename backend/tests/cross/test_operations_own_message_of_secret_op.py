@@ -253,8 +253,6 @@ _MARKED_TYPES = {
     "VaultRedirectError",
     # wsfc.witness.set: a fixed sentence with a reason code; no cluster text.
     "WitnessChangeRefusedError",
-    # vendor_path: names the path field and the refused shape; never the value.
-    "VendorPathError",
 }
 
 

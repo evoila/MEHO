@@ -1,5 +1,5 @@
 {
-  "kit_version": "1.19",
+  "kit_version": "1.18",
   "names": {
     "AUTH_REASON_MISSING_RIGHT": {
       "kind": "value",
@@ -269,9 +269,6 @@
     "VaultCredentialsReadError": {
       "kind": "class"
     },
-    "VendorPathError": {
-      "kind": "class"
-    },
     "build_http_client": {
       "inputs": [
         "*",
@@ -488,15 +485,6 @@
       ],
       "kind": "function",
       "returns": "tuple[str, str]"
-    },
-    "vendor_path": {
-      "inputs": [
-        "template: str",
-        "/",
-        "**values: object"
-      ],
-      "kind": "function",
-      "returns": "str"
     }
   }
 }

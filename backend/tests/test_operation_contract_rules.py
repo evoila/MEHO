@@ -1023,3 +1023,15 @@ def test_a_nested_row_count_field_is_checked() -> None:
         "parameter field 'paging.page_size' sets how many rows come back but has no 'maximum'",
         "parameter field 'queries[].top' sets how many rows come back but has no 'maximum'",
     ]
+
+
+def test_a_row_count_field_in_a_schema_definition_is_checked() -> None:
+    op = _good_op(
+        parameter_schema={
+            **_GOOD_PARAMS,
+            "$defs": {"Paging": {"properties": {"limit": {"type": "integer", "description": "x"}}}},
+        }
+    )
+    assert _only_rule(op, "limit_maximum") == [
+        "parameter field '$defs/Paging.limit' sets how many rows come back but has no 'maximum'",
+    ]

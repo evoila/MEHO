@@ -123,7 +123,6 @@ from meho_backplane.connectors._shared.gsm_creds import (
     gsm_secret_place,
     is_gsm_project_allowed,
 )
-from meho_backplane.redaction.active_secrets import remember_target_secrets
 from meho_backplane.settings import get_settings
 
 __all__ = [
@@ -840,6 +839,10 @@ async def load_basic_credentials(
         secret_ref=store_ref,
         field_map=field_map,
     )
+    # Imported here: active_secrets imports the connectors package, which
+    # imports this module.
+    from meho_backplane.redaction.active_secrets import remember_target_secrets
+
     remember_target_secrets(target, credentials)
 
     # Log only non-secret attribution: target / host / the field *names*
@@ -892,6 +895,10 @@ async def load_vault_secret_data(
     """
     _store_ref, raw_data = await _resolve_and_load(target, operator, mount=mount)
     secret_data = _apply_secret_field_map(raw_data, _field_map_for_read(target))
+    # Imported here: active_secrets imports the connectors package, which
+    # imports this module.
+    from meho_backplane.redaction.active_secrets import remember_target_secrets
+
     remember_target_secrets(target, secret_data)
 
     # Log only the field-name set (no values). Sorted for a stable log
