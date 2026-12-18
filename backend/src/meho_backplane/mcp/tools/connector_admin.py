@@ -109,6 +109,7 @@ from meho_backplane.connectors.resolver import (
     resolve_connector,
 )
 from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.mcp.human_only import person_only_check
 from meho_backplane.mcp.profiles import profile_admits_connector, profile_connectors
 from meho_backplane.mcp.registry import (
     READ_ONLY,
@@ -163,6 +164,7 @@ from meho_backplane.operations.ingest import (
     list_ingested_connectors,
 )
 from meho_backplane.operations.ingest.exceptions import ReadsByVerbRetiredError
+from meho_backplane.operations.ingest.person_only import CONNECTOR_SETUP_PERSON_ONLY
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
 from meho_backplane.targets.resolver import (
     AmbiguousTargetError,
@@ -1111,6 +1113,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
+        caller_check=person_only_check("meho_connector_edit_op", CONNECTOR_SETUP_PERSON_ONLY),
     ),
     handler=_edit_op_handler,
 )
@@ -1148,6 +1151,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
+        caller_check=person_only_check("meho_connector_enable", CONNECTOR_SETUP_PERSON_ONLY),
     ),
     handler=_enable_handler,
 )
@@ -1218,6 +1222,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
+        caller_check=person_only_check("meho_connector_disable", CONNECTOR_SETUP_PERSON_ONLY),
     ),
     handler=_disable_handler,
 )
@@ -1279,6 +1284,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
+        caller_check=person_only_check("meho_connector_delete", CONNECTOR_SETUP_PERSON_ONLY),
     ),
     handler=_delete_handler,
 )
