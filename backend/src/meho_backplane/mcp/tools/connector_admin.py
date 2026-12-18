@@ -1045,6 +1045,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
+        caller_check=person_only_check("meho_connector_edit_group", CONNECTOR_SETUP_PERSON_ONLY),
     ),
     handler=_edit_group_handler,
 )

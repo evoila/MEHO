@@ -4,7 +4,7 @@
 """The refusal text for connector setup writes that only a person may make.
 
 Importing a connector, switching it on or off, editing one of its
-operations, deleting it, and turning a built-in operation on or off for a
+operations or groups, deleting it, and turning a built-in operation on or off for a
 tenant decide what every agent of the tenant can call. A machine login
 (agent, service or runner) is refused on REST
 (:func:`~meho_backplane.auth.rbac.ensure_human_principal`) and on MCP

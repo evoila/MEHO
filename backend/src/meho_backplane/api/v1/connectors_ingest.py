@@ -1537,7 +1537,7 @@ async def edit_group_endpoint(
     connector_id: str,
     group_key: str,
     body: EditGroupBody,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
 ) -> Response:
     """Edit a group's ``when_to_use`` / ``name`` overrides.
 

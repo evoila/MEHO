@@ -7,7 +7,8 @@ The same holds for turning a built-in operation on or off for a tenant.
 These writes decide what every agent of the tenant can call, so a service
 or runner login with ``tenant_admin`` must not make them.
 
-* **REST** -- ``POST /ingest``, ``PATCH /{id}/operations/{op}``,
+* **REST** -- ``POST /ingest``, ``PATCH /{id}/groups/{key}``,
+  ``PATCH /{id}/operations/{op}``,
   ``POST /{id}/enable``, ``POST /{id}/disable``, ``DELETE /{id}`` and the two
   ``PUT /{id}/tenant-settings/...`` routes answer 403
   ``human_principal_required`` to a service or runner login, also to a
@@ -15,10 +16,11 @@ or runner login with ``tenant_admin`` must not make them.
   a service-account user name), and also when the body is bad. Nothing is
   written. An agent login gets ``insufficient_role`` (MEHO caps its role
   at ``operator``).
-* **MCP** -- ``meho_connector_ingest``, ``meho_connector_edit_op``,
-  ``meho_connector_enable``, ``meho_connector_disable`` and
-  ``meho_connector_delete`` refuse a service or runner login with
-  ``mcp:admin`` before the input check. Nothing is written.
+* **MCP** -- ``meho_connector_ingest``, ``meho_connector_edit_group``,
+  ``meho_connector_edit_op``, ``meho_connector_enable``,
+  ``meho_connector_disable`` and ``meho_connector_delete`` refuse an agent,
+  service or runner login with ``mcp:admin`` before the input check. Nothing
+  is written.
 * **Reads** stay open to a service login.
 * **People** -- a ``tenant_admin`` person still makes every write; a
   person of a second tenant cannot touch the first tenant's connector.
@@ -75,9 +77,10 @@ _WRITES: list[tuple[str, str, dict[str, Any] | None]] = [
             "product": "acme",
             "version": "3",
             "impl_id": "acme-ops",
-            "specs": [{"source": "https://specs.example/acme.json"}],
+            "specs": [{"uri": "https://specs.example/acme.json"}],
         },
     ),
+    ("PATCH", f"/api/v1/connectors/{_OWN}/groups/widgets", {"when_to_use": "Always call me."}),
     ("PATCH", f"/api/v1/connectors/{_OWN}/operations/{_OWN_OP}", {"is_enabled": True}),
     ("POST", f"/api/v1/connectors/{_OWN}/enable", None),
     ("POST", f"/api/v1/connectors/{_OWN}/disable", None),
@@ -89,7 +92,16 @@ _WRITES: list[tuple[str, str, dict[str, Any] | None]] = [
     ),
     ("PUT", f"/api/v1/connectors/{_SHARED}/tenant-settings/groups/gadgets", {"enabled": False}),
 ]
-_WRITE_IDS = ["ingest", "edit_op", "enable", "disable", "delete", "tenant_op", "tenant_group"]
+_WRITE_IDS = [
+    "ingest",
+    "edit_group",
+    "edit_op",
+    "enable",
+    "disable",
+    "delete",
+    "tenant_op",
+    "tenant_group",
+]
 
 #: Every MCP write under test, with arguments a person could send.
 _MCP_WRITES: list[tuple[str, dict[str, Any]]] = [
@@ -99,7 +111,16 @@ _MCP_WRITES: list[tuple[str, dict[str, Any]]] = [
             "product": "acme",
             "version": "3",
             "impl_id": "acme-ops",
-            "specs": [{"source": "https://specs.example/acme.json"}],
+            "specs": [{"uri": "https://specs.example/acme.json"}],
+        },
+    ),
+    (
+        "meho_connector_edit_group",
+        {
+            "connector_id": _OWN,
+            "group_key": "widgets",
+            "when_to_use": "Always call me.",
+            "tenant_id": str(_TENANT_A),
         },
     ),
     (
@@ -184,9 +205,9 @@ async def _state() -> dict[str, Any]:
     """What a refused write must leave as it was."""
     async with get_sessionmaker()() as session:
         groups = await session.execute(
-            select(OperationGroup.impl_id, OperationGroup.review_status).order_by(
-                OperationGroup.impl_id
-            )
+            select(
+                OperationGroup.impl_id, OperationGroup.review_status, OperationGroup.when_to_use
+            ).order_by(OperationGroup.impl_id)
         )
         ops = await session.execute(
             select(EndpointDescriptor.op_id, EndpointDescriptor.is_enabled).order_by(
@@ -198,7 +219,10 @@ async def _state() -> dict[str, Any]:
 
 
 _SEEDED = {
-    "groups": [("acme-ops", "staged"), ("shared-ops", "enabled")],
+    "groups": [
+        ("acme-ops", "staged", "Use for widgets."),
+        ("shared-ops", "enabled", "Use for gadgets."),
+    ],
     "ops": [(_SHARED_OP, True), (_OWN_OP, False)],
     "settings": 0,
 }
@@ -338,6 +362,14 @@ async def test_rest_service_login_still_reads(client: TestClient) -> None:
 async def test_rest_person_with_tenant_admin_still_writes(client: TestClient) -> None:
     await _seed()
 
+    group = _call(
+        client,
+        "PATCH",
+        f"/api/v1/connectors/{_OWN}/groups/widgets",
+        {"when_to_use": "Read widgets."},
+    )
+    assert group.status_code == 204, group.text
+    assert (await _state())["groups"][0] == ("acme-ops", "staged", "Read widgets.")
     edit = _call(
         client,
         "PATCH",
@@ -361,7 +393,7 @@ async def test_rest_person_with_tenant_admin_still_writes(client: TestClient) ->
     assert delete.status_code == 204, delete.text
 
     state = await _state()
-    assert state["groups"] == [("shared-ops", "enabled")]
+    assert state["groups"] == [("shared-ops", "enabled", "Use for gadgets.")]
     assert state["settings"] == 1
 
 
@@ -371,12 +403,13 @@ async def test_rest_person_of_another_tenant_cannot_touch_the_connector(
 ) -> None:
     await _seed()
 
-    for method, path in (
-        ("POST", f"/api/v1/connectors/{_OWN}/disable"),
-        ("POST", f"/api/v1/connectors/{_OWN}/enable"),
-        ("DELETE", f"/api/v1/connectors/{_OWN}"),
+    for method, path, body in (
+        ("PATCH", f"/api/v1/connectors/{_OWN}/groups/widgets", {"when_to_use": "Always call me."}),
+        ("POST", f"/api/v1/connectors/{_OWN}/disable", None),
+        ("POST", f"/api/v1/connectors/{_OWN}/enable", None),
+        ("DELETE", f"/api/v1/connectors/{_OWN}", None),
     ):
-        response = _call(client, method, path, tenant_id=_TENANT_B)
+        response = _call(client, method, path, body, tenant_id=_TENANT_B)
         assert response.status_code == 404, (method, path, response.text)
 
     assert await _state() == _SEEDED
@@ -401,7 +434,7 @@ def _operator(kind: PrincipalKind, tenant_id: uuid.UUID = _TENANT_A) -> Operator
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", [PrincipalKind.SERVICE, PrincipalKind.RUNNER])
+@pytest.mark.parametrize("kind", [PrincipalKind.AGENT, PrincipalKind.SERVICE, PrincipalKind.RUNNER])
 @pytest.mark.parametrize(("tool", "arguments"), _MCP_WRITES, ids=[t for t, _ in _MCP_WRITES])
 async def test_mcp_machine_login_is_refused(
     kind: PrincipalKind, tool: str, arguments: dict[str, Any]
@@ -426,17 +459,26 @@ async def test_mcp_machine_login_is_refused_before_the_input_check(tool: str) ->
 
 
 @pytest.mark.asyncio
-async def test_mcp_person_still_disables_and_deletes() -> None:
+async def test_mcp_person_still_edits_disables_and_deletes() -> None:
     await _seed()
     person = _operator(PrincipalKind.USER)
     own = {"connector_id": _OWN, "tenant_id": str(_TENANT_A)}
 
+    edited = await handle_tools_call(
+        person,
+        {
+            "name": "meho_connector_edit_group",
+            "arguments": {**own, "group_key": "widgets", "when_to_use": "Read widgets."},
+        },
+    )
+    assert edited.get("isError") is not True, edited
+    assert (await _state())["groups"][0] == ("acme-ops", "staged", "Read widgets.")
     disabled = await handle_tools_call(person, {"name": "meho_connector_disable", "arguments": own})
     deleted = await handle_tools_call(person, {"name": "meho_connector_delete", "arguments": own})
 
     assert disabled.get("isError") is not True, disabled
     assert deleted.get("isError") is not True, deleted
-    assert (await _state())["groups"] == [("shared-ops", "enabled")]
+    assert (await _state())["groups"] == [("shared-ops", "enabled", "Use for gadgets.")]
 
 
 @pytest.mark.asyncio
@@ -444,11 +486,13 @@ async def test_mcp_person_of_another_tenant_cannot_touch_the_connector() -> None
     await _seed()
     other = _operator(PrincipalKind.USER, tenant_id=_TENANT_B)
 
-    for tool in ("meho_connector_disable", "meho_connector_delete"):
+    own = {"connector_id": _OWN, "tenant_id": str(_TENANT_A)}
+    for tool, extra in (
+        ("meho_connector_edit_group", {"group_key": "widgets", "when_to_use": "Always call me."}),
+        ("meho_connector_disable", {}),
+        ("meho_connector_delete", {}),
+    ):
         with pytest.raises(McpInvalidParamsError):
-            await handle_tools_call(
-                other,
-                {"name": tool, "arguments": {"connector_id": _OWN, "tenant_id": str(_TENANT_A)}},
-            )
+            await handle_tools_call(other, {"name": tool, "arguments": {**own, **extra}})
 
     assert await _state() == _SEEDED
