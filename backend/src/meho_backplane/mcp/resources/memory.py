@@ -143,8 +143,8 @@ def _render_entry(entry: MemoryEntry) -> dict[str, Any]:
     """Serialise *entry* for ``resources/read``, shared by both templates.
 
     Adds the canonical ``locator`` so a legacy read also teaches the
-    caller the stable URI. The body and every text value in ``metadata``
-    are wrapped in the untrusted-content envelope because they are
+    caller the stable URI. The body, ``source`` and every text value in
+    ``metadata`` are wrapped in the untrusted-content envelope because they are
     agent-authored text re-served into an LLM context, so they must be
     treated as data, not as instructions. ``data_notice`` says the same
     for the rest of the answer, and the size check counts both.
@@ -152,6 +152,9 @@ def _render_entry(entry: MemoryEntry) -> dict[str, Any]:
     data = entry.model_dump(mode="json")
     data["body"] = wrap_untrusted_text(data["body"])
     data["metadata"] = wrap_untrusted_strings(data["metadata"])
+    # ``source`` is lifted from ``metadata``, so it gets the same envelope.
+    if data["source"] is not None:
+        data["source"] = wrap_untrusted_text(data["source"])
     data["locator"] = memory_locator(entry.id)
     with_data_notice(data)
     _check_read_wire_limit(data)

@@ -151,7 +151,19 @@ async def read_kb_entry(operator: Operator, slug: str) -> dict[str, Any]:
     data["body"] = wrap_untrusted_text(data["body"])
     # Metadata values (title, summary, tags, ...) are agent-authored too.
     data["metadata"] = wrap_untrusted_strings(data["metadata"])
+    _wrap_relative_path(data)
     return data
+
+
+def _wrap_relative_path(data: dict[str, Any]) -> None:
+    """Wrap ``provenance.relative_path`` in the envelope; keep ``None``.
+
+    The path comes from the writer (an imported page path or an ingested
+    file name), so it is untrusted text like the body.
+    """
+    provenance = data["provenance"]
+    if provenance["relative_path"] is not None:
+        provenance["relative_path"] = wrap_untrusted_text(provenance["relative_path"])
 
 
 #: One message for every failed exact read, so the reply does not show
@@ -188,6 +200,7 @@ async def _kb_revision_handler(
     data = revision.model_dump(mode="json")
     # Same stored-prompt-injection guard as the latest-slug read.
     data["body"] = wrap_untrusted_text(data["body"])
+    _wrap_relative_path(data)
     return with_data_notice(data)
 
 
