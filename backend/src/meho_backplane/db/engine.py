@@ -165,15 +165,44 @@ class _CursorClosingConnection(sqlite3.Connection):
         super().__init__(*args, **kwargs)
         self._open_cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
 
-    def cursor(self, factory: Any = sqlite3.Cursor) -> Any:
-        made = super().cursor(factory)
+    def _keep(self, made: sqlite3.Cursor) -> sqlite3.Cursor:
         self._open_cursors.add(made)
         return made
 
+    def cursor(self, factory: Any = sqlite3.Cursor) -> Any:
+        return self._keep(super().cursor(factory))
+
+    # The C code of execute(), executemany() and executescript() makes its
+    # cursor without calling cursor(), so each one is kept here too.
+    def execute(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
+        return self._keep(super().execute(*args, **kwargs))
+
+    def executemany(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
+        return self._keep(super().executemany(*args, **kwargs))
+
+    def executescript(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
+        return self._keep(super().executescript(*args, **kwargs))
+
     def close(self) -> None:
-        for open_cursor in list(self._open_cursors):
-            open_cursor.close()
-        super().close()
+        """Close every open cursor, then the connection, even if a cursor fails.
+
+        The list is emptied first, so a second close() does not touch the
+        cursors of a closed connection. The first cursor error is raised
+        after the connection is closed.
+        """
+        open_cursors = list(self._open_cursors)
+        self._open_cursors.clear()
+        first_error: Exception | None = None
+        try:
+            for open_cursor in open_cursors:
+                try:
+                    open_cursor.close()
+                except Exception as error:
+                    first_error = first_error or error
+        finally:
+            super().close()
+        if first_error is not None:
+            raise first_error
 
 
 def _begin_real_sqlite_transactions(engine: AsyncEngine) -> None:
