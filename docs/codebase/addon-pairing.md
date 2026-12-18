@@ -117,7 +117,10 @@ token has the REST audience only, and it cannot sign in to the console. The
 MCP sign-in step (`verify_mcp_jwt_and_bind` in `mcp/auth.py`) still runs the
 same check (`reject_addon_on_mcp`), so a token minted for the MCP audience
 gets the answers of the table: 403 `addon_route_closed` for a paired add-on and
-403 `addon_login_not_paired` for an add-on login with no pairing.
+403 `addon_login_not_paired` for an add-on login with no pairing. The check
+reads the `azp` claim as well as the client id, because a person-kind token
+has no client id: a token an add-on client got for a person is refused the
+same way, on REST routes too.
 
 ## Contract negotiation and version skew
 

@@ -7,9 +7,12 @@
 and ``/model-prices`` write the same tenant columns as the settings import,
 which needs a person. Checks:
 
-* A service login with ``tenant_admin`` gets 403 ``human_principal_required``
-  on each route, also with an empty body, and the column does not change.
-* An agent login gets 403 too.
+* A service or agent login with ``tenant_admin`` gets 403
+  ``human_principal_required`` on each route, and the column does not change.
+* The person check runs before the body is read and before the role check:
+  an empty body, a body of the wrong type, and a machine login with a low
+  role all get ``human_principal_required``, not 422 or ``insufficient_role``.
+* A runner login gets 403 and the column does not change.
 * The service login can still read the flight-recorder policy and the prices.
 * A person with ``tenant_admin`` still changes each policy, and only for the
   own tenant: the second tenant's row stays as it was.
@@ -99,13 +102,22 @@ async def _column(tenant_id: uuid.UUID, column: str) -> Any:
         return getattr(tenant, column)
 
 
-def _send(method: str, route: str, body: dict[str, Any] | None, kind: str | None) -> Any:
+def _send(
+    method: str,
+    route: str,
+    body: Any,
+    kind: str | None,
+    *,
+    role: str = "tenant_admin",
+    runner_id: str | None = None,
+) -> Any:
     token = mint_token(
         _KEY,
         sub=f"caller-{kind or 'person'}",
         tenant_id=str(_TENANT_A),
-        tenant_role="tenant_admin",
+        tenant_role=role,
         principal_kind=kind,
+        runner_id=runner_id,
     )
     with respx.mock(assert_all_called=False) as router:
         mock_discovery_and_jwks(router, public_jwks(_KEY))
@@ -114,41 +126,70 @@ def _send(method: str, route: str, body: dict[str, Any] | None, kind: str | None
         )
 
 
+_ROUTES = [route for route, _, _, _ in _CHANGES]
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
 @pytest.mark.parametrize(("route", "body", "column", "changed"), _CHANGES, ids=_ROUTE_IDS)
-async def test_a_service_login_cannot_change_a_policy(
-    route: str, body: dict[str, Any], column: str, changed: Any
+async def test_a_machine_login_cannot_change_a_policy(
+    kind: str, route: str, body: dict[str, Any], column: str, changed: Any
 ) -> None:
     await _seed()
     before = await _column(_TENANT_A, column)
     assert before != changed
-    response = _send("PATCH", route, body, "service")
+    response = _send("PATCH", route, body, kind)
     assert response.status_code == 403, response.text
     assert response.json()["detail"] == _REFUSED
     assert await _column(_TENANT_A, column) == before
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
 @pytest.mark.parametrize(
-    "route", ["/api/v1/tenants/flight-recorder-policy", "/api/v1/tenants/mail-recipient-policy"]
+    "body", [{}, ["not", "an", "object"], "text"], ids=["empty", "list", "text"]
 )
-async def test_an_empty_body_from_a_service_login_is_refused_too(route: str) -> None:
+@pytest.mark.parametrize("route", _ROUTES, ids=_ROUTE_IDS)
+async def test_an_empty_or_bad_body_from_a_machine_login_gets_the_person_refusal(
+    kind: str, body: Any, route: str
+) -> None:
     await _seed()
-    response = _send("PATCH", route, {}, "service")
+    response = _send("PATCH", route, body, kind)
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == _REFUSED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
+@pytest.mark.parametrize("route", _ROUTES, ids=_ROUTE_IDS)
+async def test_a_machine_login_with_a_low_role_gets_the_person_refusal(
+    kind: str, route: str
+) -> None:
+    await _seed()
+    response = _send("PATCH", route, {}, kind, role="operator")
     assert response.status_code == 403, response.text
     assert response.json()["detail"] == _REFUSED
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("route", "body", "column", "changed"), _CHANGES, ids=_ROUTE_IDS)
-async def test_an_agent_login_cannot_change_a_policy(
+async def test_a_runner_login_cannot_change_a_policy(
     route: str, body: dict[str, Any], column: str, changed: Any
 ) -> None:
     await _seed()
     before = await _column(_TENANT_A, column)
-    response = _send("PATCH", route, body, "agent")
+    response = _send("PATCH", route, body, "runner", runner_id=str(uuid.uuid4()))
     assert response.status_code == 403, response.text
     assert await _column(_TENANT_A, column) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", _ROUTES, ids=_ROUTE_IDS)
+async def test_a_person_with_a_low_role_still_gets_the_role_refusal(route: str) -> None:
+    await _seed()
+    response = _send("PATCH", route, {}, None, role="operator")
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "insufficient_role"
 
 
 @pytest.mark.asyncio

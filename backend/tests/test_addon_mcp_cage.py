@@ -11,6 +11,10 @@ same check. Checks, with a signed token for the MCP audience:
   ``addon_route_closed``.
 * A login with an add-on client id and no pairing gets 403
   ``addon_login_not_paired``; so does the old login of an add-on paired anew.
+* A person-kind token whose ``azp`` is an add-on client id (its client id is
+  empty) gets the same answers, also with an interactive ``sid``.
+* A session with no tenant chosen is refused the same way, and a failed
+  pairing lookup refuses the call instead of letting it through.
 * A person, and a service login with no pairing, still get an answer.
 * The pairing of tenant A does not touch a service login of tenant B, and the
   add-on of tenant A is refused also when its token names tenant B.
@@ -26,6 +30,7 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 
+from meho_backplane.auth import addon_routes
 from meho_backplane.auth.addon_routes import (
     CLOSED_CODE,
     CLOSED_MESSAGE,
@@ -33,9 +38,12 @@ from meho_backplane.auth.addon_routes import (
     UNPAIRED_MESSAGE,
 )
 from meho_backplane.auth.jwt import clear_jwks_cache
+from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.role_refusal import RoleRefusedError
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AddonPairing, Tenant
 from meho_backplane.main import app
+from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.settings import get_settings
 
 from ._oidc_jwt_helpers import (
@@ -101,7 +109,11 @@ def _ping(
     kind: str | None = "service",
     client_id: str | None = None,
     tenant: uuid.UUID = _TENANT_A,
+    claims: dict[str, Any] | None = None,
 ) -> tuple[int, Any]:
+    extra = dict(claims or {})
+    if client_id is not None:
+        extra["client_id"] = client_id
     token = mint_token(
         _KEY,
         sub=sub,
@@ -109,7 +121,7 @@ def _ping(
         tenant_role="operator",
         audience=_MCP_AUDIENCE,
         principal_kind=kind,
-        extra_claims={"client_id": client_id} if client_id is not None else None,
+        extra_claims=extra or None,
     )
     with respx.mock(assert_all_called=False) as router:
         mock_discovery_and_jwks(router, public_jwks(_KEY))
@@ -166,3 +178,72 @@ async def test_the_pairing_of_one_tenant_and_a_service_login_of_another() -> Non
     status, body = _ping("svc-of-b", client_id="svc:b", tenant=_TENANT_B)
     assert status == 200, body
     assert _ping("sa-auto", client_id="addon:auto", tenant=_TENANT_B) == (403, _CLOSED)
+
+
+@pytest.mark.asyncio
+async def test_a_person_kind_token_with_an_addon_azp_and_no_pairing_is_refused() -> None:
+    """A person-kind token has no client id, so the ``azp`` claim is checked too."""
+    await _seed((_TENANT_A, "auto", "sa-auto", True))
+    assert _ping("person-x", kind="user", claims={"azp": "addon:ghost"}) == (403, _UNPAIRED)
+    # An interactive session (``sid``) is a person-kind token as well. The
+    # pairing of "auto" belongs to another login, so this token has none.
+    interactive = {"azp": "addon:auto", "sid": str(uuid.uuid4())}
+    assert _ping("person-y", kind=None, claims=interactive) == (403, _UNPAIRED)
+
+
+@pytest.mark.asyncio
+async def test_a_person_kind_token_of_a_pairing_with_no_login_id_is_refused() -> None:
+    """A pairing with no recorded login id is found by the add-on client id."""
+    await _seed((_TENANT_A, "legacy", None, True))
+    assert _ping("person-z", kind="user", claims={"azp": "addon:legacy"}) == (403, _CLOSED)
+
+
+@pytest.mark.asyncio
+async def test_a_person_with_a_plain_azp_still_reaches_mcp() -> None:
+    await _seed((_TENANT_A, "auto", "sa-auto", True))
+    status, body = _ping("person-1", kind="user", claims={"azp": "meho-cli"})
+    assert status == 200, body
+    assert body["result"] == {}
+
+
+def _operator(sub: str, *, kind: PrincipalKind, azp: str | None, client_id: str | None) -> Operator:
+    return Operator(
+        sub=sub,
+        raw_jwt="not-a-real-token",
+        tenant_id=_TENANT_A,
+        tenant_role=TenantRole.OPERATOR,
+        principal_kind=kind,
+        client_id=client_id,
+        azp=azp,
+        tenant_chosen=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_addon_with_no_tenant_chosen_is_refused() -> None:
+    """The add-on check runs before the no-tenant path lets a session through."""
+    await _seed((_TENANT_A, "auto", "sa-auto", True))
+    paired = _operator("sa-auto", kind=PrincipalKind.SERVICE, azp=None, client_id="addon:auto")
+    with pytest.raises(RoleRefusedError) as refused:
+        await verify_mcp_jwt_and_bind(paired)
+    assert refused.value.detail == CLOSED_CODE
+    ghost = _operator("person-x", kind=PrincipalKind.USER, azp="addon:ghost", client_id=None)
+    with pytest.raises(RoleRefusedError) as refused:
+        await verify_mcp_jwt_and_bind(ghost)
+    assert refused.value.detail == UNPAIRED_CODE
+
+
+@pytest.mark.asyncio
+async def test_a_failed_pairing_lookup_refuses_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When MEHO cannot read the pairings, an add-on login does not get through."""
+
+    def _broken() -> Any:
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr(addon_routes, "get_sessionmaker", _broken)
+    for operator in (
+        _operator("sa-auto", kind=PrincipalKind.SERVICE, azp=None, client_id="addon:auto"),
+        _operator("person-x", kind=PrincipalKind.USER, azp="addon:auto", client_id=None),
+    ):
+        with pytest.raises(RuntimeError, match="database is down"):
+            await verify_mcp_jwt_and_bind(operator)

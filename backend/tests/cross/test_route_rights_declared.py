@@ -75,6 +75,7 @@ RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
         "meho_backplane.api.v1.sessions:_require.<locals>.check",
         "meho_backplane.api.v1.targets:_require_admin_person",
         "meho_backplane.api.v1.tenants:_require_admin_or_platform_admin",
+        "meho_backplane.api.v1.tenants:_require_human_tenant_admin",
         "meho_backplane.api.v1.topology:_require_admin_person",
         "meho_backplane.auth.rbac:require_approvals_access",
         "meho_backplane.auth.rbac:require_call_role",

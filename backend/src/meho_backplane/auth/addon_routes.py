@@ -6,7 +6,7 @@
 A paired add-on is a service login with a pairing record
 (:class:`~meho_backplane.db.models.AddonPairing`). MEHO finds the record by
 the login's ``sub``; the client id counts only for a record with no login id.
-A token whose client id has the add-on form (``addon:<name>``,
+A token whose client id or ``azp`` has the add-on form (``addon:<name>``,
 :data:`ADDON_CLIENT_ID_PREFIX`) and that has no pairing record reaches no
 route: MEHO cannot tell its rights, so it refuses. This also holds for the
 token of an old login after the same name is paired anew.
@@ -123,6 +123,19 @@ CLOSED_MESSAGE: Final[str] = (
 )
 
 
+def _addon_client_id(operator: Operator) -> str | None:
+    """The token's client id when it has the add-on form, else ``None``.
+
+    The client id of a person-kind token is ``None``, so the ``azp`` claim
+    counts too: a token an add-on client got for a person still has the
+    add-on form.
+    """
+    for value in (operator.client_id, operator.azp):
+        if value and value.startswith(ADDON_CLIENT_ID_PREFIX):
+            return value
+    return None
+
+
 async def _pairing_of(operator: Operator) -> AddonPairing | None:
     """The current pairing record of *operator*: the row whose login id is the token's ``sub``.
 
@@ -131,10 +144,11 @@ async def _pairing_of(operator: Operator) -> AddonPairing | None:
     token of the old login matches no row.
     """
     match = [AddonPairing.service_account_sub == operator.sub]
-    if operator.client_id:
+    client_id = operator.client_id or _addon_client_id(operator)
+    if client_id:
         match.append(
             and_(
-                AddonPairing.keycloak_client_id == operator.client_id,
+                AddonPairing.keycloak_client_id == client_id,
                 AddonPairing.service_account_sub.is_(None),
             )
         )
@@ -154,17 +168,18 @@ def is_paired_addon(request: Request) -> bool:
 async def _pairing_or_refuse(operator: Operator) -> AddonPairing | None:
     """The pairing record of a paired add-on, or ``None`` for any other login.
 
-    A token with an add-on client id and no pairing record is refused.
+    A token with an add-on client id (or ``azp``) and no pairing record is
+    refused, whatever its principal kind.
     """
-    addon_form = (operator.client_id or "").startswith(ADDON_CLIENT_ID_PREFIX)
-    if operator.principal_kind is not PrincipalKind.SERVICE and not addon_form:
+    addon_client_id = _addon_client_id(operator)
+    if operator.principal_kind is not PrincipalKind.SERVICE and addon_client_id is None:
         return None
     pairing = await _pairing_of(operator)
-    if pairing is None and addon_form:
+    if pairing is None and addon_client_id is not None:
         structlog.get_logger(__name__).warning(
             "addon_login_without_pairing",
             operator_sub=operator.sub,
-            client_id=operator.client_id,
+            client_id=addon_client_id,
         )
         raise RoleRefusedError(UNPAIRED_CODE, UNPAIRED_MESSAGE)
     return pairing
