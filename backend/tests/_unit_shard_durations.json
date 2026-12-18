@@ -448,6 +448,7 @@
   "tests/test_connector_declaration_start.py": 5.23,
   "tests/test_connector_declarations_api.py": 2.66,
   "tests/test_connector_declarations_hosts.py": 3.32,
+  "tests/test_connector_guides.py": 1.5,
   "tests/test_connector_kit.py": 36.6,
   "tests/test_connector_kit_check_before_send.py": 1.18,
   "tests/test_connector_kit_login_request.py": 0.95,
