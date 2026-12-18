@@ -60,12 +60,14 @@ class CallHeaders(dict[str, str]):
     def copy(self) -> CallHeaders:
         return CallHeaders(self)
 
-    def __or__(self, other: object) -> CallHeaders:
+    # dict types ``|`` with generic overloads that return a plain dict; this
+    # override keeps the CallHeaders type on purpose.
+    def __or__(self, other: object) -> CallHeaders:  # type: ignore[override]
         if not isinstance(other, Mapping):
             return NotImplemented
         return CallHeaders({**self, **other})
 
-    def __ror__(self, other: object) -> CallHeaders:
+    def __ror__(self, other: object) -> CallHeaders:  # type: ignore[override]
         if not isinstance(other, Mapping):
             return NotImplemented
         return CallHeaders({**other, **self})
