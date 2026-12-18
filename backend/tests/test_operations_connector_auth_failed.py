@@ -77,6 +77,7 @@ from meho_backplane.operations._errors import (
     RESTAGE_KV_PUT_DATA_ARG,
     _auth_restage_remediation,
     _shell_arg,
+    _without_retry_advice,
     is_auth_failed_status,
     result_connector_auth_failed,
 )
@@ -1084,7 +1085,7 @@ def test_restage_hint_uses_the_default_store_when_settings_cannot_load(
     def _no_settings() -> None:
         raise KeyError("DATABASE_URL")
 
-    monkeypatch.setattr("meho_backplane.operations._errors.get_settings", _no_settings)
+    monkeypatch.setattr("meho_backplane.operations._errors_restage.get_settings", _no_settings)
 
     text = _auth_restage_remediation("vrli-lab", "tenants/tid/vrli-lab")
 
@@ -1103,6 +1104,51 @@ def test_shell_arg_keeps_a_safe_value_as_one_word(value: str) -> None:
 def test_shell_arg_refuses_a_value_outside_the_safe_set(value: str) -> None:
     """A value outside the safe set, or one that starts with ``-``, is no command word."""
     assert _shell_arg(value) is None
+
+
+def test_the_hint_helpers_import_back_from_errors_as_the_same_objects() -> None:
+    """``_errors`` gives back the helpers of ``_errors_restage``, not copies of them."""
+    from meho_backplane.operations import _errors, _errors_restage
+
+    for name in (
+        "RESTAGE_KV_PUT_DATA_ARG",
+        "_auth_missing_right_remediation",
+        "_auth_restage_remediation",
+        "_auth_scheme_remediation",
+        "_shell_arg",
+        "_without_retry_advice",
+    ):
+        assert getattr(_errors, name) is getattr(_errors_restage, name), name
+    assert _auth_restage_remediation.__module__ == _errors_restage.__name__
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("Store it in Vault, then retry.", "Store it in Vault.", id="clause"),
+        pytest.param("Fix it. Try again. Then check.", "Fix it. Then check.", id="sentence"),
+        pytest.param("Do not retry. Check it.", "Do not retry. Check it.", id="do-not-retry"),
+        pytest.param("Check the target.", "Check the target.", id="no-retry"),
+        pytest.param("", "", id="empty"),
+    ],
+)
+def test_without_retry_advice_cuts_only_the_advice_to_send_again(text: str, expected: str) -> None:
+    """A "then retry" clause and a retry sentence go; "do not retry" and other text stay."""
+    assert _without_retry_advice(text) == expected
+
+
+def test_restage_hint_of_each_tenant_names_only_its_own_path() -> None:
+    """Two tenants with the same target name each get the Vault path of their own ref."""
+    tenant_a = "tenants/00000000-0000-0000-0000-00000000a401/vrli-lab"
+    tenant_b = "tenants/00000000-0000-0000-0000-00000000b402/vrli-lab"
+
+    text_a = _auth_restage_remediation("vrli-lab", tenant_a)
+    text_b = _auth_restage_remediation("vrli-lab", tenant_b)
+
+    assert f"kv put secret {tenant_a} " in text_a
+    assert tenant_b not in text_a
+    assert f"kv put secret {tenant_b} " in text_b
+    assert tenant_a not in text_b
 
 
 def test_result_connector_auth_failed_after_relogin_cause_and_no_restage() -> None:

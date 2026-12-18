@@ -314,6 +314,14 @@ the envelope verbatim. Redaction runs first so a secret straddling
 the cap boundary cannot survive truncation as a cleartext fragment
 the patterns no longer match. See `docs/codebase/redaction.md`.
 
+**The fix-it text of `connector_auth_failed` has its own module.**
+`operations/_errors_restage.py` builds the remediation text of
+`result_connector_auth_failed`: the restage steps for a stale
+credential in each store, the check-the-auth-scheme text, the
+missing-right text, and `_without_retry_advice`. These helpers only
+build text. `operations/_errors.py` imports them back, so every
+existing import from `_errors` still works.
+
 **A refused input names the field and the kind of error, never the input.**
 One module builds every refusal of an input: `input_refusal.py`.
 
