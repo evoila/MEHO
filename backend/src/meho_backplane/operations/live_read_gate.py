@@ -29,11 +29,11 @@ from typing import Any
 
 import structlog
 
+from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.operator import Operator, PrincipalKind
 from meho_backplane.auth.permissions import resolve_verdict
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import PermissionVerdict
-from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.operations._validate import _revoked_agent_denial
 from meho_backplane.operations.decide_call import _agents
 from meho_backplane.operations.deny_reasons import (
@@ -54,8 +54,8 @@ class LiveReadDeniedError(Exception):
     """The caller may not run this read on this target.
 
     ``code`` is the stable error code (``agent_no_grant``,
-    ``agent_grant_denied``, ``read_scope_denied`` or ``policy_denied``). ``reason`` says why
-    and how a person changes it.
+    ``agent_grant_denied``, ``read_scope_denied`` or ``policy_denied``).
+    ``reason`` says why and how a person changes it.
     """
 
     def __init__(self, code: str, reason: str) -> None:
