@@ -20,7 +20,7 @@ import uuid
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 from meho_backplane.api.v1.approvals import (
     WithdrawRequestBody,

@@ -13488,11 +13488,11 @@
               "type": "integer",
               "maximum": 500,
               "minimum": 1,
-              "description": "Return at most this many requests (1..500). Defaults to 500. When more match, the X-Meho-More-Results header is 'true'.",
-              "default": 500,
+              "nullable": true,
+              "description": "Return at most this many requests (1..500). Omitted means 500. When more match, the X-Meho-More-Results header is 'true'.",
               "title": "Limit"
             },
-            "description": "Return at most this many requests (1..500). Defaults to 500. When more match, the X-Meho-More-Results header is 'true'."
+            "description": "Return at most this many requests (1..500). Omitted means 500. When more match, the X-Meho-More-Results header is 'true'."
           },
           {
             "name": "offset",

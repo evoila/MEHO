@@ -23,6 +23,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import Response
 from sqlalchemy import update
 
 from meho_backplane.api.v1.approvals import _view, get_approval_request, list_approvals

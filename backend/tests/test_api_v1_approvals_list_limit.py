@@ -203,7 +203,7 @@ def test_other_tenant_requests_do_not_count_toward_the_cap(client: TestClient) -
 def test_pages_of_requests_made_at_the_same_time_cover_every_request(
     client: TestClient, outcome_unknown: bool
 ) -> None:
-    """Equal ``created_at`` values: paging still returns each request exactly once, on both lists."""
+    """Equal ``created_at`` values: each list still pages every request exactly once."""
     tenant_id = uuid.uuid4()
     if outcome_unknown:
         uncertain = {"status": "error", "extras": {"execution_outcome": "uncertain"}}
