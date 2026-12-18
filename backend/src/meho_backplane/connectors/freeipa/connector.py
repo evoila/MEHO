@@ -60,6 +60,7 @@ from meho_backplane.connectors._shared.credential_backend import CredentialsRead
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.login_mark import login_request
 from meho_backplane.connectors._shared.rejected_token import drop_rejected_token
+from meho_backplane.connectors._shared.secret_echo import mentions_secret
 from meho_backplane.connectors._shared.secret_readers import SecretReaders
 from meho_backplane.connectors._shared.system_operator import (
     is_system_operator,
@@ -104,6 +105,9 @@ _PROBE_METHOD: Final[str] = f"POST {JSON_PATH} {PING_COMMAND}"
 #: The header in which FreeIPA names why it refused a login.
 _REJECTION_HEADER: Final[str] = "X-IPA-Rejection-Reason"
 
+#: Longest rejection reason kept in a login error.
+_REJECTION_REASON_LIMIT: Final[int] = 200
+
 #: Errors that mean "the target cannot be read now". The fingerprint turns them
 #: into ``reachable=False`` with the reason, instead of failing the probe.
 #: ``RuntimeError`` covers a refused login, a command error and a ``400``.
@@ -123,6 +127,19 @@ _REFERER_HINT: Final[str] = (
     "alias, set tls_server_name to the server's host name; MEHO then sends it "
     "as the Referer and as the HTTP Host."
 )
+
+
+def _rejection_reason(resp: httpx.Response, password: str) -> str | None:
+    """FreeIPA's reason for a refused login, cut short; ``None`` when it repeats the password.
+
+    The reason goes into the error message, and from there into logs and the
+    audit row. A server or a proxy in front of it that repeats the password
+    (as is or encoded) loses the whole reason, not just the password.
+    """
+    reason: str | None = resp.headers.get(_REJECTION_HEADER)
+    if not reason or mentions_secret([reason], password):
+        return None
+    return reason[:_REJECTION_REASON_LIMIT]
 
 
 class FreeipaRequestRefusedError(RuntimeError):
@@ -289,7 +306,7 @@ class FreeipaConnector(FreeipaIdentityWriteOps, FreeipaAccessWriteOps, HttpConne
         try:
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            reason = resp.headers.get(_REJECTION_HEADER)
+            reason = _rejection_reason(resp, password)
             message = (
                 f"freeipa login failed for target {target.name!r}: POST {LOGIN_PATH} "
                 f"returned HTTP {resp.status_code}" + (f" ({reason})" if reason else "")

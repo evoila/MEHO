@@ -66,6 +66,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from meho_backplane.connectors.adapters.http import _read_capped_json_response
 from meho_backplane.connectors.keycloak._paths import (
     _ADMIN_REALM_PATH,
     _AUTH_CONFIG_PATH,
@@ -210,7 +211,7 @@ async def get_admin_list_strict(
     await connector._realm_checks.ensure(connector, target, operator, "GET", path)
     client = await connector._http_client(target)
     headers = await connector.auth_headers(target, operator)
-    resp = await client.request("GET", path, params=params, headers=headers)
+    resp = await _read_capped_json_response(client, "GET", path, params=params, headers=headers)
     resp.raise_for_status()
     payload = resp.json()
     if not isinstance(payload, list):

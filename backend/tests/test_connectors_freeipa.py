@@ -29,10 +29,12 @@ Fixture values are made up; no real host, user or id appears here.
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from unittest.mock import AsyncMock
+from urllib.parse import quote, quote_plus
 from uuid import UUID
 
 import httpx
@@ -64,7 +66,13 @@ from meho_backplane.connectors.registry import (
 )
 from meho_backplane.connectors.resolver import resolve_connector
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import DispatchTrace, DispatchTraceSpan, EndpointDescriptor, Tenant
+from meho_backplane.db.models import (
+    AuditLog,
+    DispatchTrace,
+    DispatchTraceSpan,
+    EndpointDescriptor,
+    Tenant,
+)
 from meho_backplane.flight_recorder.config import reset_flight_recorder_config_cache_for_testing
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import reset_handler_cache
@@ -461,6 +469,79 @@ async def test_refused_login_names_freeipa_reason(
     assert "401" in rendered
     assert "password-expired" in rendered
     assert PASSWORD not in rendered
+
+
+_PASSWORD_ECHOES = {
+    "as is": f"bad password {PASSWORD}",
+    "url encoded": f"bad password {quote(PASSWORD, safe='')}",
+    "form encoded": f"bad password {quote_plus(PASSWORD, safe='')}",
+    "html escaped": f"bad password {html.escape(PASSWORD)}",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("echo", list(_PASSWORD_ECHOES), ids=list(_PASSWORD_ECHOES))
+async def test_refused_login_drops_a_reason_that_repeats_the_password(
+    _stub_embedding: AsyncMock, session: AsyncSession, echo: str
+) -> None:
+    await register()
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.post(LOGIN).respond(401, headers={"X-IPA-Rejection-Reason": _PASSWORD_ECHOES[echo]})
+        result = await dispatch_op("freeipa.about", {})
+
+    assert result.status == "error"
+    rendered = _rendered(result)
+    assert "401" in rendered
+    assert "bad password" not in rendered
+    audit = json.dumps(
+        [
+            {column.name: getattr(row, column.name) for column in AuditLog.__table__.columns}
+            for row in (await session.execute(select(AuditLog))).scalars()
+        ],
+        default=str,
+    )
+    for text in (rendered, audit):
+        assert PASSWORD not in text
+        assert quote(PASSWORD, safe="") not in text
+
+
+@pytest.mark.asyncio
+async def test_refused_login_cuts_a_long_reason() -> None:
+    connector = FreeipaConnector(credentials_loader=credentials_loader)
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.post(LOGIN).respond(401, headers={"X-IPA-Rejection-Reason": "x" * 5000})
+        with pytest.raises(RuntimeError) as excinfo:
+            await connector.auth_headers(Target(), make_operator())
+    assert "x" * 200 in str(excinfo.value)
+    assert "x" * 201 not in str(excinfo.value)
+    await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_refused_login_checks_the_password_of_each_tenant() -> None:
+    """Two tenants, two passwords: each reason is checked against its own password."""
+    other_tenant = UUID("00000000-0000-0000-0000-0000000000e1")
+    other_password = "made-up-other-tenant-ipa-password"
+
+    async def _per_tenant(target: Any, _operator: Operator) -> dict[str, str]:
+        if target.tenant_id == other_tenant:
+            return {"username": USERNAME, "password": other_password}
+        return {"username": USERNAME, "password": PASSWORD}
+
+    first, second = Target(), Target()
+    second.tenant_id = other_tenant
+    connector = FreeipaConnector(credentials_loader=_per_tenant)
+    messages = []
+    for target, reason in ((first, f"bad {PASSWORD}"), (second, f"bad {other_password}")):
+        async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+            mock.post(LOGIN).respond(401, headers={"X-IPA-Rejection-Reason": reason})
+            with pytest.raises(RuntimeError) as excinfo:
+                await connector.auth_headers(target, make_operator())
+        messages.append(str(excinfo.value))
+    await connector.aclose()
+    assert all("401" in message and "bad" not in message for message in messages)
+    assert PASSWORD not in messages[0]
+    assert other_password not in messages[1]
 
 
 @pytest.mark.asyncio

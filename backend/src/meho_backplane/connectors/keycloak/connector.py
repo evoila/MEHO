@@ -84,6 +84,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -99,6 +100,7 @@ from meho_backplane.connectors._shared.cache_key import (
 )
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.login_mark import login_request
+from meho_backplane.connectors._shared.secret_echo import mentions_secret
 from meho_backplane.connectors._shared.secret_readers import SecretReaders
 from meho_backplane.connectors._shared.vault_creds import (
     CredentialsReadError,
@@ -108,6 +110,8 @@ from meho_backplane.connectors._shared.vault_creds import (
 from meho_backplane.connectors._shared.vcf_auth import is_acceptable_auth_model
 from meho_backplane.connectors.adapters.http import (
     HttpConnector,
+    ResponseTooLargeError,
+    _read_capped_json_response,
     _retryable,
     follow_no_redirect,
 )
@@ -291,7 +295,14 @@ _OAUTH2_TOKEN_ERROR_CODES: frozenset[str] = frozenset(
 )
 
 
-def _upstream_token_error_detail(response: httpx.Response) -> str:
+def _sent_secrets(creds: KeycloakAdminCredentials) -> tuple[str, ...]:
+    """The secret values the token request sends: the client secret or the password."""
+    if isinstance(creds, KeycloakClientCredentials):
+        return (creds.client_secret,)
+    return (creds.password,)
+
+
+def _upstream_token_error_detail(response: httpx.Response, secrets: Iterable[str]) -> str:
     """Render Keycloak's ``{error, error_description}`` as an operator hint.
 
     Keycloak's token endpoint returns an OAuth2 error body (RFC 6749 §5.2)
@@ -309,7 +320,9 @@ def _upstream_token_error_detail(response: httpx.Response) -> str:
     be non-secret) from injecting noise or leaking a value -- the
     no-secret-in-logs invariant. The ``error_description`` is length-capped; no
     other body field is ever echoed, keeping the surface to OAuth2's two
-    well-known non-secret keys.
+    well-known non-secret keys. An ``error_description`` that repeats one of
+    *secrets* (the client secret or password the request sent), in any
+    encoding :func:`.mentions_secret` knows, is left out entirely.
     """
     if "application/json" not in response.headers.get("content-type", "").lower():
         return ""
@@ -324,7 +337,11 @@ def _upstream_token_error_detail(response: httpx.Response) -> str:
         return ""
     parts = [f"error={error!r}"]
     description = body.get("error_description")
-    if isinstance(description, str) and description:
+    if (
+        isinstance(description, str)
+        and description
+        and not any(mentions_secret([description], secret) for secret in secrets)
+    ):
         truncated = description[:_MAX_ERROR_DESCRIPTION_CHARS]
         if len(description) > _MAX_ERROR_DESCRIPTION_CHARS:
             truncated += "…"
@@ -536,7 +553,9 @@ class KeycloakConnector(HttpConnector):
         token_path = fill_path(_TOKEN_PATH, {"realm": realms.admin_realm})
         try:
             with login_request():
-                resp = await client.post(
+                resp = await _read_capped_json_response(
+                    client,
+                    "POST",
                     token_path,
                     data=_token_request_body(creds),
                     headers={
@@ -551,9 +570,9 @@ class KeycloakConnector(HttpConnector):
             raise KeycloakAdminTokenError(
                 f"admin token request for target {target.name!r} against admin realm "
                 f"{realms.admin_realm!r} returned HTTP {exc.response.status_code}"
-                f"{_upstream_token_error_detail(exc.response)}"
+                f"{_upstream_token_error_detail(exc.response, _sent_secrets(creds))}"
             ) from exc
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, ResponseTooLargeError) as exc:
             raise KeycloakAdminTokenError(
                 f"admin token request for target {target.name!r} against admin realm "
                 f"{realms.admin_realm!r} failed: {type(exc).__name__}: {exc}"
@@ -822,7 +841,7 @@ class KeycloakConnector(HttpConnector):
         """The retried request of :meth:`_get_admin_list`."""
         client = await self._http_client(target)
         headers = await self.auth_headers(target, operator)
-        resp = await client.request("GET", path, params=params, headers=headers)
+        resp = await _read_capped_json_response(client, "GET", path, params=params, headers=headers)
         resp.raise_for_status()
         payload = resp.json()
         if isinstance(payload, list):

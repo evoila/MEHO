@@ -162,6 +162,25 @@ class KeycloakOp:
     caller_address: bool | None = None
 
 
+#: Largest ``max`` a list op sends to Keycloak. The same limit as the events reads.
+LIST_MAX_LIMIT: int = 1000
+
+
+def _list_max(params: dict[str, Any]) -> int | None:
+    """The ``max`` param of a list op: ``None`` when not given, else 1 to :data:`LIST_MAX_LIMIT`.
+
+    The dispatcher checks the schema first; this check also covers a direct
+    call. Anything else (``true``, ``0``, ``-1``, which Keycloak reads as "no
+    limit", or a number above the limit) raises instead of being sent.
+    """
+    value = params.get("max")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= LIST_MAX_LIMIT:
+        raise ValueError(f"max must be a whole number from 1 to {LIST_MAX_LIMIT}, got {value!r}")
+    return value
+
+
 # ---------------------------------------------------------------------------
 # Handler functions (bound-method shims on KeycloakConnector)
 # ---------------------------------------------------------------------------
@@ -208,8 +227,8 @@ async def keycloak_client_list(
     client_id = params.get("client_id")
     if isinstance(client_id, str) and client_id:
         query["clientId"] = client_id
-    max_results = params.get("max")
-    if isinstance(max_results, int):
+    max_results = _list_max(params)
+    if max_results is not None:
         query["max"] = max_results
     rows = await self._get_admin_list(
         target,
@@ -289,8 +308,8 @@ async def keycloak_user_list(
     username = params.get("username")
     if isinstance(username, str) and username:
         query["username"] = username
-    max_results = params.get("max")
-    if isinstance(max_results, int):
+    max_results = _list_max(params)
+    if max_results is not None:
         query["max"] = max_results
     rows = await self._get_admin_list(
         target,
@@ -413,8 +432,8 @@ async def keycloak_group_list(
     search = params.get("search")
     if isinstance(search, str) and search:
         query["search"] = search
-    max_results = params.get("max")
-    if isinstance(max_results, int):
+    max_results = _list_max(params)
+    if max_results is not None:
         query["max"] = max_results
     # Keycloak defaults briefRepresentation=true for the group list (attributes
     # omitted); only send the flag when the caller opts into the full body.
@@ -451,8 +470,8 @@ async def keycloak_group_member_list(
     realms = resolve_realm_config(target)
     group_uuid = str(params["id"])
     query: dict[str, Any] = {}
-    max_results = params.get("max")
-    if isinstance(max_results, int):
+    max_results = _list_max(params)
+    if max_results is not None:
         query["max"] = max_results
     rows = await self._get_admin_list(
         target,
@@ -634,7 +653,9 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 },
                 "max": {
                     "type": "integer",
-                    "description": "Cap on the number of clients returned.",
+                    "minimum": 1,
+                    "maximum": LIST_MAX_LIMIT,
+                    "description": "Cap on the number of clients returned (1 to 1000).",
                 },
             },
             "additionalProperties": False,
@@ -782,7 +803,9 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 },
                 "max": {
                     "type": "integer",
-                    "description": "Cap on the number of users returned.",
+                    "minimum": 1,
+                    "maximum": LIST_MAX_LIMIT,
+                    "description": "Cap on the number of users returned (1 to 1000).",
                 },
             },
             "additionalProperties": False,
@@ -985,7 +1008,9 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 },
                 "max": {
                     "type": "integer",
-                    "description": "Cap on the number of groups returned.",
+                    "minimum": 1,
+                    "maximum": LIST_MAX_LIMIT,
+                    "description": "Cap on the number of groups returned (1 to 1000).",
                 },
             },
             "additionalProperties": False,
@@ -1042,7 +1067,9 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 },
                 "max": {
                     "type": "integer",
-                    "description": "Cap on the number of members returned.",
+                    "minimum": 1,
+                    "maximum": LIST_MAX_LIMIT,
+                    "description": "Cap on the number of members returned (1 to 1000).",
                 },
             },
             "required": ["id"],

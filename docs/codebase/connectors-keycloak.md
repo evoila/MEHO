@@ -161,7 +161,10 @@ fresh target with no asserted version still resolves.
   an `application/json` body whose `error` is one of the six RFC 6749 §5.2
   codes — so an unrelated gateway/proxy JSON envelope (whose
   `error_description` is not schema-bound to be non-secret) never injects
-  noise or leaks a value. Any other body adds no detail.
+  noise or leaks a value. Any other body adds no detail. An
+  `error_description` that repeats the client secret or password the
+  request sent (as is, or JSON, URL, form or HTML encoded) is left out
+  whole; the `error` code stays.
 - `KeycloakAmbiguousVaultPayloadError` — raised when the admin Vault
   secret carries neither credential shape.
 
@@ -286,7 +289,13 @@ with the user reads below, and the two lock reads in "Lock status reads".
 Four more reads are not in this table: `keycloak.identity_provider.list`
 (described with the approval sign-in flow) and three in "Login setup reads"
 below. All are tagged `read-only` and dispatch via the admin-auth path. The
-realm is the target's `managed_realm` (no per-op realm param):
+realm is the target's `managed_realm` (no per-op realm param). The `max` of
+`keycloak.client.list`, `keycloak.user.list`, `keycloak.group.list` and
+`keycloak.group.member.list` is a whole number from 1 to 1000; anything else
+(also `-1`, which Keycloak reads as "no limit") is refused before a request
+goes out. Every Keycloak answer the connector reads itself (list reads, the
+token request, the login check) goes through the shared response byte cap,
+like the answers of `_get_json`:
 
 | op_id | Admin REST API | returns |
 |---|---|---|
@@ -1671,7 +1680,8 @@ password must be `accepted` and the old one `refused`.
   whose `error` is one of the six RFC 6749 §5.2 codes (the same gate as
   `KeycloakAdminTokenError`). Any other body gives `null` for both, so a
   proxy page that echoes the request never reaches the result or the
-  audit row. The description is cut short and the password masked.
+  audit row. The description is cut short. A description that repeats the
+  password, as is or encoded, is `null`.
 - The client must be public and allow direct access grants. `admin-cli` in
   `master` has them by default.
 - Risk level `dangerous`, approval required, group `user_login_check`. The op
