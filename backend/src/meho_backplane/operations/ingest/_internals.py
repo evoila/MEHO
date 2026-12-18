@@ -759,7 +759,9 @@ async def operator_disabled_op_ids(
     never cancels another tenant's, or the built-in row's, edit of the
     same ``op_id``. A tenant's row is edited only from inside that tenant,
     so for a tenant copy the query reads only that tenant's audit rows.
-    Each row must also name this copy (:func:`_edit_of_copy`).
+    Each row must also name this copy (:func:`_edit_of_copy`). An old
+    row that names no copy can keep an op off but never turn it on, and
+    on a tie in ``occurred_at`` the switch-off wins (fail closed).
 
     Implementation notes:
 
@@ -802,16 +804,13 @@ async def operator_disabled_op_ids(
         stmt = stmt.where(AuditLog.tenant_id == scope.tenant_id)
     result = await session.execute(stmt)
     rows = list(result.scalars().all())
-    latest_decision: dict[str, bool] = {}
+    latest_decision: dict[str, tuple[datetime, bool]] = {}
     for row in rows:
         payload = row.payload
         if not isinstance(payload, dict) or not _edit_of_copy(payload, scope.tenant_id):
             continue
         audit_op_id = payload.get("op_id")
         if not isinstance(audit_op_id, str) or audit_op_id not in valid_op_ids:
-            continue
-        if audit_op_id in latest_decision:
-            # Newer row already recorded; skip the older one.
             continue
         if "is_enabled_set_to" not in payload:
             # This edit_op call did not touch is_enabled — the
@@ -821,8 +820,17 @@ async def operator_disabled_op_ids(
         decision = payload.get("is_enabled_set_to")
         if not isinstance(decision, bool):
             continue
-        latest_decision[audit_op_id] = decision
-    return [op_id for op_id, enabled in latest_decision.items() if enabled is False]
+        if decision and "row_tenant_id" not in payload and "scope" not in payload:
+            # An old row that does not say which copy it edited may come
+            # from another tenant: it can keep an op off, never turn it on.
+            continue
+        newer = latest_decision.get(audit_op_id)
+        if newer is None:
+            latest_decision[audit_op_id] = (row.occurred_at, decision)
+        elif newer[0] == row.occurred_at and not decision:
+            # Two edits at the same moment: the switch-off wins.
+            latest_decision[audit_op_id] = (row.occurred_at, False)
+    return [op_id for op_id, (_, enabled) in latest_decision.items() if not enabled]
 
 
 def _edit_of_copy(payload: dict[str, object], tenant_id: UUID | None) -> bool:
@@ -831,12 +839,14 @@ def _edit_of_copy(payload: dict[str, object], tenant_id: UUID | None) -> bool:
     ``tenant_id`` ``None`` is the built-in copy. A row names the tenant of the
     edited row in ``row_tenant_id``. Older rows do not: they name only the kind
     of copy in ``scope`` (``"tenant"`` or ``"install"``), and rows older still
-    name neither, so they count for every copy, as they always did.
+    name neither, so they count for every copy (and can only keep an op off,
+    see :func:`operator_disabled_op_ids`). Any other value matches no copy.
     """
     if "row_tenant_id" in payload:
         return payload["row_tenant_id"] == (None if tenant_id is None else str(tenant_id))
-    scope_name = payload.get("scope")
-    return scope_name is None or scope_name == ("install" if tenant_id is None else "tenant")
+    if "scope" not in payload:
+        return True
+    return payload["scope"] == ("install" if tenant_id is None else "tenant")
 
 
 async def cascade_is_enabled(

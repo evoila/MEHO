@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
@@ -189,23 +190,92 @@ async def test_edit_audit_row_names_the_tenant_of_the_edited_row() -> None:
     assert [p.get("row_tenant_id", "absent") for p in payloads] == [str(tenant_a), None, "absent"]
 
 
+async def _old_edit_row(tenant_id: uuid.UUID, is_enabled: bool, **fields: object) -> None:
+    """Write an ``edit_op`` audit row the way older MEHO versions did, without ``row_tenant_id``."""
+    async with get_sessionmaker()() as session:
+        await write_audit_row(
+            session,
+            operator_sub=f"test-operator-{tenant_id}",
+            operator_tenant_id=tenant_id,
+            op_id=OP_EDIT_OP,
+            payload={
+                "connector_id": _CONNECTOR,
+                "op_id": _OP,
+                "is_enabled_set_to": is_enabled,
+                **fields,
+            },
+        )
+        await session.commit()
+
+
 async def test_older_audit_row_of_another_tenant_is_not_read() -> None:
     """An audit row without ``row_tenant_id`` counts only in the tenant that wrote it."""
     tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
     await _seed_copy(tenant_a)
+    await _old_edit_row(tenant_b, False)
+
+    await ReviewService(_operator(tenant_a)).enable_connector(_CONNECTOR, tenant_id=tenant_a)
+
+    assert await _enabled(tenant_a) == {_OP: True, _OTHER_OP: True}
+
+
+async def test_old_switch_on_that_names_no_copy_does_not_undo_a_built_in_switch_off() -> None:
+    """Old rows name neither copy: tenant B's later switch-on cannot turn the built-in op on."""
+    admin_tenant, tenant_b = uuid.uuid4(), uuid.uuid4()
+    await _seed_copy(None)
+    await _old_edit_row(admin_tenant, False)
+    await _old_edit_row(tenant_b, True)
+
+    admin = ReviewService(_operator(admin_tenant, platform_admin=True))
+    await admin.enable_connector(_CONNECTOR, tenant_id=None)
+
+    assert await _enabled(None) == {_OP: False, _OTHER_OP: True}
+
+
+async def test_old_switch_on_that_names_no_copy_keeps_the_own_tenant_op_off() -> None:
+    """Fail closed: an old switch-on that names no copy is not trusted, even in the same tenant."""
+    tenant_a = uuid.uuid4()
+    await _seed_copy(tenant_a)
+    await _old_edit_row(tenant_a, False)
+    await _old_edit_row(tenant_a, True)
+
+    await ReviewService(_operator(tenant_a)).enable_connector(_CONNECTOR, tenant_id=tenant_a)
+
+    assert await _enabled(tenant_a) == {_OP: False, _OTHER_OP: True}
+
+
+async def test_switch_on_after_an_old_row_that_names_no_copy_turns_the_op_on() -> None:
+    """A newer row that names the copy wins over an old switch-off that names no copy."""
+    tenant_a = uuid.uuid4()
+    await _seed_copy(tenant_a)
+    await _old_edit_row(tenant_a, False)
+    await ReviewService(_operator(tenant_a)).edit_op(
+        _CONNECTOR, _OP, tenant_id=tenant_a, is_enabled=True
+    )
+
+    await ReviewService(_operator(tenant_a)).enable_connector(_CONNECTOR, tenant_id=tenant_a)
+
+    assert await _enabled(tenant_a) == {_OP: True, _OTHER_OP: True}
+
+
+@pytest.mark.parametrize("order", [(False, True), (True, False)])
+async def test_switch_off_wins_when_two_edits_have_the_same_time(order: tuple[bool, bool]) -> None:
+    """Two edits of the same copy at the same moment: the op stays off, in either order."""
+    tenant_a = uuid.uuid4()
+    await _seed_copy(tenant_a)
+    for is_enabled in order:
+        await _old_edit_row(tenant_a, is_enabled, scope="tenant")
     async with get_sessionmaker()() as session:
-        await write_audit_row(
-            session,
-            operator_sub="test-operator-b",
-            operator_tenant_id=tenant_b,
-            op_id=OP_EDIT_OP,
-            payload={"connector_id": _CONNECTOR, "op_id": _OP, "is_enabled_set_to": False},
+        await session.execute(
+            update(AuditLog)
+            .where(AuditLog.path == OP_EDIT_OP)
+            .values(occurred_at=datetime(2026, 1, 1, tzinfo=UTC))
         )
         await session.commit()
 
     await ReviewService(_operator(tenant_a)).enable_connector(_CONNECTOR, tenant_id=tenant_a)
 
-    assert await _enabled(tenant_a) == {_OP: True, _OTHER_OP: True}
+    assert await _enabled(tenant_a) == {_OP: False, _OTHER_OP: True}
 
 
 _TENANT = uuid.uuid4()
@@ -230,6 +300,11 @@ _TENANT = uuid.uuid4()
         ({"scope": "tenant"}, None, False),
         ({"scope": "install"}, None, True),
         ({"scope": "install"}, _TENANT, False),
+        # A scope that is present but not a known name matches no copy.
+        ({"scope": None}, None, False),
+        ({"scope": None}, _TENANT, False),
+        ({"scope": 7}, None, False),
+        ({"scope": ""}, _TENANT, False),
         # Rows older still name neither and count for every copy.
         ({}, _TENANT, True),
         ({}, None, True),

@@ -1645,7 +1645,10 @@ switched off stay off, and MEHO reads those choices only from the audit
 rows of the same copy: the same tenant, or the built-in copy. One
 tenant's switch-on or switch-off of an `op_id` never changes another
 tenant's copy or the built-in copy. Older rows without `row_tenant_id`
-are matched by the tenant that wrote them and by `scope`.
+are matched by the tenant that wrote them and by `scope`. A row that
+names neither may come from another tenant, so it can keep an operation
+off but never turn it back on. When two edits have the same time, the
+switch-off wins.
 
 **Report.** `GET /api/v1/connectors/operation-overrides`
 (`?reduced_approval=true` for the operations running with reduced
