@@ -1157,9 +1157,29 @@ scrub_bundle() {
         printf '%s\n' "s/${begin}.*${end}/[removed private key]/g"
         # A key on many lines: the BEGIN line keeps what comes before the
         # key, such as the time of a log line, and says the key was
-        # removed; every line after it goes, up to and with the END line.
-        # Without an END line, the rest of the file goes.
-        printf '%s\n' "/${begin}/,/${end}/{" "/${begin}/!d" "s/${begin}.*\$/[removed private key]/" "}"
+        # removed; every line after it goes, up to and with the END marker.
+        # Text after the END marker stays on a line of its own, and when a
+        # next key starts there (two key files joined by cat), that key
+        # goes too. Without an END line, the rest of the file goes. sed
+        # collects the lines with N: each body line is dropped as it comes.
+        printf '%s\n' \
+            "/${begin}/{" \
+            "s/${begin}.*\$/[removed private key]/" \
+            ":pem" \
+            "\$bpem_done" \
+            "N" \
+            "/\\n[^\\n]*${end}/!{" \
+            "s/\\n[^\\n]*\$//" \
+            "bpem" \
+            "}" \
+            "s/\\n[^\\n]*${end}/\\n/" \
+            "/\\n[^\\n]*${begin}/{" \
+            "s/${begin}[^\\n]*\$/[removed private key]/" \
+            "bpem" \
+            "}" \
+            "s/\\n\$//" \
+            ":pem_done" \
+            "}"
         # A value runs to the first quote mark that no backslash escapes:
         # "fake\"value" goes as a whole.
         printf '%s\n' "s/(\"${name}\"[[:space:]]*:[[:space:]]*)\"([^\"\\\\]|\\\\.)*\"/\\1\"[removed]\"/g"

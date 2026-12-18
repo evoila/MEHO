@@ -279,7 +279,9 @@ too. Output that is not this JSON gives one red doctor line. See
    - A private key in PEM form (`-----BEGIN ... PRIVATE KEY-----`: RSA, EC,
      OpenSSH, PGP, PKCS#8 and its encrypted form) goes as a whole. A key
      over many lines becomes one `[removed private key]` line; the text in
-     front of its BEGIN line, such as the time of a log line, stays. A key
+     front of its BEGIN line, such as the time of a log line, stays. When
+     a next key starts on the END line of a key (two key files joined by
+     `cat`), that key goes too. A key
      on one line, as JSON writes it with `\n`, becomes
      `[removed private key]` in place. Without an END line, as in a log cut
      off inside a key, the rest of that file goes. These rules run first,

@@ -507,6 +507,7 @@ def test_setup_job_is_a_release_object_with_its_own_account() -> None:
     assert job["spec"]["template"]["metadata"]["labels"] == {
         "app.kubernetes.io/instance": "test",
         "app.kubernetes.io/component": "vault-init",
+        "app.kubernetes.io/part-of": "meho",
     }
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert volumes["openbao-token"]["projected"]["sources"] == [

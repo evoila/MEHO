@@ -1084,6 +1084,33 @@ class SupportBundleTests(HostTestCase):
             log,
         )
 
+    def test_a_key_that_starts_on_the_end_line_of_another_key_is_removed(self) -> None:
+        # Two key files joined with cat, the first without a last line
+        # break: the second key starts on the END line of the first.
+        lines = [
+            "before",
+            pem_begin("RSA "),
+            "fakeFirstBody0012",
+            f"{pem_end('RSA ')}{pem_begin('EC ')}",
+            "fakeSecondBody0013",
+            f"{pem_end('EC ')} tail {pem_begin()}",
+            "fakeThirdBody0014",
+            pem_end(),
+            "after",
+        ]
+        self.host.answer("kube_logs", "\n".join(lines) + "\n")
+
+        log = self.bundle()["pods/meho.meho-keycloak-0.log"]
+
+        self.assertEqual(
+            "before\n"
+            "[removed private key]\n"
+            "[removed private key]\n"
+            " tail [removed private key]\n"
+            "after\n",
+            log,
+        )
+
     def test_a_private_key_in_a_secret_is_removed_from_a_log_as_a_whole(self) -> None:
         # The rule of the Secret's value holds only the first line of the
         # key, the BEGIN line. The PEM rules come first, so they still find
