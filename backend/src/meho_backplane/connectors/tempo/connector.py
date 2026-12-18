@@ -106,28 +106,33 @@ class TempoAnswerError(ConnectorOwnMessage, RuntimeError):
     """A Tempo search answer does not have the shape the Tempo API documents."""
 
 
-def _mark_search_complete(payload: dict[str, Any], limit: Any) -> dict[str, Any]:
+def _mark_search_complete(payload: object, limit: Any) -> dict[str, Any]:
     """Add ``complete`` to a search answer: ``False`` when more traces may match.
 
     Tempo stops at ``limit`` traces (20 when the call sets none) and does
     not say whether more match. It may also stop before all search jobs
     ran (``metrics.completedJobs`` below ``metrics.totalJobs``). Either case
     marks the answer ``complete: False``, so a caller does not read it as
-    all traces. Tempo leaves an empty ``traces`` list out, but always sends
-    ``metrics``; an answer with no ``metrics`` object (an empty body too) or
-    with ``traces`` that is not a list raises :class:`TempoAnswerError`.
+    all traces. Tempo leaves an empty ``traces`` list and a zero job count
+    out, but always sends ``metrics``. An answer that is not an object, has
+    no ``metrics`` object (an empty body too), ``traces`` that is not a
+    list, or a job count that is not a whole number raises
+    :class:`TempoAnswerError`.
     """
+    if not isinstance(payload, dict):
+        raise TempoAnswerError("the Tempo search answer is not an object")
     metrics = payload.get("metrics")
     traces = payload.get("traces")
     if traces is None:
         traces = []
     if not isinstance(metrics, dict) or not isinstance(traces, list):
         raise TempoAnswerError("the Tempo search answer has no metrics object or traces list")
-    cap = limit if isinstance(limit, int) and not isinstance(limit, bool) else _DEFAULT_SEARCH_LIMIT
-    completed = metrics.get("completedJobs")
-    total = metrics.get("totalJobs")
-    all_jobs_ran = not (isinstance(completed, int) and isinstance(total, int) and completed < total)
-    return {**payload, "complete": len(traces) < cap and all_jobs_ran}
+    completed = metrics.get("completedJobs", 0)
+    total = metrics.get("totalJobs", 0)
+    if type(completed) is not int or type(total) is not int:
+        raise TempoAnswerError("the Tempo search answer has a job count that is not a whole number")
+    cap = limit if type(limit) is int and limit > 0 else _DEFAULT_SEARCH_LIMIT
+    return {**payload, "complete": len(traces) < cap and completed >= total}
 
 
 class TempoTenantRequiredError(RuntimeError):

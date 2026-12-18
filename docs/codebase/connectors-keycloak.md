@@ -278,8 +278,9 @@ See [connector-target-form.md](connector-target-form.md).
   the user's group membership so the membership writes report an idempotent
   `unchanged` result without re-issuing the mutation. It reads every page
   (100 groups each), so a group past the first page still counts and a
-  remove is never skipped while the user is a member. Over 50 pages, or when
-  Keycloak sends the same page twice, it raises instead of guessing.
+  remove is never skipped while the user is a member. Over 50 pages, when
+  Keycloak sends the same page twice, or when a row is not a group with an
+  ID, it raises instead of guessing.
 - `_get_admin_list` raises `ValueError` when the answer is not a JSON array,
   so a list MEHO could not read never passes as an empty one.
 
@@ -328,7 +329,7 @@ the reverse direction of the per-user `role_mapping.get`. Keycloak returns
 The paged list ops (`user.list`, `role.users`, `group.list`,
 `group.member.list`, and `client.list` when `max` is set) ask Keycloak for one
 row more than they return. With that extra row the list has more rows, so
-`complete` is `false`. With no `max` the cap is 100 rows; `client.list`
+`complete` is `false`. `max` is 1 to 1000. With no `max` the cap is 100 rows; `client.list`
 without `max` reads every client, as Keycloak sends them all. `group.list`
 always sends a `max`, since without one Keycloak cuts sub-groups at its own
 default page size.

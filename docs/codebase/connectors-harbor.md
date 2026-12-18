@@ -157,18 +157,24 @@ Harbor answers one page (10 rows when no `page_size` is sent), and a bare
 array cannot say that more rows exist. So the four list reads (`project`,
 `repository`, `artifact`, `robot`) go through `_list_rows`: with no `page` in
 the call they read page after page (100 rows each) until a page holds fewer
-rows than asked for, and stop with `HarborListError` after 50 pages. With a
-`page` they read that one page. An answer that is not a JSON array raises
-`HarborListError` instead of passing as an empty list. `harbor.quota.list`
+rows than asked for, and stop with `HarborListError` after 50 pages, or when a page repeats the one before.
+With a `page` they read that one page. An answer that is not a JSON array of
+objects raises `HarborListError` instead of passing as an empty or partial
+list. `page_size` is 1 to 100 (Harbor's largest page). `harbor.quota.list`
 reads one page and returns `complete`: `false` when that page is full; a
-quota answer that is not a JSON array raises `HarborListError` too.
+quota answer that is not a JSON array of objects raises `HarborListError`
+too.
 
-`fill_path` refuses an empty, `.` or `..` value with `HarborPathValueError`.
-Percent-encoding keeps `/`, `?`, `#` and `%` inside one path part but leaves
-dots alone, and the HTTP client resolves a `..` part before it sends: a
-`project_name` of `..` would turn a repository list of one project into
-`GET /api/v2.0/repositories`, the list across all projects. No Harbor
-project, repository or tag name is empty, `.` or `..`.
+`encode_segment` refuses a value that is not one safe path part with
+`HarborPathValueError`: empty, `.` or `..`, a control character, `\`, or
+an encoded `.`, `/` or `\` (`%2e`, `%2f`, `%5c`). Only a `repository_name`
+(`encode_segment(..., nested=True)`) may hold `/`, and then each part
+between the slashes is checked the same way. `fill_path` refuses an empty,
+`.` or `..` value too. Percent-encoding keeps `/`, `?`, `#` and `%` inside
+one path part but leaves dots alone, and the HTTP client resolves a `..`
+part before it sends: a `project_name` of `..` would turn a repository list
+of one project into `GET /api/v2.0/repositories`, the list across all
+projects.
 
 ### Per-target credentials + HTTP Basic auth
 

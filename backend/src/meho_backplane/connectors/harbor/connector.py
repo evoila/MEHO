@@ -843,7 +843,7 @@ class HarborConnector(HttpConnector):
             _ARTIFACT_VULNERABILITIES_PATH,
             {
                 "project_name": encode_segment(params["project_name"]),
-                "repository_name": encode_segment(params["repository_name"]),
+                "repository_name": encode_segment(params["repository_name"], nested=True),
                 "reference": encode_segment(params["reference"]),
             },
         )
@@ -1014,21 +1014,23 @@ class HarborConnector(HttpConnector):
             On any 4xx/5xx from Harbor. The dispatcher wraps it as a
             ``connector_error`` OperationResult.
         HarborListError
-            The answer is not a JSON array.
+            The answer is not a JSON array of objects.
         """
+        page = params.get("page")
+        page_size = params.get("page_size")
         query: dict[str, Any] = {
             "reference": "project",
             "sort": str(params.get("sort") or "-used.storage"),
-            "page": int(params.get("page") or 1),
-            "page_size": int(params.get("page_size") or 50),
+            "page": page if type(page) is int and page > 0 else 1,
+            # Harbor serves at most 100 rows a page.
+            "page_size": page_size if type(page_size) is int and 0 < page_size <= 100 else 50,
         }
         payload: Any = await self._get_json(target, _QUOTAS_PATH, operator=operator, params=query)
-        if not isinstance(payload, list):
-            raise HarborListError("the Harbor quota answer is not a JSON array")
-        quotas = payload
+        if not isinstance(payload, list) or not all(isinstance(quota, dict) for quota in payload):
+            raise HarborListError("the Harbor quota answer is not a JSON array of objects")
         return {
             # A full page may have more quotas after it.
-            "complete": len(quotas) < query["page_size"],
+            "complete": len(payload) < query["page_size"],
             "quotas": [
                 {
                     "id": quota.get("id"),
@@ -1036,8 +1038,7 @@ class HarborConnector(HttpConnector):
                     "hard": quota.get("hard") or {},
                     "used": quota.get("used") or {},
                 }
-                for quota in quotas
-                if isinstance(quota, dict)
+                for quota in payload
             ],
         }
 

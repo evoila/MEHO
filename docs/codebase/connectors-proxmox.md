@@ -183,11 +183,13 @@ colon field as the node). The agent follows it with `proxmox.task.status`
 `status == "stopped"` (terminal) or the bounded timeout
 (`poll_timeout_seconds`, default 300, at most 1800), returning the
 `exitstatus` (`OK` on success) and `timed_out`. `node` and `upid` must
-each be one path part (`validate_path_segment`: no `/`, not `.` or `..`), so
-they cannot move the read to another API path. An answer with no
+each be one path part (`validate_path_segment`: no `/`, not `.` or `..`; the
+schema's `PATH_SEGMENT_PATTERN` says the same), so they cannot move the read to
+another API path. An answer with no
 `data.status` raises `ProxmoxAnswerError`, never an empty status. In
-`proxmox.about`, a `GET /nodes` answer in the wrong shape gives `nodes: null`
-(unknown), not an empty list.
+`proxmox.about`, a `GET /nodes` answer in the wrong shape, or with an entry
+that is not an object with a `node` name, gives `nodes: null` (unknown), not
+an empty or partial list.
 
 ### Fingerprint / probe
 

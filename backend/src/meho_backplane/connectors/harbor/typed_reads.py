@@ -137,30 +137,41 @@ async def _list_rows(
     the list ops return a bare array, so a first page alone would pass as
     the whole list. With no ``page`` the read goes on until a page holds
     fewer rows than asked for. It stops with :class:`HarborListError`
-    after :data:`_MAX_PAGES` pages, or when an answer is not a JSON array,
-    instead of returning a part as the whole list.
+    after :data:`_MAX_PAGES` pages, when a page repeats the one before, or
+    when an answer is not a JSON array of objects, instead of returning a
+    part as the whole list.
     """
     query = dict(query or {})
     if "page" in query:
-        rows = await connector._get_json(target, path, operator=operator, params=query)
-        if not isinstance(rows, list):
-            raise HarborListError("the Harbor list answer is not a JSON array")
-        return cast("list[dict[str, Any]]", rows)
-    size = min(int(query.get("page_size") or _MAX_PAGE_SIZE), _MAX_PAGE_SIZE)
+        return _check_rows(await connector._get_json(target, path, operator=operator, params=query))
+    asked = query.get("page_size")
+    size = asked if type(asked) is int and 0 < asked <= _MAX_PAGE_SIZE else _MAX_PAGE_SIZE
     collected: list[dict[str, Any]] = []
+    previous: list[dict[str, Any]] | None = None
     for page in range(1, _MAX_PAGES + 1):
-        rows = await connector._get_json(
-            target, path, operator=operator, params={**query, "page": page, "page_size": size}
+        rows = _check_rows(
+            await connector._get_json(
+                target, path, operator=operator, params={**query, "page": page, "page_size": size}
+            )
         )
-        if not isinstance(rows, list):
-            raise HarborListError("the Harbor list answer is not a JSON array")
+        if rows and rows == previous:
+            # A server that ignores ``page`` answers the same page again.
+            raise HarborListError("Harbor answered the same page twice; the list is not complete")
         collected.extend(rows)
         if len(rows) < size:
             return collected
+        previous = rows
     raise HarborListError(
         f"the Harbor list has more than {_MAX_PAGES * size} rows; "
         "pass 'page' and 'page_size' to read it page by page"
     )
+
+
+def _check_rows(rows: object) -> list[dict[str, Any]]:
+    """Return *rows* when it is a JSON array of objects; raise :class:`HarborListError` if not."""
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise HarborListError("the Harbor list answer is not a JSON array of objects")
+    return cast("list[dict[str, Any]]", rows)
 
 
 async def harbor_about_impl(
@@ -272,7 +283,7 @@ async def harbor_repository_info_impl(
         _REPOSITORY_PATH,
         {
             "project_name": encode_segment(params["project_name"]),
-            "repository_name": encode_segment(params["repository_name"]),
+            "repository_name": encode_segment(params["repository_name"], nested=True),
         },
     )
     return await connector._get_json(target, path, operator=operator)
@@ -297,7 +308,7 @@ async def harbor_artifact_list_impl(
         _ARTIFACTS_PATH,
         {
             "project_name": encode_segment(params["project_name"]),
-            "repository_name": encode_segment(params["repository_name"]),
+            "repository_name": encode_segment(params["repository_name"], nested=True),
         },
     )
     query = _query(
@@ -335,7 +346,7 @@ async def harbor_artifact_info_impl(
         _ARTIFACT_PATH,
         {
             "project_name": encode_segment(params["project_name"]),
-            "repository_name": encode_segment(params["repository_name"]),
+            "repository_name": encode_segment(params["repository_name"], nested=True),
             "reference": encode_segment(params["reference"]),
         },
     )

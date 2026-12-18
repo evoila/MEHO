@@ -93,9 +93,11 @@ Ops and their endpoints:
 A `tempo.search` answer gets `complete`: `false` when it holds `limit` traces
 (20 when the call sets none) or when Tempo did not run all its search jobs
 (`metrics.completedJobs` below `metrics.totalJobs`); then more traces may
-match. Tempo leaves an empty `traces` list out but always sends `metrics`, so an
-answer with no `metrics` object (an empty body too), or with `traces` that is
-not a list, raises `TempoAnswerError`.
+match. Tempo leaves an empty `traces` list and a zero job count out but always
+sends `metrics`, so a missing job count reads as 0. An answer that is not an
+object, has no `metrics` object (an empty body too), has `traces` that is not a
+list, or has a job count that is not a whole number raises `TempoAnswerError`.
+`limit` is 1 to 1000.
 
 The v2 tags/tag-values endpoints are used deliberately (the consumer's request):
 scoped tag names and typed tag values. `tempo.metrics_query_range` requires the

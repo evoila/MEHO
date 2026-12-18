@@ -162,7 +162,7 @@ def _artifact_path(project: str, repository: str, reference: str) -> str:
         _ARTIFACT_PATH,
         {
             "project_name": encode_segment(project),
-            "repository_name": encode_segment(repository),
+            "repository_name": encode_segment(repository, nested=True),
             "reference": encode_segment(reference),
         },
     )
@@ -220,7 +220,7 @@ async def harbor_artifact_copy_impl(
             _ARTIFACTS_PATH,
             {
                 "project_name": encode_segment(project),
-                "repository_name": encode_segment(repository),
+                "repository_name": encode_segment(repository, nested=True),
             },
         )
         pinned = f"{src_project}/{src_repository}@{digest}"

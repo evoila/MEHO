@@ -351,8 +351,9 @@ K8S_EVENT_LIST_RESPONSE_SCHEMA: dict[str, Any] = {
         "complete": {
             "type": "boolean",
             "description": (
-                f"False when more than {MAX_EVENT_LIMIT} events match: the newest ones may "
-                "be among those not read. Narrow the selectors and call again."
+                "False when more events match than ``limit`` keeps, or more than "
+                f"{MAX_EVENT_LIMIT} match (the newest ones may then be among those not "
+                "read). Raise ``limit`` or narrow the selectors and call again."
             ),
         },
     },
@@ -448,8 +449,9 @@ K8S_EVENT_LIST_LLM_INSTRUCTIONS: dict[str, Any] = {
         "{'rows': [{name, namespace, type, reason, message, "
         "involved_object: {kind, name, namespace}, source, count, "
         "first_seen_seconds, last_seen_seconds}], 'total': <int>, "
-        f"'complete': <bool>}}. 'complete' is false when more than {MAX_EVENT_LIMIT} events "
-        "match: narrow field_selector / label_selector and call again. "
+        f"'complete': <bool>}}. 'complete' is false when more events match than "
+        f"``limit`` keeps, or more than {MAX_EVENT_LIMIT} match: raise ``limit`` or "
+        "narrow field_selector / label_selector and call again. "
         "``type`` is 'Normal' or 'Warning'; ``count`` is how many "
         "times the event has fired; ``last_seen_seconds`` is how "
         "long ago the event was last observed. Each row carries "

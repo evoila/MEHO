@@ -171,6 +171,9 @@ class KeycloakOp:
 #: own page size for users and members.
 _DEFAULT_MAX = 100
 
+#: The largest ``max`` a list op takes (the schema's ``maximum``).
+_MAX_MAX = 1000
+
 
 async def _capped_rows(
     self: KeycloakConnector,
@@ -186,11 +189,13 @@ async def _capped_rows(
 
     Asks Keycloak for one row more than the cap: a list with that extra
     row has more rows than returned, so ``complete`` is ``False``. With no
-    ``max`` from the call, *default_max* is the cap; ``None`` means the
+    usable ``max`` from the call (a whole number from 1 to :data:`_MAX_MAX`),
+    *default_max* is the cap; ``None`` means the
     endpoint returns every row when no ``max`` is sent. Returns
     ``{rows, total, complete}`` with every row scrubbed.
     """
-    cap = max_results if type(max_results) is int and max_results > 0 else default_max
+    usable = type(max_results) is int and 0 < max_results <= _MAX_MAX
+    cap = max_results if usable else default_max
     if cap is not None:
         query = {**query, "max": cap + 1}
     rows = await self._get_admin_list(target, path, operator=operator, params=query or None)
@@ -670,7 +675,9 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 },
                 "max": {
                     "type": "integer",
-                    "description": "Cap on the number of clients returned.",
+                    "minimum": 1,
+                    "maximum": _MAX_MAX,
+                    "description": "Cap on the number of clients returned (1 to 1000).",
                 },
             },
             "additionalProperties": False,
@@ -818,7 +825,9 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 },
                 "max": {
                     "type": "integer",
-                    "description": "Cap on the number of users returned.",
+                    "minimum": 1,
+                    "maximum": _MAX_MAX,
+                    "description": "Cap on the number of users returned (1 to 1000).",
                 },
             },
             "additionalProperties": False,
@@ -1021,7 +1030,9 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 },
                 "max": {
                     "type": "integer",
-                    "description": "Cap on the number of groups returned.",
+                    "minimum": 1,
+                    "maximum": _MAX_MAX,
+                    "description": "Cap on the number of groups returned (1 to 1000).",
                 },
             },
             "additionalProperties": False,
@@ -1078,7 +1089,9 @@ READ_OPS: tuple[KeycloakOp, ...] = (
                 },
                 "max": {
                     "type": "integer",
-                    "description": "Cap on the number of members returned.",
+                    "minimum": 1,
+                    "maximum": _MAX_MAX,
+                    "description": "Cap on the number of members returned (1 to 1000).",
                 },
             },
             "required": ["id"],

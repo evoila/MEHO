@@ -151,7 +151,11 @@ _DIRECTION_PROPERTY: dict[str, Any] = {
 _LIMIT_PROPERTY: dict[str, Any] = {
     "type": "integer",
     "minimum": 1,
-    "description": "Max entries to return (Loki default 100).",
+    "maximum": 5000,
+    "description": (
+        "Max entries to return (Loki default 100; 5000 is Loki's default "
+        "max_entries_limit_per_query)."
+    ),
 }
 
 #: The success envelope the query endpoints return.

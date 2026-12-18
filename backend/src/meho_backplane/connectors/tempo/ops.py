@@ -142,7 +142,8 @@ _TIME_BOUND_SECONDS: dict[str, Any] = {
 _LIMIT_PROPERTY: dict[str, Any] = {
     "type": "integer",
     "minimum": 1,
-    "description": "Maximum number of results to return.",
+    "maximum": 1000,
+    "description": "Maximum number of results to return (1 to 1000).",
 }
 
 #: An optional TraceQL query that narrows a v2 tags / tag-values enumeration.

@@ -81,6 +81,7 @@ from meho_backplane.connectors._shared.vault_creds import (
 from meho_backplane.connectors.kubernetes.kubeconfig_schema import (
     enforce_passive_kubeconfig,
 )
+from meho_backplane.ui.safe_yaml import YamlAliasRefusedError, load_yaml_no_alias
 
 __all__ = [
     "DEFAULT_KUBECONFIG_FIELD",
@@ -96,7 +97,7 @@ __all__ = [
     "load_kubeconfig_from_vault",
     "load_kubernetes_credential",
     "parse_kubeconfig_yaml",
-    "yaml_error_place",
+    "read_kubeconfig_yaml",
 ]
 
 
@@ -218,7 +219,7 @@ so existing kubeconfig-only injections keep working unchanged.
 def parse_kubeconfig_yaml(kubeconfig_text: str) -> dict[str, Any]:
     """Parse a kubeconfig YAML string into the dict shape k_a consumes.
 
-    Wraps :func:`yaml.safe_load` so callers get a single failure path
+    Wraps :func:`read_kubeconfig_yaml` so callers get a single failure path
     when a Vault secret's ``kubeconfig`` field is malformed. Both
     failure shapes — syntactically invalid YAML (parser/scanner
     errors) and structurally wrong YAML (scalar, empty, list) — raise
@@ -236,19 +237,43 @@ def parse_kubeconfig_yaml(kubeconfig_text: str) -> dict[str, Any]:
     a tenant-controlled secret never reaches the library's
     subprocess/file-read boundary.
     """
-    try:
-        parsed = yaml.safe_load(kubeconfig_text)
-    except yaml.YAMLError as exc:
-        # The YAML error text quotes the bad line, which can hold a token:
-        # only the line and column go into the message, and the error is
-        # not chained, so no log or traceback shows the text either.
-        raise ValueError(f"kubeconfig YAML failed to parse{yaml_error_place(exc)}") from None
+    parsed = read_kubeconfig_yaml(kubeconfig_text, what="kubeconfig YAML")
     if not isinstance(parsed, dict):
         raise ValueError(f"kubeconfig YAML must parse to a mapping, got {type(parsed).__name__}")
     return parsed
 
 
-def yaml_error_place(exc: yaml.YAMLError) -> str:
+#: The largest kubeconfig text read. A real one is a few KiB.
+MAX_KUBECONFIG_BYTES = 1024 * 1024
+
+
+def read_kubeconfig_yaml(text: str, *, what: str) -> Any:
+    """Parse kubeconfig *text*; on failure raise :exc:`ValueError` naming *what*.
+
+    The text can hold a token, so the error never repeats it. A YAML error
+    gives only its line and column, and is not chained, so no log or
+    traceback shows the text either. A value its tag cannot read
+    (``token: !!int <text>``, ``!!bool``, ``!!timestamp``) makes Python
+    raise a ``ValueError``, ``KeyError`` or other error that quotes the
+    value; that one gives no detail at all. Text over
+    :data:`MAX_KUBECONFIG_BYTES`, and anchors and aliases (a few nested
+    aliases stand for a very large document), are refused.
+    """
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_KUBECONFIG_BYTES:
+        raise ValueError(f"{what} is larger than {MAX_KUBECONFIG_BYTES} bytes")
+    try:
+        return load_yaml_no_alias(text)
+    except YamlAliasRefusedError as exc:
+        detail = f": {exc}"
+    except yaml.YAMLError as exc:
+        detail = _yaml_error_place(exc)
+    except Exception:  # Any error text may quote the value; none is kept.
+        detail = ": a value cannot be read as the type its tag names"
+    # Raised outside the ``except`` blocks, so the error is not chained.
+    raise ValueError(f"{what} failed to parse{detail}")
+
+
+def _yaml_error_place(exc: yaml.YAMLError) -> str:
     """Return ``" at line L, column C"`` for *exc*, or ``""``; never the YAML text."""
     mark = getattr(exc, "problem_mark", None)
     if mark is None:

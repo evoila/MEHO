@@ -537,10 +537,13 @@ The check runs at two points:
   (`load_kubernetes_credential`, the default, and the legacy-injectable
   `load_kubeconfig_from_vault`), right after `parse_kubeconfig_yaml`. A bad
   secret fails at credential load. `parse_kubeconfig_yaml` itself stays a
-  pure parse. When the YAML does not parse, its error names only the line
-  and column (`yaml_error_place`) and is not chained to the YAML error: the
-  YAML error text quotes the bad line, which can hold a token. The WCP
-  `kube_config` parse in `wcp.py` does the same.
+  pure parse, through `read_kubeconfig_yaml`. When the YAML does not parse,
+  its error names only the line and column and is not chained to the YAML
+  error: the YAML error text quotes the bad line, which can hold a token. A
+  value its tag cannot read (`token: !!int <text>`) gives no detail at all,
+  since Python's own error quotes the value. Text over 1 MiB, and YAML
+  anchors and aliases, are refused. The WCP `kube_config` parse in `wcp.py`
+  uses the same reader.
 - **At every load into the library.** Two helpers in the same module are
   the only code in `backend/src` that hands a kubeconfig mapping to
   `kubernetes_asyncio`: `load_passive_kubeconfig(config, configuration)`
@@ -1446,9 +1449,16 @@ omit some knobs of the full base:
   `continue_token` -- the handler's client-side recency-sort +
   truncation contract supersedes server-side paging; the omission is
   documented in `K8S_EVENT_LIST_PAGINATION_HINT`. The answer carries
-  `complete`: `false` when more than `MAX_EVENT_LIMIT` (500) events match:
-  the server keeps the rest behind a continue token, and the newest events
-  may be among them.
+  `complete`: `false` when more events match than `limit` keeps, or when
+  more than `MAX_EVENT_LIMIT` (500) events match: the server then keeps the
+  rest behind a continue token, and the newest events may be among them.
+- Every REST and exec request passes `_path_guard.refuse_unsafe_path` before
+  it is sent. It refuses a path part that is empty, `.` or `..` (also once
+  decoded), that holds `/`, `\` or a control character once decoded, or an
+  encoded `.`, `/` or `\`. The client encodes `/` but not dots, so a Secret
+  delete with `name=".."` or `name=""` would otherwise reach another path.
+  Only a GET to an API list (`/api/`, `/apis/<group>/<version>/`,
+  `/version/`, `/logs/`) may end with `/`.
 - `k8s.service.list`, `k8s.ingress.list`, `k8s.configmap.list`,
   `k8s.secret.list` omit `field_selector` + `limit` + `continue_token` -- these resources
   are typically O(10) per namespace and the

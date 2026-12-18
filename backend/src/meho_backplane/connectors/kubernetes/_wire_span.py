@@ -64,7 +64,7 @@ from kubernetes_asyncio import client
 from kubernetes_asyncio.client.rest import ApiException
 
 from meho_backplane.auth.principal_block import raise_if_send_refused
-from meho_backplane.connectors.kubernetes._path_guard import refuse_dot_segments
+from meho_backplane.connectors.kubernetes._path_guard import refuse_unsafe_path
 from meho_backplane.connectors.kubernetes.redaction import redact_kubernetes_payload
 from meho_backplane.flight_recorder._capture_util import MAX_SPAN_BODY_BYTES
 from meho_backplane.flight_recorder.capture import SpanStart, span_start
@@ -136,9 +136,9 @@ _MANAGED_FIELD_KEYS: Final[tuple[str, ...]] = (
 
 def instrument_api_client(api_client: client.ApiClient) -> client.ApiClient:
     """Wrap *api_client*'s REST transport so each request records a span.
-
+    The wrapper also refuses a URL whose path part is empty, ``.``, ``..`` or not one part before
     The wrapper also refuses a URL with a ``.`` or ``..`` path part before
-    it is sent (:func:`~meho_backplane.connectors.kubernetes._path_guard.refuse_dot_segments`).
+    it is sent (:func:`~meho_backplane.connectors.kubernetes._path_guard.refuse_unsafe_path`).
     Safe to call twice (the second call does nothing). Returns *api_client*.
     """
     rest = api_client.rest_client
@@ -159,7 +159,7 @@ def instrument_api_client(api_client: client.ApiClient) -> client.ApiClient:
         # The check right before the request goes out: a login blocked while
         # the call runs gets no further request (``auth.principal_block``).
         await raise_if_send_refused()
-        refuse_dot_segments(url)
+        refuse_unsafe_path(url, method)
         start = span_start()
         if start is None:
             return await original(

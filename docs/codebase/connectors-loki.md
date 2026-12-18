@@ -93,10 +93,12 @@ Loki's order. See `redaction.md`.
 Loki stops a log query at `limit` lines (100 when the call sets none) and
 does not say whether more lines match. So a `loki.query` / `loki.query_range`
 answer with log lines (`resultType: streams`) gets `complete`: `false` when it
-holds `limit` lines, `true` when it holds fewer. A metric answer (`vector` /
-`matrix`) is returned unchanged. An answer with no `data.resultType` (an empty
-body too), or log lines in the wrong shape, raises `LokiAnswerError` instead of
-passing as an empty list.
+holds `limit` lines, `true` when it holds fewer. `limit` is 1 to 5000 (Loki's
+default `max_entries_limit_per_query`). A metric answer (`vector` / `matrix` /
+`scalar`) is returned unchanged. An answer that is not an object, has an
+unknown `data.resultType` or no `data.result` list (an empty body too), or log
+lines in the wrong shape, raises `LokiAnswerError` instead of passing as an
+empty list.
 
 ### Auth (optional)
 

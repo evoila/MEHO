@@ -64,15 +64,37 @@ _QUOTAS_PATH = "/api/v2.0/quotas"
 
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
 _DOT_SEGMENTS = frozenset({"", ".", ".."})
+_ENCODED_SEPARATORS = ("%2e", "%2f", "%5c")
 
 
 class HarborPathValueError(ConnectorOwnMessage, ValueError):
-    """A value for a Harbor URL path part is empty, ``.`` or ``..``."""
+    """A value for a Harbor URL path part is empty, ``.`` or ``..``, or not one path part."""
 
 
-def encode_segment(value: object) -> str:
-    """Percent-encode one URL path segment (OpenAPI ``style: simple``).
+def _check_segment(text: str, *, nested: bool) -> None:
+    """Raise :class:`HarborPathValueError` when *text* is not a safe Harbor name.
 
+    No Harbor project, repository, tag or digest holds a control character,
+    ``\\``, an encoded ``.``, ``/`` or ``\\``, or is empty, ``.`` or ``..``.
+    Only a *nested* name (a repository, ``team/nginx``) may hold ``/``, and
+    then each part between the ``/`` is checked the same way.
+    """
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text) or "\\" in text:
+        raise HarborPathValueError("a Harbor name in the path holds a control character or '\\'")
+    if any(code in text.lower() for code in _ENCODED_SEPARATORS):
+        raise HarborPathValueError("a Harbor name in the path holds an encoded '.', '/' or '\\'")
+    if not nested and "/" in text:
+        raise HarborPathValueError("a Harbor project name, tag or digest in the path holds '/'")
+    if any(part in _DOT_SEGMENTS for part in text.split("/")):
+        raise HarborPathValueError("a Harbor name in the path is empty, '.' or '..'")
+
+
+def encode_segment(value: object, *, nested: bool = False) -> str:
+    """Check, then percent-encode one URL path segment (OpenAPI ``style: simple``).
+
+    :func:`_check_segment` refuses a value that is not one safe path part
+    (raising :class:`HarborPathValueError`); pass ``nested=True`` for a
+    ``repository_name``, the only value that may hold ``/``.
     Empty safe set, so a reserved char in a caller-controlled value can
     never leak path structure: a nested ``repository_name``
     (``team/nginx`` -> ``team%2Fnginx``) keeps its separator encoded and a
@@ -82,7 +104,9 @@ def encode_segment(value: object) -> str:
     duplicated ``_encode_segment`` / ``_seg`` before #2990); matches the
     retired generic dispatcher's ``_substitute_path`` RFC6570 expansion.
     """
-    return quote(str(value), safe="")
+    text = str(value)
+    _check_segment(text, nested=nested)
+    return quote(text, safe="")
 
 
 def fill_path(template: str, values: Mapping[str, str]) -> str:

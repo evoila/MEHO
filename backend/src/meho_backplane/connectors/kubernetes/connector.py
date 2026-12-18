@@ -1150,8 +1150,9 @@ class KubernetesConnector(Connector):
         sorted_rows = sort_event_rows_recent_first(rows)
         truncated = sorted_rows[:limit]
         # Over MAX_EVENT_LIMIT events the server keeps the rest behind a
-        # continue token, and those may be the most recent ones.
-        complete = _next_continue_token(resp) is None
+        # continue token, and those may be the most recent ones. The
+        # caller's ``limit`` cut above leaves rows out too.
+        complete = _next_continue_token(resp) is None and len(sorted_rows) <= limit
         return {"rows": truncated, "total": len(truncated), "complete": complete}
 
     async def k8s_storageclass_list(

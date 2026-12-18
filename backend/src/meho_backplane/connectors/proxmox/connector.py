@@ -727,16 +727,16 @@ def _node_status_list(nodes_payload: Any) -> list[dict[str, Any]] | None:
     """Return ``[{node, status}]`` from a ``GET /nodes`` payload.
 
     ``GET /api2/json/nodes`` returns ``{"data": [{"node": ..., "status":
-    "online"|"offline", ...}, ...]}``. A non-list / malformed payload yields
-    ``None`` (unknown), never an empty list that reads as "no nodes" — the
-    fingerprint stays best-effort on the per-node detail while the version
-    block is authoritative.
+    "online"|"offline", ...}, ...]}``. A non-list payload, or one with an
+    entry that is not an object with a ``node`` name, yields ``None``
+    (unknown), never a list with nodes left out, or an empty list that reads
+    as "no nodes" — the fingerprint stays best-effort on the per-node detail
+    while the version block is authoritative.
     """
     data = nodes_payload.get("data") if isinstance(nodes_payload, dict) else None
-    if not isinstance(data, list):
+    if not isinstance(data, list) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("node"), str) and entry["node"]
+        for entry in data
+    ):
         return None
-    result: list[dict[str, Any]] = []
-    for entry in data:
-        if isinstance(entry, dict):
-            result.append({"node": entry.get("node"), "status": entry.get("status")})
-    return result
+    return [{"node": entry["node"], "status": entry.get("status")} for entry in data]

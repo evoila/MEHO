@@ -61,6 +61,7 @@ from meho_backplane.own_message import ConnectorOwnMessage
 __all__ = [
     "API_BASE",
     "API_PATH_PATTERN",
+    "PATH_SEGMENT_PATTERN",
     "PROXMOX_READ_OPS",
     "PROXMOX_WHEN_TO_USE_BY_GROUP",
     "READ_METHODS",
@@ -101,6 +102,11 @@ API_PATH_PATTERN = rf"\A(?!/)(?!.*\.\.)[{_PATH_CHARS}]+\Z"
 
 #: Compiled handler-layer twin of :data:`API_PATH_PATTERN`.
 _API_PATH_RE: re.Pattern[str] = re.compile(API_PATH_PATTERN)
+
+#: JSON-schema ``pattern`` for a value that must be one path part (a
+#: ``node`` or ``upid``): :data:`API_PATH_PATTERN` with no ``/`` and not ``.``.
+#: The handler-layer twin is :func:`validate_path_segment`.
+PATH_SEGMENT_PATTERN = rf"\A(?!\.\Z)(?!.*\.\.)[{_PATH_CHARS.replace('/', '')}]+\Z"
 
 #: Idempotent read verbs the ``proxmox.api.get`` passthrough admits.
 READ_METHODS: frozenset[str] = frozenset({"GET", "HEAD"})
@@ -475,13 +481,13 @@ PROXMOX_READ_OPS: tuple[ProxmoxOp, ...] = (
                 "node": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": API_PATH_PATTERN,
+                    "pattern": PATH_SEGMENT_PATTERN,
                     "description": "The PVE node name the task ran on.",
                 },
                 "upid": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": API_PATH_PATTERN,
+                    "pattern": PATH_SEGMENT_PATTERN,
                     "description": "The task UPID (colon-delimited) from a write op's result.",
                 },
                 "wait": {

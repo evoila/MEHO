@@ -1032,8 +1032,9 @@ class KeycloakConnector(HttpConnector):
         the membership one page at a time, so every page is read until one
         holds fewer rows than asked for: a group past the first page still
         counts, and a remove is never skipped while the user is a member.
-        Over :data:`_MEMBERSHIP_MAX_PAGES` pages, or when Keycloak sends the
-        same page twice, the check raises instead of guessing.
+        Over :data:`_MEMBERSHIP_MAX_PAGES` pages, when Keycloak sends the
+        same page twice, or when a row is not a group with an ID, the check
+        raises instead of guessing.
         """
         path = fill_path(_USER_GROUPS_PATH, {"realm": managed_realm, "user-id": user_id})
         previous: list[Any] | None = None
@@ -1044,7 +1045,13 @@ class KeycloakConnector(HttpConnector):
                 operator=operator,
                 params={"first": str(page * _MEMBERSHIP_PAGE), "max": str(_MEMBERSHIP_PAGE)},
             )
-            if any(isinstance(row, dict) and row.get("id") == group_id for row in rows):
+            if not all(
+                isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
+                for row in rows
+            ):
+                # A row MEHO cannot read may be the group: the answer is not known.
+                raise ValueError("a row of the user's groups has no group ID")
+            if any(row["id"] == group_id for row in rows):
                 return True
             if len(rows) < _MEMBERSHIP_PAGE:
                 return False
