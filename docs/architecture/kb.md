@@ -65,6 +65,8 @@ All four converge on `KbService`. None is a wrapper for another — each is a tr
 | `DELETE /api/v1/kb/{slug}` | `tenant_admin` | Idempotent: 204 whether the row existed or not (a 404-on-missing would let an operator probe for a slug they can't read). |
 | `POST /api/v1/kb/ingest` | `tenant_admin` | Server-side bulk ingest from a directory on the backplane host. The directory is **confined to `KB_INGEST_ROOT`** (default `/opt/meho/kb-ingest`) — a path resolving outside it (traversal or escaping symlink) returns **400** `kb_ingest_path_outside_root` before any file is read (path-traversal / LFI guard, #101). `tarball_url` is accepted by the request schema for forward-compat but returns **501** — only `directory` is implemented in v0.2. |
 
+The three writes above (`POST`, `DELETE`, `ingest`) also need a person login: an agent, service or runner login gets **403** `human_principal_required`, even with `tenant_admin`. Ingest reads only from the tenant's own folder `<KB_INGEST_ROOT>/<tenant_id>`; another tenant's folder, or the shared root itself, is outside it and returns the same **400** `kb_ingest_path_outside_root`.
+
 There is **no kb search route**. kb-scoped search rides the G0.4-T5 `POST /api/v1/retrieve` route with `source="kb"`. Every route binds `audit_op_id` (`kb.list` / `kb.show` / `kb.create` / `kb.delete` / `kb.ingest`) + `audit_op_class` (`read` / `write`) before the service call so the chassis audit middleware shapes the row correctly (MEHO posts no broadcast event for these calls; the audit row is the record); the ingest route additionally binds the five `KbIngestionResult` counters into the audit payload — never the file contents.
 
 ### MCP meta-tools (T3 #417)

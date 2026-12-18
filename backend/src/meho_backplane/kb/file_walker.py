@@ -167,7 +167,21 @@ class _HeaderYamlLoader(yaml.SafeLoader):  # type: ignore[misc]
     digit. Both constructors return the text of the node instead. The
     subclass copies the parent's constructor table before it changes it,
     so ``yaml.SafeLoader`` itself stays as it is.
+
+    Anchors (``&name``) and aliases (``*name``) are refused before any
+    node is built. An alias counts as a full copy of the block it names,
+    so a few nested aliases in a small header stand for a very large
+    value (an alias bomb). A header must write each value out.
     """
+
+    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
+        event = self.peek_event()
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
+            raise yaml.YAMLError(
+                f"anchors (`&`) and aliases (`*`) are not accepted "
+                f"(line {event.start_mark.line + 1}); write each value out"
+            )
+        return super().compose_node(parent, index)
 
 
 _HeaderYamlLoader.add_constructor("tag:yaml.org,2002:timestamp", lambda _loader, node: node.value)

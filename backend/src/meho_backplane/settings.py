@@ -565,11 +565,13 @@ class Settings(BaseModel):
     kb_ingest_root:
         Filesystem root the server-side kb bulk-ingest
         (``POST /api/v1/kb/ingest`` / ``meho kb ingest``) is confined
-        to. The ingest ``directory`` argument is resolved (symlinks
-        followed) and rejected unless it lands **within** this root —
-        a ``tenant_admin`` cannot point the ingest at an arbitrary
-        ``.md`` file elsewhere on the backplane host (path-traversal /
-        local-file-inclusion). Default ``/opt/meho/kb-ingest`` sits
+        to. Each tenant ingests only from its own folder
+        ``<root>/<tenant_id>``. The ingest ``directory`` argument is
+        resolved (symlinks followed) and rejected unless it lands
+        **within** that folder — a ``tenant_admin`` cannot point the
+        ingest at an arbitrary ``.md`` file elsewhere on the backplane
+        host (path-traversal / local-file-inclusion), nor at another
+        tenant's folder. Default ``/opt/meho/kb-ingest`` sits
         under the same ``/opt/meho`` parent the image already uses for
         :attr:`retrieval_model_cache_dir`; the deploy mounts the
         operator's kb content (a checked-out consumer repo, a CI

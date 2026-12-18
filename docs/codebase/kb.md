@@ -434,6 +434,13 @@ the tool needs the `operator` role, and a Reader gets the error
 MEHO stores nothing: the entry keeps its revision, its text and its
 metadata. The same holds for the write tool of a hosted agent run.
 REST `POST /api/v1/kb` and the console editor stay `tenant_admin` only.
+They, `DELETE /api/v1/kb/{slug}`, bulk ingest and the console upload
+also need a person login: an agent, service or runner login gets 403
+`human_principal_required`, even with `tenant_admin`.
+`may_confirm` is `False` for every machine login, so a machine login
+saves `status: confirmed` as `candidate`.
+A header with a YAML anchor (`&`) or alias (`*`) is refused as a parse
+error, so a small header cannot stand for a huge value.
 Only a `tenant_admin` may set the curation keys
 (`may_set_curation_keys`). For every other caller the service:
 
@@ -493,6 +500,9 @@ hit's `doc_metadata` is the same JSONB column).
 1. Confine the directory to `KB_INGEST_ROOT` (#101). Both paths are
    resolved with `os.path.realpath` first. Whole folder names are
    compared, so `<root>-old` is not inside `<root>`.
+   The root is the tenant's own folder, `<KB_INGEST_ROOT>/<tenant_id>`
+   (`tenant_ingest_root`), so one tenant cannot ingest another tenant's
+   files or the shared root.
 2. Pre-walk: `list(walk_kb_directory(directory, errors=errors))` reads
    every valid `.md` file, in sorted relative-path order, before any
    write. Per-file walk failures land in `errors`.

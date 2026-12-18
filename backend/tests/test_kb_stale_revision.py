@@ -22,6 +22,7 @@ from meho_backplane.kb.stale_revision import (
 )
 from meho_backplane.settings import get_settings
 from tests._kb_embedding_stub import fake_embedding_service
+from tests._kb_ingest_root import use_shared_ingest_root
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +31,7 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("KB_INGEST_ROOT", str(tmp_path))
+    use_shared_ingest_root(monkeypatch)
     get_settings.cache_clear()
     with patch(
         "meho_backplane.retrieval.indexer.get_embedding_service",

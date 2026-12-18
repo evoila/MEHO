@@ -54,6 +54,7 @@ from meho_backplane.settings import get_settings
 
 __all__ = [
     "HUMAN_ONLY_REST_REMEDIATION",
+    "KNOWLEDGE_ADMIN_PERSON_ONLY",
     "authorize_tenant_scope",
     "ensure_human_principal",
     "may_read_approvals",
@@ -415,6 +416,16 @@ HUMAN_ONLY_REST_REMEDIATION: Final[str] = (
     "console, or the meho CLI human path (e.g. `meho approvals approve "
     "<request-id>`, `meho agent grant elevate ...`, `meho agent-principal "
     "register ...`)."
+)
+
+#: Remediation for the knowledge and docs admin writes a machine login may
+#: not make: knowledge entry create / delete / bulk ingest and doc-collection
+#: create / update / probe / enable / disable / delete. These decide what
+#: agents read as trusted knowledge, so a person makes them.
+KNOWLEDGE_ADMIN_PERSON_ONLY: Final[str] = (
+    "Only a person may change knowledge entries and doc collections, because "
+    "they decide what agents read as trusted knowledge. Ask a person to do it "
+    "in the operator console or with the meho CLI."
 )
 
 

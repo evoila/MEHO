@@ -55,6 +55,7 @@ from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import get_settings
 from meho_backplane.untrusted_text import BLOCK_END, BLOCK_START
 from tests._kb_embedding_stub import StubPassageTokenizer, fake_embedding_service
+from tests._kb_ingest_root import use_shared_ingest_root
 from tests._switches_off import kb_plain_sentences_off  # noqa: F401 — pytest-discovered fixture
 
 _WINDOW = 40
@@ -70,6 +71,7 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> I
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("KB_INGEST_ROOT", str(tmp_path))
+    use_shared_ingest_root(monkeypatch)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

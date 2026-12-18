@@ -47,6 +47,7 @@ from typing import Any, Final
 from pydantic import ValidationError
 
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.rbac import KNOWLEDGE_ADMIN_PERSON_ONLY
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.docs_collections import (
     DocCollectionBackendTypeError,
@@ -57,6 +58,7 @@ from meho_backplane.docs_collections import (
     project_doc_collection,
 )
 from meho_backplane.input_refusal import refusal_entries
+from meho_backplane.mcp.human_only import person_only_check
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError
 
@@ -253,6 +255,7 @@ register_mcp_tool(
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
         required_capability=_DOCS_CAPABILITY,
+        caller_check=person_only_check(_CREATE_TOOL_NAME, KNOWLEDGE_ADMIN_PERSON_ONLY),
     ),
     handler=_create_doc_collections_handler,
 )

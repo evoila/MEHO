@@ -86,7 +86,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Final, Literal, get_args
@@ -360,6 +360,77 @@ def _corpus_client(timeout: httpx.Timeout) -> httpx.AsyncClient:
     )
 
 
+#: Most bytes MEHO reads from one corpus answer: on the wire, and again
+#: after decoding. A search, answer or read answer is a few hundred KiB at
+#: most, so a larger one is refused rather than held in memory.
+_MAX_CORPUS_RESPONSE_BYTES: Final[int] = 8 * 1024 * 1024
+
+
+class _CorpusWireCap(httpx.AsyncByteStream):
+    """Count the raw bytes of a corpus answer before httpx decodes them.
+
+    A chunk that decodes to no output still counts, so the wire total is
+    bounded even when the decoded loop sees nothing.
+    """
+
+    def __init__(self, inner: httpx.AsyncByteStream) -> None:
+        self._inner = inner
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        total = 0
+        async for chunk in self._inner:
+            total += len(chunk)
+            if total > _MAX_CORPUS_RESPONSE_BYTES:
+                raise CorpusUnavailable("corpus answer is larger than MEHO accepts")
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+async def _read_capped(response: httpx.Response) -> httpx.Response:
+    """Read a streamed corpus answer within :data:`_MAX_CORPUS_RESPONSE_BYTES`.
+
+    Refuses an answer that names more than one ``Content-Encoding``
+    (httpx would decode all layers of a chunk in one step, before the size
+    check runs), a declared ``Content-Length`` over the cap, more raw bytes
+    than the cap, or more decoded bytes than the cap (a compression bomb).
+    Each refusal is :class:`CorpusUnavailable`. The returned answer holds
+    the decoded body without the encoding headers, so it is not decoded
+    a second time.
+    """
+    codings = [
+        coding.strip().lower()
+        for coding in response.headers.get_list("content-encoding", split_commas=True)
+        if coding.strip().lower() not in ("", "identity")
+    ]
+    if len(codings) > 1:
+        raise CorpusUnavailable("corpus answer names more than one content encoding")
+    declared = response.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > _MAX_CORPUS_RESPONSE_BYTES:
+        raise CorpusUnavailable("corpus answer is larger than MEHO accepts")
+    if not isinstance(response.stream, httpx.AsyncByteStream):
+        raise RuntimeError("an async client returned a sync response stream")
+    response.stream = _CorpusWireCap(response.stream)
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > _MAX_CORPUS_RESPONSE_BYTES:
+            raise CorpusUnavailable("corpus answer is larger than MEHO accepts")
+        chunks.append(chunk)
+    headers = response.headers.copy()
+    for name in ("content-encoding", "content-length"):
+        if name in headers:
+            del headers[name]
+    return httpx.Response(
+        status_code=response.status_code,
+        headers=headers,
+        content=b"".join(chunks),
+        request=response.request,
+    )
+
+
 async def _dial_corpus(
     method: str,
     url: str,
@@ -376,11 +447,20 @@ async def _dial_corpus(
     connect error, a timeout, a refused address from the pinned transport,
     or any other transport failure is logged under *event* by exception
     type only (never the credential or the body) and maps onto
-    :class:`CorpusUnavailable`, so the consuming route renders a 503.
+    :class:`CorpusUnavailable`, so the consuming route renders a 503. The
+    answer is read within a byte cap (:func:`_read_capped`); an answer
+    over it, or one with stacked encodings, is :class:`CorpusUnavailable`
+    too.
     """
     try:
-        async with _corpus_client(timeout) as client:
-            return await client.request(method, url, json=json, params=params, headers=headers)
+        async with (
+            _corpus_client(timeout) as client,
+            client.stream(method, url, json=json, params=params, headers=headers) as response,
+        ):
+            return await _read_capped(response)
+    except CorpusUnavailable:
+        _log.warning(event, error="response_refused")
+        raise
     except httpx.HTTPError as exc:
         _log.warning(event, error=type(exc).__name__)
         raise CorpusUnavailable(f"corpus unreachable: {type(exc).__name__}") from exc

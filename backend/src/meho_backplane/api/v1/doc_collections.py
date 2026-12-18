@@ -66,7 +66,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.corpus import CorpusUnavailable
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import (
+    KNOWLEDGE_ADMIN_PERSON_ONLY,
+    ensure_human_principal,
+    require_role,
+)
 from meho_backplane.db.engine import get_session
 from meho_backplane.db.models import DocCollection as DocCollectionORM
 from meho_backplane.docs_collections import (
@@ -103,7 +107,21 @@ router = APIRouter(prefix="/api/v1/doc_collections", tags=["docs"])
 #: Module-level ``Depends`` closure for the tenant-admin gate. Built once
 #: (rather than inline) to satisfy ruff B008, matching the convention
 #: :mod:`meho_backplane.api.v1.targets` established.
-_require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+_require_tenant_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+
+
+def _require_person_admin(operator: Operator = _require_tenant_admin) -> Operator:
+    """Admit a ``tenant_admin`` who is a person; 403 for a machine login.
+
+    An agent, service or runner login gets 403 ``human_principal_required``
+    even with ``tenant_admin``: a collection decides which docs service
+    agents read from.
+    """
+    ensure_human_principal(operator, remediation=KNOWLEDGE_ADMIN_PERSON_ONLY)
+    return operator
+
+
+_require_admin = Depends(_require_person_admin)
 
 #: Module-level ``Depends`` closure for the catalogue-list operator gate.
 #: The list is a read; OPERATOR (not tenant_admin) is the floor — every

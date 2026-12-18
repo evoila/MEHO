@@ -59,6 +59,7 @@ from meho_backplane.retrieval.reembed import (
 )
 from meho_backplane.settings import get_settings
 from tests._kb_embedding_stub import fake_embedding_service
+from tests._kb_ingest_root import use_shared_ingest_root
 
 OLD_VECTOR = [0.1] * 384
 NEW_VECTOR = [0.7] * 384
@@ -75,6 +76,7 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[N
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("KB_INGEST_ROOT", str(tmp_path))
+    use_shared_ingest_root(monkeypatch)
     monkeypatch.delenv("RETRIEVAL_EMBEDDING_MODEL", raising=False)
     get_settings.cache_clear()
     yield
