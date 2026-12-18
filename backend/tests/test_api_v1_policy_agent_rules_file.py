@@ -249,7 +249,6 @@ async def test_an_admin_import_in_the_web_console_run_window_waits_for_approval(
             scope="tenant",
             tenant_id=h.TENANT,
             content=a.FILE_A.encode(),
-            custom_policy=True,
         )
     params = {
         "scope": "tenant",

@@ -29,7 +29,7 @@ from meho_backplane.agent.invocation import AgentRunNotFoundError
 from meho_backplane.agent.reaper import _run_one_tick
 from meho_backplane.agent.run_events import read_run_events
 from meho_backplane.agents.service import AgentDefinitionService
-from meho_backplane.auth.operator import TenantRole
+from meho_backplane.auth.operator import PrincipalKind, TenantRole
 from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker, reset_engine_for_testing
@@ -556,6 +556,33 @@ async def test_direct_run_data_is_withheld_from_another_person() -> None:
     )
     shared = await read_run_events(_make_operator(sub="someone-else"), scheduled)
     assert shared.events[0].data == {"output": "shared"}
+
+
+@pytest.mark.parametrize("trigger", [AgentRunTrigger.SCHEDULED, AgentRunTrigger.EVENT])
+@pytest.mark.parametrize("sibling_kind", [PrincipalKind.AGENT, PrincipalKind.SERVICE])
+async def test_agent_own_run_data_is_withheld_from_a_sibling_login(
+    trigger: AgentRunTrigger, sibling_kind: PrincipalKind
+) -> None:
+    """Another agent or service login sees the kind of event but not the data."""
+    await _seed_tenants()
+    run_id = await record_hosted_run(
+        tenant_id=_TENANT_A,
+        sub="agent:high",
+        events=[("final", {"output": "private answer"})],
+        trigger=trigger,
+    )
+    sibling = await read_run_events(
+        _make_operator(sub="agent:low", principal_kind=sibling_kind), run_id
+    )
+    assert sibling.events[0].kind == "final"
+    assert sibling.events[0].withheld is True
+    assert sibling.events[0].data == {}
+    assert "private answer" not in repr(sibling)
+
+    own = await read_run_events(
+        _make_operator(sub="agent:high", principal_kind=PrincipalKind.AGENT), run_id
+    )
+    assert own.events[0].data == {"output": "private answer"}
 
 
 async def test_quarantined_event_is_shown_only_to_a_tenant_admin() -> None:

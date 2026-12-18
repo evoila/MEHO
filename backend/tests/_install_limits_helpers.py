@@ -42,8 +42,9 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.document import file_sha256
-from meho_backplane.policy.limits import install_personal_agent_limit
+from meho_backplane.policy.limits import agent_limit
 from meho_backplane.policy.service import build_plan
+from meho_backplane.policy.store import _documents
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME
 from meho_backplane.ui.auth.session_store import create_session
@@ -283,7 +284,8 @@ async def approve(request_id: uuid.UUID, approver: Operator) -> Any:
 
 async def limit() -> str:
     async with get_sessionmaker()() as session:
-        return await install_personal_agent_limit(session, custom_policy=True)
+        install, _ = await _documents(session, None)
+    return agent_limit(None if install is None else install.document, "personal_agent")
 
 
 async def apply_params(content: str) -> dict[str, Any]:
@@ -293,7 +295,6 @@ async def apply_params(content: str) -> dict[str, Any]:
             scope="install",
             tenant_id=None,
             content=content.encode(),
-            custom_policy=True,
         )
     return {
         "scope": "install",
@@ -312,7 +313,6 @@ async def tenant_import(tenant_id: uuid.UUID) -> tuple[dict[str, Any], dict[str,
             scope="tenant",
             tenant_id=tenant_id,
             content=content.encode(),
-            custom_policy=False,
         )
     facts = {"file_sha256": plan.file_sha256, "based_on": plan.based_on}
     return {"scope": "tenant", "file": content, **facts}, {

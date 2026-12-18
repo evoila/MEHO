@@ -335,7 +335,6 @@ async def agents_plan(
     before: dict[str, Any] | None,
     document: dict[str, Any],
     install_document: dict[str, Any] | None,
-    custom_policy: bool,
     runs_at_once: bool = True,
 ) -> tuple[dict[str, Any], list[str]]:
     """The diff sections and the warnings of the agent rules.
@@ -352,8 +351,6 @@ async def agents_plan(
     With *runs_at_once* off (a check that shows no diff) the run lists are
     not worked out; the warnings stay the same.
     """
-    if scope == "install" and not custom_policy:
-        return {}, []
     if scope == "install":
         limits = {caller: agent_limit(document, caller) for caller in RULE_CALLERS}
         found = await _tenants_above_limit(session, limits)

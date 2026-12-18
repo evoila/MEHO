@@ -16,7 +16,10 @@ sign-in.
 What the op does, on the target's managed realm:
 
 1. Find the client (default ``meho-cli-approve``). No client: stop before
-   anything is written.
+   anything is written. A client MEHO itself signs in with that is not an
+   approval client is refused before approval and at the run
+   (:mod:`.ops_meho_own_login_guard`), as ``keycloak.client.update`` refuses
+   a change of its login flow.
 2. Find the flow ``meho approval sign-in level``.
 
    * It does not exist: make it with the same steps as the realm file. One
@@ -90,6 +93,10 @@ from meho_backplane.connectors.keycloak.ops_authflow_schemas import (
     ENSURE_APPROVAL_FLOW_OP_ID,
     WHEN_TO_USE_AUTHFLOW_BY_GROUP,
 )
+from meho_backplane.connectors.keycloak.ops_meho_own_login_guard import (
+    approval_flow_park_check,
+    refuse_own_client_write,
+)
 from meho_backplane.connectors.keycloak.ops_write_current_state import with_current_binding
 from meho_backplane.connectors.keycloak.ops_write_delete_lookup import (
     KeycloakUnexpectedResponseError,
@@ -105,6 +112,7 @@ from meho_backplane.core.keycloak_levels import (
     level_conflict,
     parse_level_map,
 )
+from meho_backplane.operations._park_check import register_park_check
 from meho_backplane.operations._preview import PreviewContext
 
 if TYPE_CHECKING:
@@ -426,10 +434,9 @@ async def _check_levels(
     operator: Operator,
     target: KeycloakTargetLike,
     realm: str,
-    client_path: str,
+    client: dict[str, Any],
 ) -> None:
-    """Stop before any write when the realm or the client cannot give the approval level."""
-    client = await connector._get_admin_json(target, client_path, operator=operator)
+    """Stop before any write when the realm or the *client* cannot give the approval level."""
     own_map = client_level_map(client)
     if own_map is not None:
         raise KeycloakApprovalFlowError(
@@ -613,7 +620,11 @@ async def keycloak_authflow_ensure_approval_flow(
             "client_not_found", f"no client {client_id!r} in realm {realm!r}; nothing was changed"
         )
     client_path = fill_path(_CLIENT_PATH, {"realm": realm, "client-uuid": client_uuid})
-    await _check_levels(self, operator, target, realm, client_path)
+    client = await self._get_admin_json(target, client_path, operator=operator)
+    await refuse_own_client_write(
+        self, operator, target, ENSURE_APPROVAL_FLOW_OP_ID, realm, client, named=client_id
+    )
+    await _check_levels(self, operator, target, realm, client)
 
     flow_id, created, steps = await _ensure_flow(self, operator, target, realm)
 
@@ -684,3 +695,4 @@ register_rights_check(
     with_current_binding(client=True)(_approval_flow_preview),
     per_object=_PER_CLIENT,
 )
+register_park_check(ENSURE_APPROVAL_FLOW_OP_ID, approval_flow_park_check(_DEFAULT_CLIENT_ID))

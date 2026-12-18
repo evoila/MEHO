@@ -501,7 +501,13 @@ It uses the same image (with the digest pin), command, environment,
 security context, volumes and `migrationJob.resources` as the Job;
 `backend/tests/test_chart_migrate_init_container.py` compares the two.
 
-The runner does five steps on one database connection:
+Before it connects, the runner runs the backplane's start step for removed
+install variables (`check_removed_variables`, see
+[policy.md](policy.md)). A variable that would stop the backplane stops the
+run with `migration_failed: RemovedVariableError: ...` and exit `1`, so the
+database is not migrated for an install that would then not start.
+
+The runner then does five steps on one database connection:
 
 1. **Wait for the database.** In the pod, the built-in database starts at
    the same time as MEHO. The runner tries to connect every 2 seconds, for

@@ -46,6 +46,9 @@ def _settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_ID", "meho-admin")
     monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_SECRET", "made-up-secret")
     monkeypatch.setenv("MCP_CLIENT_PER_TOOL_KIND", "true")
+    # Lets /ready show `features` without a token.
+    monkeypatch.delenv("METRICS_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("METRICS_ALLOW_UNAUTHENTICATED", "true")
     get_settings.cache_clear()
     reset_tool_client_check()
     yield

@@ -37,6 +37,8 @@
     * ``connector_id``   -- str: the ``<impl_id>-<version>`` key.
     * ``product`` / ``version`` / ``impl_id`` -- str: the parsed triple.
     * ``total_op_count`` -- int: the across-all-groups op total.
+    * ``ungrouped_op_count`` -- int: the operations in no group; the header
+                            names them apart, so the two counts add up.
     * ``groups``         -- list[dict]: {group_key, name, when_to_use,
                             review_status, op_count} -- NO ops (lazy).
     * ``kind``           -- str: authoring-mode discriminator (#1979) --
@@ -61,7 +63,7 @@
   data-review-drawer
   data-connector-id="{{ connector_id }}"
 >
-  <div class="modal-box max-w-3xl">
+  <div class="modal-box w-11/12 max-w-6xl">
     <div class="flex items-start justify-between gap-4">
       <div>
         <h3 class="text-lg font-semibold" id="connectors-review-drawer-title">
@@ -72,6 +74,9 @@
           &middot; {{ product }}/{{ version }}
           &middot; {{ total_op_count }} operation{{ "" if total_op_count == 1 else "s" }}
           in {{ groups | length }} group{{ "" if groups | length == 1 else "s" }}
+          {%- if ungrouped_op_count | default(0) %},
+            <span data-ungrouped-op-count>{{ ungrouped_op_count }} more in no group</span>
+          {%- endif %}
         </p>
         {% if copy_label | default(none) %}
           <p class="mt-1 text-xs" data-review-copy="{{ prefer }}">
