@@ -77,6 +77,7 @@ from cryptography.x509.oid import NameOID
 from structlog.testing import capture_logs
 
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.connectors._shared.call_headers import CallHeaders
 from meho_backplane.connectors._shared.pinned_transport import _PinnedAsyncBackend
 from meho_backplane.connectors.adapters import HttpConnector
 from meho_backplane.connectors.adapters import http as http_adapter
@@ -2916,27 +2917,44 @@ async def test_call_header_with_a_reserved_name_is_refused_before_any_request(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["X-API-Key", "x-api-key"])
 async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name: str) -> None:
-    """A header the connector sets for sign-in cannot be replaced, in any case."""
+    """A header the connector sets for sign-in cannot be replaced, in any case.
+
+    Checked through the real imported-op path (GET and POST) and with
+    :class:`CallHeaders` passed to each transport seam.
+    """
+    from meho_backplane.operations._branches import dispatch_ingested
+
     conn = _ApiKeyHttpConnector()
+    errors = []
     async with respx.mock(base_url="https://vcenter.example.com", assert_all_called=False) as mock:
-        route = mock.get("/api/items").respond(200, json={})
+        route = mock.route(path="/api/items").respond(200, json={})
+        for method in ("GET", "POST"):
+            with pytest.raises(ValueError, match="may not be set by a call") as dispatch_error:
+                await dispatch_ingested(
+                    connector=conn,
+                    descriptor=_header_descriptor(method, [name]),
+                    operator=_make_operator("tok"),
+                    target=_make_target(),
+                    params={name: _FORGED_SECRET},
+                )
+            errors.append(dispatch_error)
         with pytest.raises(ValueError, match="may not be set by a call") as get_error:
             await conn._request_json(
                 _make_target(),
                 "GET",
                 "/api/items",
                 operator=_make_operator("tok"),
-                extra_headers={name: _FORGED_SECRET},
+                extra_headers=CallHeaders({name: _FORGED_SECRET}),
             )
         with pytest.raises(ValueError, match="may not be set by a call") as post_error:
             await conn._post_json(
                 _make_target(),
                 "/api/items",
                 operator=_make_operator("tok"),
-                extra_headers={name: _FORGED_SECRET},
+                extra_headers=CallHeaders({name: _FORGED_SECRET}),
             )
     assert not route.called
-    for error in (get_error, post_error):
+    for error in (*errors, get_error, post_error):
         assert _FORGED_SECRET not in str(error.value)
         assert "key-tok" not in str(error.value)
     await conn.aclose()
@@ -3035,4 +3053,114 @@ async def test_caller_of_a_second_tenant_cannot_send_another_token_in_a_header()
         ("Bearer token-a", "a"),
         ("Bearer token-b", "b"),
     ]
+    await conn.aclose()
+
+
+class _SessionHttpConnector(_ConcreteHttpConnector):
+    """Signs in with a session header and asks for one media type by default."""
+
+    async def auth_headers(self, target: Any, operator: Operator) -> dict[str, str]:
+        return {"X-Session-Token": f"session-{operator.raw_jwt}", "Accept": "application/json"}
+
+
+class _PassThroughPostConnector(_ApiKeyHttpConnector):
+    """Overrides ``_post_json`` and passes ``extra_headers`` on unchanged, like NSX."""
+
+    async def _post_json(self, target: Any, path: str, **kwargs: Any) -> dict[str, Any]:
+        return await super()._post_json(target, path, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_connector_headers_replace_its_sign_in_headers_of_the_same_name() -> None:
+    """A typed connector's own headers still replace an auth header (B-115).
+
+    A connector refreshes its session token or asks for another media type
+    by passing a plain dict; that is connector code, not caller input, so
+    it goes out on GET and POST instead of being refused.
+    """
+    conn = _SessionHttpConnector()
+    own = {"X-Session-Token": "session-renewed", "accept": "application/vnd.vendor+json"}
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        get_route = mock.get("/api/items").respond(200, json={"ok": True})
+        post_route = mock.post("/api/items").respond(201, json={"id": 1})
+        assert await conn._request_json(
+            _make_target(), "GET", "/api/items", operator=_make_operator("tok"), extra_headers=own
+        ) == {"ok": True}
+        assert await conn._post_json(
+            _make_target(), "/api/items", operator=_make_operator("tok"), extra_headers=own
+        ) == {"id": 1}
+    for route in (get_route, post_route):
+        sent = route.calls.last.request.headers
+        assert sent["x-session-token"] == "session-renewed"
+        assert sent.get_list("accept") == ["application/vnd.vendor+json"]
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_imported_op_cannot_replace_a_session_header_the_connector_allows_itself() -> None:
+    """The same header names stay refused when the caller of an imported op sets them."""
+    from meho_backplane.operations._branches import dispatch_ingested
+
+    conn = _SessionHttpConnector()
+    async with respx.mock(base_url="https://vcenter.example.com", assert_all_called=False) as mock:
+        route = mock.route(path="/api/items").respond(200, json={})
+        for method in ("GET", "POST"):
+            for name in ("X-Session-Token", "accept"):
+                with pytest.raises(ValueError, match="may not be set by a call") as error:
+                    await dispatch_ingested(
+                        connector=conn,
+                        descriptor=_header_descriptor(method, [name]),
+                        operator=_make_operator("tok"),
+                        target=_make_target(),
+                        params={name: _FORGED_SECRET},
+                    )
+                assert _FORGED_SECRET not in str(error.value)
+    assert not route.called
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_call_headers_stay_marked_through_a_connector_override() -> None:
+    """An override that passes ``extra_headers`` on keeps the refusal."""
+    from meho_backplane.operations._branches import dispatch_ingested
+
+    conn = _PassThroughPostConnector()
+    async with respx.mock(base_url="https://vcenter.example.com", assert_all_called=False) as mock:
+        route = mock.post("/api/items").respond(200, json={})
+        with pytest.raises(ValueError, match="may not be set by a call"):
+            await dispatch_ingested(
+                connector=conn,
+                descriptor=_header_descriptor("POST", ["X-API-Key"]),
+                operator=_make_operator("tok"),
+                target=_make_target(),
+                params={"X-API-Key": _FORGED_SECRET},
+            )
+    assert not route.called
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_imported_op_header_params_are_marked_and_none_when_absent() -> None:
+    """The resolver tags header params as call headers; no params gives ``None``."""
+    from meho_backplane.operations._branches import resolve_ingested_request
+
+    conn = _ConcreteHttpConnector()
+    with_header = await resolve_ingested_request(
+        connector=conn,
+        descriptor=_header_descriptor("GET", ["X-Request-Id"]),
+        operator=_make_operator("tok"),
+        target=_make_target(),
+        params={"X-Request-Id": "r-1"},
+    )
+    assert isinstance(with_header.headers, CallHeaders)
+    assert with_header.headers == {"X-Request-Id": "r-1"}
+    for params in ({}, {"other": "x"}):
+        without = await resolve_ingested_request(
+            connector=conn,
+            descriptor=_header_descriptor("GET", ["X-Request-Id"]),
+            operator=_make_operator("tok"),
+            target=_make_target(),
+            params=params,
+        )
+        assert without.headers is None
     await conn.aclose()

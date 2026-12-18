@@ -1133,11 +1133,16 @@ An `in: header` parameter whose name is reserved (any case:
 the stored parameter schema, so `additionalProperties: false` refuses a call
 that names it. MEHO sets these headers itself; OpenAPI also says an
 `Authorization` header parameter is ignored. At dispatch,
-`HttpConnector._request_json` / `_post_json` add the call's header parameters
-with `merge_call_headers`, which raises `ValueError` before any request when a
+`resolve_ingested_request` hands the call's header parameters on as
+`CallHeaders`, and `HttpConnector._request_json` / `_post_json` add them with
+`merge_call_headers`, which raises `ValueError` before any request when a
 call header is reserved or has the name of a header `auth_headers` set for this
 request (an `X-API-Key` sign-in, for example). This also covers operations
 stored before the ingest rule. The error names the headers, never their values.
+A typed connector passes its own headers to the same `extra_headers=` seam as a
+plain dict (an `Accept` or a renewed session header); those come from MEHO
+code, so they replace an `auth_headers` header of the same name, in any case
+(`request_headers`).
 
 ### `GroupProposal` / `GroupingResult` / `GroupingConfig` (`ingest/llm_groups.py`)
 
