@@ -77,8 +77,17 @@ whose ``mimeType`` is the template's ``application/json`` and whose
 ``text`` is the JSON-serialised handler return. The handler returns
 ``{"hits": [...]}`` where each hit is a
 :class:`~meho_backplane.retrieval.retriever.RetrievalHit` serialised via
-``model_dump(mode="json")`` — the identical hit shape the HTTP route
-returns under ``RetrieveResponse.hits``.
+``model_dump(mode="json")`` — the hit shape the HTTP route returns under
+``RetrieveResponse.hits``, with two changes for the model that reads it:
+
+* each hit's ``body`` is stored text a person or an agent wrote, so it is
+  wrapped in the untrusted-text envelope
+  (:func:`~meho_backplane.untrusted_text.wrap_untrusted_text`), and the
+  answer carries ``data_notice``;
+* the answer stays under ``result_complete_response_wire_max_bytes`` on
+  the wire. When the hits do not all fit, the lowest-ranked hits are left
+  out, ``delivery`` is ``partial`` and ``omitted_hits`` says how many. A
+  hit is never cut in the middle. ``delivery`` is ``complete`` otherwise.
 """
 
 from __future__ import annotations
@@ -95,8 +104,11 @@ from meho_backplane.mcp.registry import (
     register_mcp_resource,
 )
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp.wire_trim import keep_first_rows_that_fit
 from meho_backplane.memory.rbac import MemoryRbacResolver
-from meho_backplane.retrieval.retriever import retrieve
+from meho_backplane.retrieval.retriever import RetrievalHit, retrieve
+from meho_backplane.settings import get_settings
+from meho_backplane.untrusted_text import with_data_notice, wrap_untrusted_text
 
 #: Default hit ceiling for the resource read. The URI template carries no
 #: ``limit`` variable (a resource read is a fixed-shape fetch, not a
@@ -105,6 +117,37 @@ from meho_backplane.retrieval.retriever import retrieve
 #: different ceiling uses the ``search_knowledge`` / ``search_memory``
 #: meta-tools, which take an explicit ``limit`` argument.
 _DEFAULT_LIMIT: Final[int] = 10
+
+
+_PARTIAL_REMEDIATION: Final[str] = (
+    "{omitted} lower-ranked hits were left out to keep this answer under "
+    "{limit} bytes. Use a narrower query to find them."
+)
+
+
+def _hit_payload(hit: RetrievalHit) -> dict[str, Any]:
+    """Dump one hit with its stored text wrapped as untrusted."""
+    data = hit.model_dump(mode="json")
+    data["body"] = wrap_untrusted_text(data["body"])
+    return data
+
+
+def _bounded_answer(hits: list[RetrievalHit]) -> dict[str, Any]:
+    """The answer with as many of the best hits as fit under the wire limit."""
+    payloads = [_hit_payload(hit) for hit in hits]
+    max_bytes = get_settings().result_complete_response_wire_max_bytes
+
+    def build(kept: int) -> dict[str, Any]:
+        answer: dict[str, Any] = {"hits": payloads[:kept], "delivery": "complete"}
+        omitted = len(payloads) - kept
+        if omitted:
+            answer["delivery"] = "partial"
+            answer["omitted_hits"] = omitted
+            answer["remediation"] = _PARTIAL_REMEDIATION.format(omitted=omitted, limit=max_bytes)
+        return with_data_notice(answer)
+
+    answer, _kept = keep_first_rows_that_fit(build, len(payloads), max_bytes)
+    return answer
 
 
 def _compute_query_hash(query: str) -> str:
@@ -179,7 +222,7 @@ async def _retrieve_handler(
         tenant_id=str(operator.tenant_id),
         hit_count=len(hits),
     )
-    return {"hits": [hit.model_dump(mode="json") for hit in hits]}
+    return _bounded_answer(hits)
 
 
 register_mcp_resource(
@@ -191,7 +234,10 @@ register_mcp_resource(
             "corpus, ranked by Reciprocal Rank Fusion. Percent-encode the "
             "free-form query into the {query} segment; the result is the "
             "same ranked RetrievalHit list `POST /api/v1/retrieve` returns "
-            "(per-signal scores + ranks carried for observability). The "
+            "(per-signal scores + ranks carried for observability). Each "
+            "hit's `body` is stored text, wrapped as untrusted data. When "
+            "the hits are too large to send, the lowest-ranked are left "
+            "out and `delivery` is `partial`. The "
             "tenant is taken from the JWT — there is no cross-tenant "
             "retrieval surface. Requires the `operator` role."
         ),
