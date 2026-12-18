@@ -138,7 +138,9 @@ so their caches are not listed here.
 Not in the list, on purpose:
 
 - The HTTP client pool (`adapters/http.py`, `_clients`) holds no
-  credential. Auth headers are set per request.
+  credential. Auth headers are set per request. A target keeps one
+  client: when a change of its TLS trust or URL gives it a new pool key,
+  the client built under the old key is closed and dropped.
 - Google Cloud (`gcloud`) reads the target's secret on every call before
   its token cache, so every caller is checked on every call already.
 - The SSH connection pool keeps one connection per caller and target.
@@ -160,7 +162,10 @@ again right before each connection attempt (also the attempt to the next
 address after a failed one), and again after the login. Only a login
 that is already inside the SSH connect when a newer connection is kept
 runs to its end; MEHO then closes it, and the pool keeps nothing from
-it. These use it:
+it. A connection idle for more than five minutes is not used again. Each
+new login closes such connections of every caller, and drops the connect
+locks no call holds, so the pool does not grow with callers who never
+come back. These use it:
 
 - **The nine connectors that subclass `SshConnector`**: `bind9`, `hyperv`,
   `linux`, `msad`, `pfsense`, `rke2`, `windows_dns`, `winsrv`, `wsfc`.
