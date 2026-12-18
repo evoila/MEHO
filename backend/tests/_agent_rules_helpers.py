@@ -96,7 +96,6 @@ async def dispatch_tenant_apply(operator: Operator, content: str) -> Any:
             scope="tenant",
             tenant_id=TENANT,
             content=content.encode(),
-            custom_policy=True,
         )
     result = await dispatch(
         operator=operator,

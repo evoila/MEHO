@@ -96,8 +96,6 @@ _ADMIN_WRITES: list[tuple[str, str, str, dict[str, Any] | None]] = [
     ("convention-edit", "PATCH", "/api/v1/conventions/demo", {"priority": 32767}),
     ("convention-delete", "DELETE", "/api/v1/conventions/demo", None),
     ("checks-assignment-put", "PUT", "/api/v1/checks/assignment/demo", {"items": []}),
-    ("addon-pairing-create", "POST", "/api/v1/addons/pairings", {}),
-    ("addon-pairing-delete", "DELETE", "/api/v1/addons/pairings/demo", None),
     ("broadcast-override-create", "POST", "/api/v1/broadcast/overrides", {}),
     ("broadcast-override-delete", "DELETE", f"/api/v1/broadcast/overrides/{uuid.uuid4()}", None),
     ("check-dashboard-create", "POST", "/api/v1/checks/dashboards", {}),

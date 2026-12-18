@@ -61,8 +61,8 @@ from meho_backplane.operations.ingest.group_attributes import (
     STORED_ANSWERS,
     AttributesNotConfirmableError,
     confirm_group,
-    hidden_rows_reason,
     lock_connector_groups,
+    not_confirmable_reason,
     refuse_hidden_rows,
     refuse_unknown_deletes,
     unknown_delete_op_ids,
@@ -121,15 +121,7 @@ class WaitingGroup:
     @property
     def why_not_confirmable(self) -> str | None:
         """Why the group cannot be confirmed in this step, in one sentence; ``None`` when it can."""
-        if self.hidden_op_count:
-            return hidden_rows_reason(self.hidden_op_count)
-        if self.unknown_deletes:
-            count = len(self.unknown_deletes)
-            return (
-                "Needs a new import of the API file, or your own answers: MEHO does not "
-                f"know whether {count} operation{'' if count == 1 else 's'} delete."
-            )
-        return None
+        return not_confirmable_reason(self.hidden_op_count, len(self.unknown_deletes))
 
     @property
     def confirmable(self) -> bool:

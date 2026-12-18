@@ -31,7 +31,15 @@ The contract is intentionally minimal:
   audit-side secret-leak sweep does not run inside this entrypoint;
   Alembic itself is the only thing logging here).
 
-One run does five steps on one database connection:
+Before it opens a connection, the runner runs the start step of the
+backplane for removed install variables
+(:func:`meho_backplane.removed_variables.check_removed_variables`). A
+variable that would stop the backplane stops the run here, with exit
+``1`` and the ``migration_failed`` line, so the database of an install
+that would not start is not migrated first. The chart gives the runner the
+same environment as the backplane.
+
+Then one run does five steps on one database connection:
 
 1. **Wait for the database.** The runner tries to connect every few
    seconds, for at most ``MIGRATION_DB_WAIT_SECONDS`` (default 300, the
@@ -103,6 +111,7 @@ from meho_backplane.db.runtime_role import (
     runtime_role_from_env,
     wait_for_runtime_role,
 )
+from meho_backplane.removed_variables import check_removed_variables
 
 __all__ = ["MIGRATION_LOCK_KEY", "DatabaseNotReadyError", "main"]
 
@@ -302,14 +311,16 @@ async def _run(cfg: Config) -> None:
 
 
 def main() -> int:
-    """Run the five steps above and return a process exit code.
+    """Check the removed variables, run the five steps above, and return an exit code.
 
     Returns ``0`` on success (including a skipped run on a newer
-    database), ``1`` on any exception: a database that stayed down, a
-    refused login, or anything Alembic raises (including the underlying
+    database), ``1`` on any exception: a removed variable that stops the
+    start, a database that stayed down, a refused login, or anything
+    Alembic raises (including the underlying
     SQLAlchemy / asyncpg / network errors propagated up from ``env.py``).
     """
     try:
+        check_removed_variables()
         cfg = alembic_config()
         asyncio.run(_run(cfg))
     except Exception as exc:

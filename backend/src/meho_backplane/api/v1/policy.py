@@ -221,7 +221,6 @@ async def _plan(
         scope=scope,
         tenant_id=operator.tenant_id,
         content=content,
-        custom_policy=True,
         runs_at_once=runs_at_once,
     )
 
@@ -338,7 +337,6 @@ async def export(
             session,
             scope=scope,
             tenant_id=operator.tenant_id,
-            custom_policy=True,
         )
     except PolicyExportError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc

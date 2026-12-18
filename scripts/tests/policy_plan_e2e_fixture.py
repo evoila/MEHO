@@ -365,7 +365,7 @@ class FakeInstall:
     """The made-up install. Each knob below breaks one thing."""
 
     def __init__(self, tls: ssl.SSLContext | None = None) -> None:
-        self.health: dict[str, Any] = {"status": "ok", "sandbox_mode": "off", "yolo_mode": "on"}
+        self.health: dict[str, Any] = {"status": "ok", "yolo_mode": "on"}
         #: (level, column) whose REST call answers the other way.
         self.wrong_rest_answer: tuple[str, str] | None = None
         #: A text that the wrong answer echoes in its error.

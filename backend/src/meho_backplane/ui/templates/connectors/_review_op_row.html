@@ -71,8 +71,8 @@
     * ``op_policy_shared`` -- bool: the connector id has a tenant copy and
                             an install-wide copy. The risk level and the
                             approval setting hold for both, so the row shows
-                            them read-only with one sentence in place of
-                            their controls.
+                            them read-only; the group body says why, once
+                            (``_review_group_body.html``).
     * ``csrf_token``     -- str: minted double-submit token.
     * ``warnings``       -- list[dict]: {code, connector_class, message}
                             EditOpResponse advisories (empty on read /
@@ -82,6 +82,10 @@
 {% from "_components.html" import badge %}
 {%- set patch_url = "/ui/connectors/registry/" ~ connector_id ~ "/review/operation" ~ (copy_query | default("")) -%}
 {%- set row_id = "review-op-row-" ~ op.op_id -%}
+{#- Why "dangerous" can show next to "approval: off": the switch only says
+    whether every call waits; by the default policy a call from an agent or
+    the command line still waits unless the operation is safe (#8170). -#}
+{%- set approval_hint = "Every call waits for a person to approve it." if op.requires_approval else "Approval off: this switch does not make every call wait. By the default policy, a call from an agent or the command line still waits for approval unless the operation is safe." -%}
 <li
   id="{{ row_id }}"
   class="flex flex-col gap-1.5 py-2"
@@ -123,14 +127,11 @@
             tenant, so they hold for the tenant copy and the install-wide
             copy alike; this view does not change them. -#}
         <span class="flex items-center gap-1" data-op-policy-every-copy>
-          <span class="badge badge-xs badge-ghost" data-current-safety="{{ op.safety_level }}">{{ op.safety_level }}</span>
-          <span class="badge badge-xs badge-ghost" data-current-approval="{{ 'true' if op.requires_approval else 'false' }}">
+          <span class="badge badge-xs badge-ghost" data-current-safety="{{ op.safety_level }}"
+                title="Risk level: how much harm a call can do. Set for this tenant's import and the install-wide import.">{{ op.safety_level }}</span>
+          <span class="badge badge-xs badge-ghost" data-current-approval="{{ 'true' if op.requires_approval else 'false' }}"
+                title="{{ approval_hint }}">
             {{ "approval: on" if op.requires_approval else "approval: off" }}
-          </span>
-          <span class="text-subtle">
-            The risk level and the approval setting hold for this tenant's import
-            and the install-wide import of this operation, and are not changed in
-            this view.
           </span>
         </span>
       {% else %}
@@ -201,6 +202,7 @@
           class="btn btn-xs {{ 'btn-outline' if op.requires_approval else 'btn-ghost' }}"
           data-control="requires_approval"
           data-current="{{ 'true' if op.requires_approval else 'false' }}"
+          title="{{ approval_hint }}"
         >
           {{ "approval: on" if op.requires_approval else "approval: off" }}
         </button>
@@ -223,20 +225,34 @@
       >
         <input type="hidden" name="op_id" value="{{ op.op_id }}" />
         <input type="hidden" name="is_enabled" value="{{ "false" if op.is_enabled else "true" }}" />
-        <button
-          type="submit"
-          class="btn btn-xs {{ 'btn-success' if op.is_enabled else 'btn-ghost' }}"
-          data-control="is_enabled"
-          data-current="{{ 'true' if op.is_enabled else 'false' }}"
-        >
-          {{ "enabled" if op.is_enabled else "disabled" }}
-        </button>
+        {#- A switch: ``role="switch"`` + ``aria-checked`` tell a screen
+            reader it is on or off, and DaisyUI's ``toggle`` draws it from
+            ``aria-checked`` (no checkbox, so a cancelled confirm leaves it
+            as it was). -#}
+        <label class="flex cursor-pointer items-center gap-1">
+          <button
+            type="submit"
+            role="switch"
+            aria-checked="{{ 'true' if op.is_enabled else 'false' }}"
+            aria-label="Switched on for {{ op.op_id }}"
+            class="toggle toggle-xs toggle-success"
+            data-control="is_enabled"
+            data-current="{{ 'true' if op.is_enabled else 'false' }}"
+          ></button>
+          <span aria-hidden="true">{{ "enabled" if op.is_enabled else "disabled" }}</span>
+        </label>
       </form>
 
       {#- custom_description: free-form override, applied on blur / submit.
           Tightening-neutral (descriptive only) -> no confirm. -#}
+      {#- Folded behind "Add description" / "Edit description", so a row
+          stays one line until a person wants to write one. -#}
+      <details class="grow" data-custom-description{% if op.custom_description %} data-has-custom-description{% endif %}>
+        <summary class="link link-hover w-fit text-xs">
+          {% if op.custom_description %}Edit description{% else %}Add description{% endif %}
+        </summary>
       <form
-        class="flex items-center gap-1 grow"
+        class="mt-1 flex items-center gap-1"
         hx-patch="{{ patch_url }}"
         hx-target="closest [data-review-op-row]"
         data-review-op-edit
@@ -257,7 +273,11 @@
           autocomplete="off"
         />
       </form>
+      </details>
     </div>
+    {% if op.custom_description %}
+      <p class="text-xs text-muted" data-op-custom-description>{{ op.custom_description }}</p>
+    {% endif %}
   {% else %}
     {#- ---- Read-only badges (operator soft-hide) ---- -#}
     <div class="flex flex-wrap items-center gap-2 text-xs" data-op-readonly>
@@ -270,7 +290,7 @@
         {{ badge(safety, variant="quiet", size="xs") }}
       {% endif %}
       {% if op.requires_approval %}
-        {{ badge("approval", variant="outline", size="xs") }}
+        <span title="{{ approval_hint }}">{{ badge("approval", variant="outline", size="xs") }}</span>
       {% endif %}
       <span class="badge badge-xs {{ 'badge-success' if op.is_enabled else 'badge-ghost' }}">
         {{ "enabled" if op.is_enabled else "disabled" }}

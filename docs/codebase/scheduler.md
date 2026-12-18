@@ -601,6 +601,12 @@ each translate transport-shaped arguments into service calls.
 | Detail | `GET /api/v1/scheduler/triggers` (filtered) | — | — | `GET /ui/scheduler/{id}` | `operator` |
 | Cancel | `DELETE /api/v1/scheduler/triggers/{id}` | `meho_scheduler_cancel` | `meho scheduler cancel <id>` | `POST /ui/scheduler/{id}/cancel` | `tenant_admin` |
 
+Create and cancel over REST, MCP and the console are for a person only: an agent,
+service or runner login gets 403 `human_principal_required`, even with
+`tenant_admin`. A trigger starts agent runs, so a machine login could
+otherwise schedule runs of a sibling agent
+([agent-definition.md](agent-definition.md#rbac)).
+
 The discriminated-union validator on `ScheduledTriggerCreate` enforces
 exactly one of `cron_expr` / `fire_at` / `event_filter` per kind. An
 invalid cron expression surfaces as `invalid_arguments` at the

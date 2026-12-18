@@ -302,7 +302,6 @@ async def import_refusal(
             scope=card["scope"],
             tenant_id=tenant_id,
             content=str(params.get("file", "")).encode("utf-8"),
-            custom_policy=True,
         )
     return _not_the_card(vars(plan), card)
 
@@ -417,7 +416,6 @@ async def policy_apply(operator: Operator, target: Any, params: dict[str, Any]) 
             based_on=params["based_on"],
             imported_by=importer,
             approved_by=operator.sub,
-            custom_policy=True,
             check_plan=None if card is None else lambda now: _not_the_card(now, card),
         )
 
@@ -450,7 +448,6 @@ async def build_policy_apply_preview(ctx: PreviewContext) -> dict[str, Any] | No
             scope=params["scope"],
             tenant_id=ctx.operator.tenant_id,
             content=str(params["file"]).encode("utf-8"),
-            custom_policy=True,
         )
         record_install = plan.scope == "tenant" and not ctx.agent_preview
         install_sha = await install_limits_sha256(session) if record_install else None
