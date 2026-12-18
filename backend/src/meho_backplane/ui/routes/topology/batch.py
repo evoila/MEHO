@@ -109,6 +109,7 @@ from meho_backplane.audit_cutover import note_preview
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import GraphEdgeKind
+from meho_backplane.operations.live_read_gate import LiveReadDeniedError
 from meho_backplane.targets.resolver import (
     AmbiguousTargetError,
     TargetNotFoundError,
@@ -119,7 +120,6 @@ from meho_backplane.topology.bulk_import import (
     bulk_import_edges,
 )
 from meho_backplane.topology.refresh import refresh_target_topology
-from meho_backplane.topology.refresh_read_scope import RefreshReadScopeDeniedError
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
 from meho_backplane.ui.csrf import mint_csrf_token
 from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
@@ -491,7 +491,7 @@ async def _refresh(
             )
         try:
             result = await refresh_target_topology(target, operator)
-        except RefreshReadScopeDeniedError as exc:
+        except LiveReadDeniedError as exc:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=exc.reason) from exc
 
     _log.info(
