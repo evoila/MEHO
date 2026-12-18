@@ -16,10 +16,10 @@ Coverage matrix (per Task #19 acceptance criteria):
   failing probe registered alongside a passing one (so the failure
   detail is visible in the payload).
 * :func:`~meho_backplane.version.deployed_version_label` (#1698 — the
-  UI footer's source string) prefers ``CHART_VERSION`` (``v``-prefixed)
-  over a 12-char ``GIT_SHA`` truncation over the literal ``"unknown"``,
-  reading the same env vars as ``/version`` so the two surfaces cannot
-  disagree.
+  UI footer's source string) prefers the image's ``MEHO_VERSION``, then
+  a ``CHART_VERSION`` that names the running commit (``v``-prefixed),
+  then a 12-char ``GIT_SHA`` truncation, then the literal ``"unknown"``
+  (T-280: a git-checkout chart's ``0.2.0`` placeholder is never shown).
 """
 
 from collections.abc import Iterator
@@ -238,27 +238,101 @@ def test_version_lists_the_installed_connector_packages(
 # ---------------------------------------------------------------------------
 
 
-def test_label_prefers_chart_version_with_v_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A chart deploy shows the release identity, ``v``-prefixed.
+_SHA = "2bbea9ad00112233445566778899aabbccddeeff"
 
-    ``chart.yml`` stamps plain semver on tag pushes (Helm rejects a
-    leading ``v`` in ``Chart.yaml``), so the label adds the prefix for
-    the operator-facing rendering: ``CHART_VERSION=0.14.0`` →
-    ``v0.14.0``. ``GIT_SHA`` being set too must not matter.
+
+@pytest.fixture
+def _no_build_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start each label test with none of the three build env vars set."""
+    for name in ("MEHO_VERSION", "CHART_VERSION", "GIT_SHA"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.usefixtures("_no_build_env")
+def test_label_prefers_the_image_release_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tagged image shows its own release, whatever chart installed it.
+
+    T-280: a chart installed from a git checkout or a GitOps repo sets
+    ``CHART_VERSION`` to the ``Chart.yaml`` placeholder ``0.2.0``. The
+    image built for ``v0.52.0`` carries ``MEHO_VERSION=v0.52.0``, and the
+    badge shows that.
     """
-    monkeypatch.setenv("CHART_VERSION", "0.14.0")
-    monkeypatch.setenv("GIT_SHA", "deadbeefcafe0123456789aa")
+    monkeypatch.setenv("MEHO_VERSION", "v0.52.0")
+    monkeypatch.setenv("CHART_VERSION", "0.2.0")
+    monkeypatch.setenv("GIT_SHA", _SHA)
 
-    assert deployed_version_label() == "v0.14.0"
-
-
-def test_label_does_not_double_v_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A ``CHART_VERSION`` already carrying ``v`` is passed through."""
-    monkeypatch.setenv("CHART_VERSION", "v0.15.0-rc1")
-
-    assert deployed_version_label() == "v0.15.0-rc1"
+    assert deployed_version_label() == "v0.52.0"
 
 
+@pytest.mark.usefixtures("_no_build_env")
+def test_label_adds_one_v_to_the_image_release_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An image version without a ``v`` gets one, and one only."""
+    monkeypatch.setenv("MEHO_VERSION", "1.0.0-rc.1")
+    assert deployed_version_label() == "v1.0.0-rc.1"
+
+    monkeypatch.setenv("MEHO_VERSION", "v1.0.0-rc.1")
+    assert deployed_version_label() == "v1.0.0-rc.1"
+
+
+@pytest.mark.usefixtures("_no_build_env")
+def test_label_ignores_the_chart_placeholder_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A git-checkout chart (``0.2.0``) on a main image shows the commit.
+
+    The placeholder names no commit, so the badge shows the 12-char
+    hash of the running image instead of a release it is not.
+    """
+    monkeypatch.setenv("CHART_VERSION", "0.2.0")
+    monkeypatch.setenv("GIT_SHA", _SHA)
+
+    assert deployed_version_label() == "2bbea9ad0011"
+
+
+@pytest.mark.usefixtures("_no_build_env")
+def test_label_shows_the_main_calver_when_it_names_this_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A published main chart (``0.1.<date>-<short-sha>``) for this image is shown."""
+    monkeypatch.setenv("CHART_VERSION", "0.1.20261218-2bbea9a")
+    monkeypatch.setenv("GIT_SHA", _SHA)
+
+    assert deployed_version_label() == "v0.1.20261218-2bbea9a"
+
+
+@pytest.mark.usefixtures("_no_build_env")
+@pytest.mark.parametrize(
+    "chart_version",
+    [
+        "0.1.20261218-ffffff0",  # a main chart for another commit
+        "0.1.20261218-2bb",  # a hash too short to name a commit
+        "0.1.20261218-",  # no hash at all
+        "0.14.0",  # a tag chart on an image without its own version
+        "v0.15.0-rc1",
+    ],
+)
+def test_label_shows_the_commit_when_the_chart_names_another_build(
+    monkeypatch: pytest.MonkeyPatch, chart_version: str
+) -> None:
+    """A chart version that does not name the running commit is not shown."""
+    monkeypatch.setenv("CHART_VERSION", chart_version)
+    monkeypatch.setenv("GIT_SHA", _SHA)
+
+    assert deployed_version_label() == "2bbea9ad0011"
+
+
+@pytest.mark.usefixtures("_no_build_env")
+def test_label_is_unknown_for_a_chart_version_without_a_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no ``GIT_SHA`` the chart version alone is not trusted."""
+    monkeypatch.setenv("CHART_VERSION", "0.2.0")
+    assert deployed_version_label() == "unknown"
+
+    monkeypatch.setenv("MEHO_VERSION", "unknown")
+    monkeypatch.setenv("GIT_SHA", "unknown")
+    assert deployed_version_label() == "unknown"
+
+
+@pytest.mark.usefixtures("_no_build_env")
 def test_label_falls_back_to_short_git_sha(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bare-image runs (no chart) show the first 12 hash chars, unprefixed."""
     monkeypatch.delenv("CHART_VERSION", raising=False)
@@ -267,6 +341,7 @@ def test_label_falls_back_to_short_git_sha(monkeypatch: pytest.MonkeyPatch) -> N
     assert deployed_version_label() == "2bbea9ad0011"
 
 
+@pytest.mark.usefixtures("_no_build_env")
 def test_label_unknown_when_no_build_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     """Local ``uvicorn`` runs degrade to ``unknown`` — never ``0.1.0-dev``."""
     monkeypatch.delenv("CHART_VERSION", raising=False)
@@ -275,6 +350,7 @@ def test_label_unknown_when_no_build_metadata(monkeypatch: pytest.MonkeyPatch) -
     assert deployed_version_label() == "unknown"
 
 
+@pytest.mark.usefixtures("_no_build_env")
 def test_label_treats_dockerfile_default_sha_as_unknown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -291,6 +367,7 @@ def test_label_treats_dockerfile_default_sha_as_unknown(
 
     monkeypatch.setenv("GIT_SHA", "")
     monkeypatch.setenv("CHART_VERSION", "")
+    monkeypatch.setenv("MEHO_VERSION", "")
     assert deployed_version_label() == "unknown"
 
 
