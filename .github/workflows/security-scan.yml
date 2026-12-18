@@ -32,6 +32,12 @@
 # quietly turn the gate off. The second run uses only documented
 # Semgrep flags. It costs one more, smaller scan.
 #
+# Both scans run with "-j 2 --max-memory 2500": two workers and at most
+# 2500 MiB per rule and file. Semgrep's default starts one worker per CPU
+# with no memory limit. On the shared CI runner pods that ran out of
+# memory and semgrep-core crashed (exit -11), which failed green pull
+# requests in the merge queue. The limits change no rule and no pack.
+#
 # The upload keeps the category GitHub gives this job by default
 # (.github/workflows/security-scan.yml:semgrep), so the results stay in
 # the same code scanning entry as before. A new category name would
@@ -137,6 +143,8 @@ jobs:
           --config p/security-audit
           --config p/owasp-top-ten
           --config .semgrep/rules
+          -j 2
+          --max-memory 2500
           --sarif
           -o semgrep-results.sarif
 
@@ -167,6 +175,8 @@ jobs:
           --config p/security-audit
           --config p/owasp-top-ten
           --config .semgrep/rules
+          -j 2
+          --max-memory 2500
           --error
           --severity ERROR
 
