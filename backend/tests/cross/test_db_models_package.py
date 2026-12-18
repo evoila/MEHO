@@ -79,15 +79,29 @@ def _unlisted_classes(module: types.ModuleType, base: type) -> list[str]:
     return sorted(missing)
 
 
+def _is_sibling(parts: list[str]) -> bool:
+    return parts[:3] == ["meho_backplane", "db", "models"] and parts[3:] not in ([], ["_base"])
+
+
 def _sibling_imports(path: Path) -> list[str]:
-    """Domain modules that ``path`` imports, other than ``_base``."""
+    """Domain modules that ``path`` imports, other than ``_base``.
+
+    Covers ``from ... import``, plain ``import``, and relative imports
+    (``from .tenancy import X`` or ``from . import tenancy``).
+    """
     tree = ast.parse(path.read_text())
     found = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            parts = node.module.split(".")
-            if parts[:3] == ["meho_backplane", "db", "models"] and parts[3:] not in ([], ["_base"]):
+        if isinstance(node, ast.ImportFrom) and node.level > 0:
+            # Every domain module sits directly in the package, so a
+            # relative import names a sibling unless it is ``_base``.
+            targets = [node.module] if node.module else [a.name for a in node.names]
+            found.extend(f".{t}" for t in targets if t.split(".")[0] != "_base")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if _is_sibling(node.module.split(".")):
                 found.append(node.module)
+        elif isinstance(node, ast.Import):
+            found.extend(a.name for a in node.names if _is_sibling(a.name.split(".")))
     return found
 
 
@@ -155,6 +169,25 @@ def test_sibling_import_is_reported(tmp_path: Path) -> None:
         "from meho_backplane.db.models.tenancy import Tenant\n"
     )
     assert _sibling_imports(path) == ["meho_backplane.db.models.tenancy"]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import meho_backplane.db.models.tenancy\n", ["meho_backplane.db.models.tenancy"]),
+        ("from .tenancy import Tenant\n", [".tenancy"]),
+        ("from . import tenancy\n", [".tenancy"]),
+        ("from ._base import Base\n", []),
+        ("from . import _base\n", []),
+        ("import meho_backplane.db.models._base\n", []),
+    ],
+)
+def test_other_import_forms_are_checked(tmp_path: Path, source: str, expected: list[str]) -> None:
+    # Bad case: plain and relative imports of a sibling must show up too;
+    # imports of ``_base`` stay allowed in every form.
+    path = tmp_path / "fake.py"
+    path.write_text(source)
+    assert _sibling_imports(path) == expected
 
 
 def test_package_models_live_in_domain_modules() -> None:

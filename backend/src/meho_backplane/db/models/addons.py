@@ -38,11 +38,10 @@ class AddonPairing(Base):
     """A paired add-on product — a Keycloak service principal + a versioned contract.
 
     Foundation of Initiative #2900 (#3025). Each row is one *active* pairing
-    between the backplane and a sibling add-on product (first consumers:
-    meho-automation and other add-ons). Pairing is deliberately **not** connector
-    registration: an add-on is a peer control plane beside the narrow waist,
-    integrated through the governance planes, not a managed vendor system
-    below it.
+    between the backplane and a paired add-on product. Pairing is
+    deliberately **not** connector registration: an add-on is a peer
+    control plane beside the narrow waist, integrated through the
+    governance planes, not a managed vendor system below it.
 
     Lifecycle
     ---------

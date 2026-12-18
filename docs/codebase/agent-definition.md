@@ -196,8 +196,9 @@ event regardless of transport (REST vs MCP).
 
 ## Dependencies
 
-- `db/models/agents.py` — the `AgentDefinition` ORM table + the shared
-  `_PORTABLE_JSON` (JSON → JSONB) column type.
+- `db/models/agents.py` — the `AgentDefinition` ORM table.
+- `db/models/_base.py` — the shared `_PORTABLE_JSON` (JSON → JSONB)
+  column type.
 - `alembic/versions/0016_create_agent_definition.py` — the additive
   migration creating the table + index (down_revision `0015`).
 - `auth/operator.py` + `auth/rbac.py` — `Operator`, `TenantRole`,
