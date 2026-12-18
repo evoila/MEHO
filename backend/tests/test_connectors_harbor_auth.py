@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import respx
 
@@ -676,3 +677,36 @@ async def test_aclose_with_no_cached_credentials_is_a_noop() -> None:
     await connector.aclose()
     assert connector._clients == {}
     assert connector._creds_cache == {}
+
+
+@pytest.mark.asyncio
+async def test_probe_reason_names_the_error_class_and_never_its_text() -> None:
+    """A transport error's text can hold a URL or a secret; the reason leaves it out."""
+    made_up_secret = "made-up-probe-secret-4417"
+    connector = _make_connector()
+
+    async with respx.mock(base_url="https://harbor-a.test.invalid") as mock:
+        mock.get("/api/v2.0/health").mock(
+            side_effect=httpx.ConnectError(f"refused, token={made_up_secret}")
+        )
+        result = await connector.probe(_TARGET_A)
+
+    assert result.ok is False
+    assert result.reason == "ConnectError"
+    assert made_up_secret not in repr(result)
+    await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_probe_reason_for_an_error_answer_names_only_the_status() -> None:
+    made_up_secret = "made-up-probe-body-secret-5528"
+    connector = _make_connector()
+
+    async with respx.mock(base_url="https://harbor-a.test.invalid") as mock:
+        mock.get("/api/v2.0/health").respond(500, text=f"boom {made_up_secret}")
+        result = await connector.probe(_TARGET_A)
+
+    assert result.ok is False
+    assert result.reason == "HTTPStatusError: HTTP 500"
+    assert made_up_secret not in repr(result)
+    await connector.aclose()

@@ -1788,8 +1788,11 @@ How it behaves:
   sidecar, and only pods that run the same image as the Deployment (a pod
   of the previous rollout runs another tag and is skipped). When the pods
   run two builds of the same tag, `digest` stays null and `pod_digests`
-  lists both. When the pods cannot be read, `digest` is null and
-  `digest_error` says why.
+  lists both. When the pods cannot be read, or there are more than the
+  page cap, `digest` is null and `digest_error` says why.
+- A Deployment list or a cluster `HelmChart` list longer than the page
+  cap (10 pages of 200) is `unknown`, never `not present`: the object
+  not read may be the one.
 - The `HelmChart` is looked up in the install namespace first. RKE2 can
   keep it in `kube-system` and install into another namespace through
   `spec.targetNamespace`; then the op lists the cluster's HelmCharts and
@@ -2190,7 +2193,11 @@ The `k8s.ls` handler is a thin path parser:
 - `/<namespace>` -- one `list_namespaced_<kind>(namespace=...,
   limit=1)` call per kind in `K8S_NAMESPACED_KIND_LISTERS`; the count
   is derived from `len(items) + remaining_item_count` so the operator
-  pays one round-trip per probed kind, not one per row.
+  pays one round-trip per probed kind, not one per row. When the API
+  server sends a continue token but no `remaining_item_count`, the
+  count is not known: `count` is null with an `error`. A failed kind
+  names the error class (and an API error's own message), never the
+  text of another exception.
 - `/<namespace>/<kind>` -- forwards through
   `KubernetesConnector.execute()` to `k8s.<kind>.list`. The shim is the
   same dispatcher path direct callers use. The forwarder passes the

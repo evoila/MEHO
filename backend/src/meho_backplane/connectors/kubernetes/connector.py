@@ -1460,11 +1460,18 @@ class KubernetesConnector(Connector):
         treats the first ``limit`` rows as inline and the remainder as
         the "still to fetch" tail.
 
+        The server may leave ``remaining_item_count`` out while it still
+        sends a continue token (it does for some list calls). The count is
+        then not known: it lands as ``count=None`` with an ``error``, never
+        as the one row read.
+
         A per-kind probe that raises (RBAC-shaped 403, deprecated kind on
         an older cluster, transient API server blip) lands as
         ``count=None`` with the exception class on ``error`` so the
         operator sees which kinds aren't enumerable rather than a single
-        500-shaped failure for the whole ls.
+        500-shaped failure for the whole ls. The error names the class
+        and, for an API error, the API's own message; never the text of
+        another exception, which can carry a URL or a token.
         """
         api_client = await self._get_api_client(target, operator)
         core_v1 = client.CoreV1Api(api_client)
@@ -1486,10 +1493,20 @@ class KubernetesConnector(Connector):
             try:
                 resp = await method(namespace=namespace, limit=1)
                 inline = len(resp.items) if resp.items is not None else 0
-                remaining = 0
-                if resp.metadata is not None and resp.metadata.remaining_item_count is not None:
-                    remaining = int(resp.metadata.remaining_item_count)
-                kinds.append({"kind": kind_label, "count": inline + remaining})
+                remaining = resp.metadata.remaining_item_count if resp.metadata else None
+                more = bool(resp.metadata and resp.metadata._continue)
+                if remaining is not None:
+                    kinds.append({"kind": kind_label, "count": inline + int(remaining)})
+                elif more:
+                    kinds.append(
+                        {
+                            "kind": kind_label,
+                            "count": None,
+                            "error": "the API server did not say how many there are",
+                        }
+                    )
+                else:
+                    kinds.append({"kind": kind_label, "count": inline})
             except Exception as exc:
                 kinds.append(
                     {
@@ -1498,7 +1515,7 @@ class KubernetesConnector(Connector):
                         "error": (
                             f"{type(exc).__name__}: {kubernetes_api_error_text(exc)}"
                             if isinstance(exc, client.ApiException)
-                            else f"{type(exc).__name__}: {exc}"
+                            else type(exc).__name__
                         ),
                     }
                 )

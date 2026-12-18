@@ -48,7 +48,10 @@ multiple L2 sub-ops into one governed call. T4 ships the first one,
   with no `endpoint_descriptor` lookup — the #2251 direct-session
   substrate (migrated at #2255). The PR read fires sequentially (drives
   the head SHA used in the next step), then the check-runs and reviews
-  reads fire in parallel via `asyncio.gather`. Partial-failure tolerance
+  reads fire in parallel via `asyncio.gather`. Both read every page (100
+  rows a page, at most 10 pages); GitHub's default page holds only 30. A
+  status is built only from a list read to the end: check runs fewer than
+  `total_count`, or reviews past the page cap, give `"unknown"`. Partial-failure tolerance
   is part of the contract — a failure on either secondary read surfaces
   as `null` for that field plus `checks_status="unknown"` /
   `review_status="unknown"`, never bailing mid-flight. The PR read itself

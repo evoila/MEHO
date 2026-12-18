@@ -111,6 +111,7 @@ from meho_backplane.connectors.adapters.http import (
     _retryable,
     follow_no_redirect,
 )
+from meho_backplane.connectors.keycloak._paging import read_all_pages
 from meho_backplane.connectors.keycloak._paths import (
     _ADMIN_REALM_PATH,
     _CLIENTS_PATH,
@@ -992,6 +993,12 @@ class KeycloakConnector(HttpConnector):
         GroupRepresentation (carrying ``id`` + ``path``) or ``None`` when no
         group at that level carries the name — the id-resolution primitive
         the create / update / membership handlers share.
+
+        Every page of the level is read (:func:`._paging.read_all_pages`): a
+        parent's children come 10 to a page by default, and a search can match
+        more groups than one page holds. A level too long to read to the end
+        raises :exc:`ValueError`; ``None`` is returned only when the whole
+        level was read.
         """
         if parent_id:
             path = fill_path(
@@ -1000,12 +1007,19 @@ class KeycloakConnector(HttpConnector):
             )
         else:
             path = fill_path(_GROUPS_PATH, {"realm": managed_realm})
-        rows = await self._get_admin_list(target, path, operator=operator, params={"search": name})
+        rows, complete = await read_all_pages(
+            self, target, path, operator=operator, params={"search": name}
+        )
         for row in rows:
             if isinstance(row, dict) and row.get("name") == name:
                 group_id = row.get("id")
                 if isinstance(group_id, str) and group_id:
                     return row
+        if not complete:
+            raise ValueError(
+                "too many groups match the name to read them all; "
+                "whether the group exists is not known"
+            )
         return None
 
     async def _user_in_group(

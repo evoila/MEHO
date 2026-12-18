@@ -75,6 +75,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import httpx
 
+from meho_backplane.connectors.keycloak._paging import read_all_pages
 from meho_backplane.connectors.keycloak._paths import (
     _CLIENT_PATH,
     _GROUP_CHILDREN_PATH,
@@ -190,10 +191,16 @@ async def user_blast_radius(
     found: FoundObject,
     params: dict[str, Any],
 ) -> dict[str, Any]:
-    """Card for a user delete: user name, enabled or not, and its groups."""
+    """Card for a user delete: user name, enabled or not, and its groups.
+
+    Every page of the user's groups is read. ``groups_complete`` is false
+    when the user is in more groups than :func:`._paging.read_all_pages`
+    reads.
+    """
     obj: dict[str, Any] = {"kind": "keycloak_user", **_user_name_fields(found, params)}
     if found.rep is not None and found.object_id is not None:
-        rows = await connector._get_admin_list(
+        rows, complete = await read_all_pages(
+            connector,
             target,
             fill_path(
                 _USER_GROUPS_PATH,
@@ -205,6 +212,7 @@ async def user_blast_radius(
         obj["groups"] = [
             row.get("path") or row.get("name") for row in rows if isinstance(row, dict)
         ]
+        obj["groups_complete"] = complete
     return _blast_radius(found, obj, [])
 
 
@@ -241,7 +249,8 @@ async def group_blast_radius(
     Members are counted up to :data:`MEMBER_COUNT_CAP`; ``member_count_capped``
     is true when the group has more. Members are not deleted, they only lose
     this membership. Direct sub-groups are deleted with the group, so they are
-    listed as children (up to :data:`SUBGROUP_LIST_CAP`).
+    listed as children (up to :data:`SUBGROUP_LIST_CAP`);
+    ``subgroups_capped`` is true when the group has more.
     """
     obj: dict[str, Any] = {"kind": "keycloak_group", "name": found.name}
     children: list[dict[str, Any]] = []
@@ -252,12 +261,14 @@ async def group_blast_radius(
             fill_path(_GROUP_MEMBERS_PATH, values),
             operator=operator,
             params={"first": "0", "max": str(MEMBER_COUNT_CAP + 1), "briefRepresentation": "true"},
+            strict=True,
         )
         sub_count = subgroup_count(found.rep)
         obj["path"] = str_field(found.rep, "path")
         obj["member_count"] = min(len(members), MEMBER_COUNT_CAP)
         obj["member_count_capped"] = len(members) > MEMBER_COUNT_CAP
         obj["subgroup_count"] = sub_count
+        obj["subgroups_capped"] = False
         if sub_count != 0:
             rows = await connector._get_admin_list(
                 target,
@@ -265,15 +276,21 @@ async def group_blast_radius(
                 operator=operator,
                 params={
                     "first": "0",
-                    "max": str(SUBGROUP_LIST_CAP),
+                    "max": str(SUBGROUP_LIST_CAP + 1),
                     "briefRepresentation": "true",
                 },
+                strict=True,
             )
             children = [
                 {"kind": "sub_group", "name": row.get("name"), "path": row.get("path")}
-                for row in rows
+                for row in rows[:SUBGROUP_LIST_CAP]
                 if isinstance(row, dict)
             ]
+            # Capped: the page held more than the cap, or the group's own count
+            # names more sub-groups than are listed.
+            obj["subgroups_capped"] = len(rows) > SUBGROUP_LIST_CAP or (
+                sub_count is not None and sub_count > len(children)
+            )
     return _blast_radius(found, obj, children)
 
 

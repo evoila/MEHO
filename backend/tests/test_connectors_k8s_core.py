@@ -1111,3 +1111,67 @@ async def test_ls_via_dispatcher_shim_rejects_extra_params() -> None:
     result = await connector.execute(_TARGET, "k8s.ls", {"path": "/", "junk": True})
     assert result.status == "error"
     assert result.error is not None and result.error.startswith("invalid_params:")
+
+
+async def _ls_namespace_with(events_answer: Any) -> dict[str, Any]:
+    """Run ``k8s.ls /argocd``; events answer *events_answer*, the rest is empty."""
+    core_v1_instance = MagicMock()
+    for kind_label, method_name in K8S_NAMESPACED_KIND_LISTERS:
+        if kind_label == "events":
+            mock = (
+                AsyncMock(side_effect=events_answer)
+                if isinstance(events_answer, Exception)
+                else AsyncMock(return_value=events_answer)
+            )
+        else:
+            empty = MagicMock()
+            empty.items = []
+            empty.metadata = V1ListMeta(remaining_item_count=0)
+            mock = AsyncMock(return_value=empty)
+        setattr(core_v1_instance, method_name, mock)
+    with (
+        patch(
+            "kubernetes_asyncio.config.new_client_from_config_dict",
+            new_callable=AsyncMock,
+            return_value=MagicMock(close=AsyncMock()),
+        ),
+        patch(
+            "meho_backplane.connectors.kubernetes.connector.client.CoreV1Api",
+            return_value=core_v1_instance,
+        ),
+    ):
+        result = await _make_connector().k8s_ls(_make_operator(), _TARGET, {"path": "/argocd"})
+    return {entry["kind"]: entry for entry in result["kinds"]}
+
+
+@pytest.mark.asyncio
+async def test_k8s_ls_count_is_unknown_when_the_server_leaves_out_the_rest() -> None:
+    """More rows (a continue token) but no remaining_item_count: not a count of 1."""
+    resp = MagicMock()
+    resp.items = [MagicMock()]
+    resp.metadata = V1ListMeta(_continue="next-page")
+    kinds = await _ls_namespace_with(resp)
+    assert kinds["events"]["count"] is None
+    assert kinds["events"]["error"] == "the API server did not say how many there are"
+    assert kinds["pods"]["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_k8s_ls_count_without_more_rows_is_the_rows_read() -> None:
+    """No continue token and no remaining_item_count: the one page is the whole list."""
+    resp = MagicMock()
+    resp.items = [MagicMock()]
+    resp.metadata = V1ListMeta()
+    kinds = await _ls_namespace_with(resp)
+    assert kinds["events"]["count"] == 1
+    assert "error" not in kinds["events"]
+
+
+@pytest.mark.asyncio
+async def test_k8s_ls_kind_error_names_only_the_class_of_a_non_api_error() -> None:
+    """The text of another exception can hold a URL or a token; it is left out."""
+    made_up_secret = "made-up-ls-token-8812"
+    kinds = await _ls_namespace_with(OSError(f"dial https://u:{made_up_secret}@api"))
+    assert kinds["events"]["count"] is None
+    assert kinds["events"]["error"] == "OSError"
+    assert made_up_secret not in repr(kinds)

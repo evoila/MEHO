@@ -193,7 +193,8 @@ once.
 `extras["auth_mode"]` carries the Harbor auth mode. `probe()` reads
 `GET /api/v2.0/health` and maps each `component.status` to a single `ok`
 boolean (all `"healthy"` → `ok=True`; otherwise `reason` lists the unhealthy
-components). Unlike the SDDC Manager / NSX precedents that delegate `probe()`
+components). A failed health call gives a `reason` with only the error class
+and, for an HTTP error answer, its status code; never the error text. Unlike the SDDC Manager / NSX precedents that delegate `probe()`
 to `fingerprint()`, Harbor's health endpoint is the purpose-built reachability
 surface covering subsystem state `systeminfo` does not expose. `harbor.about`
 and `harbor.health` expose these same two reads as operator-callable typed ops.
@@ -312,7 +313,11 @@ dispatched operator threads in and is forwarded to `auth_headers` →
    lookup means paging that handle with `result_query(handle_id, offset,
    limit)` and scanning the rows client-side (no server-side filtering). A
    never-scanned artifact returns
-   Harbor 404 → `httpx.HTTPStatusError` → `connector_error`.
+   Harbor 404 → `httpx.HTTPStatusError` → `connector_error`. An answer with
+   no report (Harbor sends `{}` for an artifact it has not scanned), or with
+   findings that are not a list of objects, raises `ValueError`: it never
+   reads as an artifact with no findings. A `null` findings list is a clean
+   report.
 
 ### project_summary(operator, target, params)
 

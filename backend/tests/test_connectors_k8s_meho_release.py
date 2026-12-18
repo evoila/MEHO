@@ -806,3 +806,52 @@ async def test_trace_capture_records_no_values_text_and_no_secret_data(
     for forbidden in (_VALUES_TEXT, _SET_VALUE, _SECRET_BLOB, "made-up-values-text"):
         assert forbidden not in dumped
     assert scope.redaction_uncertain is False
+
+
+# ---------------------------------------------------------------------------
+# A list cut at the page cap is never read as complete
+# ---------------------------------------------------------------------------
+
+
+async def test_deployment_list_cut_at_the_cap_is_unknown() -> None:
+    """A Deployment not read may be the one: the part is unknown, not present."""
+    endless = V1DeploymentList(items=[], metadata=V1ListMeta(_continue="t"))
+    result, fakes = await _run(_Cluster(deployments=endless))  # type: ignore[arg-type]
+    assert result["deployment"]["state"] == "unknown"
+    assert "not all were read" in result["deployment"]["error"]
+    assert fakes.apps.list_namespaced_deployment.await_count == 10
+
+
+async def test_deployment_found_in_a_cut_list_is_still_unknown() -> None:
+    """A second match may sit on a page not read."""
+    endless = V1DeploymentList(items=[_deployment()], metadata=V1ListMeta(_continue="t"))
+    result, _ = await _run(_Cluster(deployments=endless))  # type: ignore[arg-type]
+    assert result["deployment"]["state"] == "unknown"
+
+
+async def test_pod_list_cut_at_the_cap_gives_no_digest() -> None:
+    """A pod not read may run another build, so no digest is claimed."""
+    image = "registry.example/meho:1.4.0"
+    pods = V1PodList(items=[_pod(image, _POD_DIGEST)], metadata=V1ListMeta(_continue="t"))
+    result, _ = await _run(_Cluster(deployments=[_deployment(image)], pods=pods))
+    deployment = result["deployment"]
+    assert deployment["state"] == "present"
+    assert deployment["digest"] is None
+    assert "not all were read" in deployment["digest_error"]
+    assert "pod_digests" not in deployment
+
+
+async def test_pod_list_read_to_the_end_gives_the_digest() -> None:
+    image = "registry.example/meho:1.4.0"
+    pods = V1PodList(items=[_pod(image, _POD_DIGEST)], metadata=V1ListMeta())
+    result, _ = await _run(_Cluster(deployments=[_deployment(image)], pods=pods))
+    assert result["deployment"]["digest"] == _POD_DIGEST
+    assert "digest_error" not in result["deployment"]
+
+
+async def test_cluster_chart_list_cut_without_a_match_is_unknown() -> None:
+    """No match in a cut list is not "not present"."""
+    endless = {"kind": "HelmChartList", "metadata": {"continue": "t"}, "items": []}
+    result, _ = await _run(_Cluster(chart=_api_error(404), cluster_charts=endless))
+    assert result["helm_chart"]["state"] == "unknown"
+    assert "not all were read" in result["helm_chart"]["error"]

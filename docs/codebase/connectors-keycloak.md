@@ -273,7 +273,11 @@ See [connector-target-form.md](connector-target-form.md).
 - `_find_group(target, realm, name, parent_id, *, operator)` — resolves a
   group by `(parent, name)` to its brief representation (id + path), scoped
   to the level (top-level vs a parent's children); backs `group.create`'s
-  409 id-resolution and the group write ops' name resolution.
+  409 id-resolution and the group write ops' name resolution. It reads
+  every page of the level (`_paging.read_all_pages`, 100 rows a page, at
+  most 50 pages): a parent's children come 10 to a page by default. A
+  level too long to read to the end raises; `None` means the whole level
+  was read and no group has the name.
 - `_user_in_group(target, realm, user_id, group_id, *, operator)` — reads
   the user's group membership so the membership writes report an idempotent
   `unchanged` result without re-issuing the mutation.
@@ -2198,8 +2202,8 @@ use:
 | `keycloak.group.create` | `{resource, name, parent_id, realm, attribute_keys, attributes}` |
 | `keycloak.group.update_attributes` | `{resource, id, name, realm, replace, attribute_keys, attributes}` |
 | `keycloak.group.member.add` / `.member.remove` | `{resource, action, user_id, username, group_id, group_name, realm}` |
-| `keycloak.user.delete` | `{blast_radius}` — user name, enabled or not, groups |
-| `keycloak.group.delete` | `{blast_radius}` — name, path, member count (up to 1000), sub-group count; direct sub-groups as children |
+| `keycloak.user.delete` | `{blast_radius}` — user name, enabled or not, groups (every page read; `groups_complete` is false past 50 pages of 100) |
+| `keycloak.group.delete` | `{blast_radius}` — name, path, member count (up to 1000), sub-group count; direct sub-groups as children (up to 100; `subgroups_capped` is true when the group has more) |
 | `keycloak.client.delete` | `{blast_radius}` — client id, enabled or not, public or confidential; its service-account user as a child; never the secret |
 | `keycloak.realm.delete` | `{blast_radius}` — realm, enabled or not, user / client / group counts; never the realm body |
 | `keycloak.user.required_actions.update` | `{resource, [username,] id, realm, add, remove, current_available, user_available[, user_note, current_required_actions, resulting_required_actions]}` (registered in `ops_user_required_actions.py`) |

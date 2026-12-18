@@ -680,6 +680,7 @@ async def test_user_card_shows_username_enabled_and_groups(kc: KeycloakConnector
         "username": "event-guest",
         "enabled": True,
         "groups": ["/event-team", "/events/guests"],
+        "groups_complete": True,
         "realm": _REALM,
         "id": _USER_UUID,
         "present": True,
@@ -1085,3 +1086,116 @@ async def test_user_delete_is_refused_when_a_user_appears_under_an_absent_name(
     assert resumed.extras["error_code"] == "object_changed_since_approval"
     assert resumed.extras["reason"] == REASON_APPEARED
     assert not del_new.called
+
+
+# ---------------------------------------------------------------------------
+# The cards read every page, or say the list was cut
+# ---------------------------------------------------------------------------
+
+
+def _page_of(rows: list[dict[str, Any]]) -> Any:
+    """A respx side effect that answers Keycloak's ``first`` / ``max`` paging."""
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        first = int(request.url.params.get("first", "0"))
+        size = int(request.url.params.get("max", "100"))
+        return httpx.Response(200, json=rows[first : first + size])
+
+    return _answer
+
+
+async def test_user_card_reads_every_page_of_the_users_groups(kc: KeycloakConnector) -> None:
+    """A group past the first page of 100 is still on the card."""
+    groups = [{"id": f"g{n}", "name": f"team-{n}", "path": f"/team-{n}"} for n in range(101)]
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        _mount_token(mock)
+        mock.get(f"/admin/realms/{_REALM}/users").respond(200, json=[_user()])
+        route = mock.get(f"/admin/realms/{_REALM}/users/{_USER_UUID}/groups").mock(
+            side_effect=_page_of(groups)
+        )
+        effect = await _card("keycloak.user.delete", {"username": "event-guest"}, kc)
+    assert effect is not None
+    obj = effect["preview"]["blast_radius"]["object"]
+    assert len(obj["groups"]) == 101
+    assert obj["groups"][-1] == "/team-100"
+    assert obj["groups_complete"] is True
+    assert [c.request.url.params["first"] for c in route.calls] == ["0", "100"]
+
+
+async def test_user_card_with_an_odd_groups_answer_shows_no_groups(
+    kc: KeycloakConnector,
+) -> None:
+    """A groups answer that is not a list is never shown as "in no groups"."""
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        _mount_token(mock)
+        mock.get(f"/admin/realms/{_REALM}/users").respond(200, json=[_user()])
+        mock.get(f"/admin/realms/{_REALM}/users/{_USER_UUID}/groups").respond(
+            200, json={"error": "unknown_error"}
+        )
+        effect = await _card("keycloak.user.delete", {"username": "event-guest"}, kc)
+    assert effect is not None
+    assert effect["preview_unavailable"] is True
+    assert "preview" not in effect
+
+
+async def test_group_card_flags_sub_groups_past_the_list_cap(kc: KeycloakConnector) -> None:
+    children = [
+        {"id": str(n), "name": f"day-{n}", "path": f"/event-team/day-{n}"} for n in range(101)
+    ]
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        _mount_token(mock)
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}").respond(200, json=_group(101))
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}/members").respond(200, json=[])
+        route = mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}/children").mock(
+            side_effect=_page_of(children)
+        )
+        effect = await _card(
+            "keycloak.group.delete", {"id": _GROUP_UUID, "delete_subgroups": True}, kc
+        )
+    assert effect is not None
+    block = effect["preview"]["blast_radius"]
+    assert len(block["children"]) == 100
+    assert block["object"]["subgroups_capped"] is True
+    assert route.calls.last.request.url.params["max"] == "101"
+
+
+async def test_group_card_flags_a_count_larger_than_the_list(kc: KeycloakConnector) -> None:
+    """The group says 5 sub-groups, Keycloak lists 2: the card says it is cut."""
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        _mount_token(mock)
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}").respond(200, json=_group(5))
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}/members").respond(200, json=[])
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}/children").respond(
+            200, json=[{"id": "1", "name": "a", "path": "/event-team/a"}] * 2
+        )
+        effect = await _card(
+            "keycloak.group.delete", {"id": _GROUP_UUID, "delete_subgroups": True}, kc
+        )
+    assert effect is not None
+    assert effect["preview"]["blast_radius"]["object"]["subgroups_capped"] is True
+
+
+async def test_group_card_without_sub_groups_is_not_capped(kc: KeycloakConnector) -> None:
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        _mount_token(mock)
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}").respond(200, json=_group(0))
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}/members").respond(200, json=[])
+        effect = await _card("keycloak.group.delete", {"id": _GROUP_UUID}, kc)
+    assert effect is not None
+    assert effect["preview"]["blast_radius"]["object"]["subgroups_capped"] is False
+
+
+async def test_group_card_with_an_odd_members_answer_shows_no_member_count(
+    kc: KeycloakConnector,
+) -> None:
+    """A members answer that is not a list never shows as "0 members"."""
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        _mount_token(mock)
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}").respond(200, json=_group(0))
+        mock.get(f"/admin/realms/{_REALM}/groups/{_GROUP_UUID}/members").respond(
+            200, json={"error": "unknown_error"}
+        )
+        effect = await _card("keycloak.group.delete", {"id": _GROUP_UUID}, kc)
+    assert effect is not None
+    assert effect["preview_unavailable"] is True
+    assert "preview" not in effect

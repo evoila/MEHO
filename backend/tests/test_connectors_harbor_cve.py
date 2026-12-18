@@ -401,3 +401,26 @@ def test_classify_op_harbor_artifact_vulnerabilities_is_read() -> None:
     """harbor.artifact.vulnerabilities classifies as read, like its info sibling."""
     assert classify_op("harbor.artifact.vulnerabilities") == "read"
     assert classify_op("harbor.artifact.info") == "read"
+
+
+@pytest.mark.asyncio
+async def test_artifact_vulnerabilities_without_a_report_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Harbor answers ``{}`` for an artifact it has not scanned: never "no findings"."""
+    install_fake_client(
+        monkeypatch,
+        secret={"username": _CANARY_USERNAME, "password": _CANARY_PASSWORD},
+    )
+    connector = _make_connector()
+    with respx.mock() as mock:
+        mock.get(_vuln_url("library", "nginx", "unscanned")).mock(
+            return_value=respx.MockResponse(200, json={})
+        )
+        with pytest.raises(ValueError, match="not known"):
+            await connector.artifact_vulnerabilities(
+                _make_operator(),
+                _TARGET,
+                {"project_name": "library", "repository_name": "nginx", "reference": "unscanned"},
+            )
+    await connector.aclose()
