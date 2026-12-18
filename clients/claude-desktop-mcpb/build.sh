@@ -18,11 +18,6 @@
 
 set -euo pipefail
 
-# @anthropic-ai/mcpb CLI version. Pinned so the schema the manifest is
-# validated against — and the bundle layout — are reproducible across
-# local builds and CI. Bump deliberately.
-MCPB_VERSION="2.1.2"
-
 VERSION="${1:-}"
 if [[ -z "${VERSION}" ]]; then
   echo "usage: build.sh <version> [output-dir]" >&2
@@ -58,9 +53,23 @@ cp "${SCRIPT_DIR}/../claude-code-plugin/lib/"*.mjs "${STAGE}/server/"
 # launcher actually runs. The launcher resolves the entry from this
 # node_modules at run time and imports it in-process (no spawn).
 cp "${SCRIPT_DIR}/package.json" "${SCRIPT_DIR}/package-lock.json" "${STAGE}/"
-( cd "${STAGE}" && npm ci --omit=dev --no-audit --no-fund )
+# `--ignore-scripts`: no package in the tree needs an install script, and
+# this runs on our own CI runners.
+( cd "${STAGE}" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund )
+
+# Install the @anthropic-ai/mcpb CLI from tools/package-lock.json: the
+# exact version and every dependency, each checked against its integrity
+# hash, with no install scripts. `npx --yes <pkg>@<version>` pinned only
+# the top package; its dependencies came fresh from the registry on every
+# build. To bump mcpb, change tools/package.json and run
+# `npm install --package-lock-only` in tools/. It sits in its own folder,
+# outside the staged files, so it never ships in the bundle.
+TOOLS="$(mktemp -d)"
+trap 'rm -rf "${STAGE}" "${TOOLS}"' EXIT
+cp "${SCRIPT_DIR}/tools/package.json" "${SCRIPT_DIR}/tools/package-lock.json" "${TOOLS}/"
+( cd "${TOOLS}" && npm ci --ignore-scripts --no-audit --no-fund )
 
 OUT_FILE="${OUT_DIR}/meho-claude-desktop-${VERSION}.mcpb"
-npx --yes "@anthropic-ai/mcpb@${MCPB_VERSION}" pack "${STAGE}" "${OUT_FILE}"
+"${TOOLS}/node_modules/.bin/mcpb" pack "${STAGE}" "${OUT_FILE}"
 
 echo "Built ${OUT_FILE}"

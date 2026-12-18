@@ -135,16 +135,24 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      - name: Install uv
         if: hashFiles('**/pyproject.toml') != ''
+        # Same uv pin as ci.yml. The Python version comes from
+        # backend/.python-version.
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
-          # Must track the ``requires-python`` floor in backend/pyproject.toml.
-          # The "Install project deps" step below runs a real
-          # ``pip install -e ./backend``, so an interpreter older than the
-          # floor fails resolution outright — the migration to 3.14 hit
-          # exactly that: ``Package 'meho-backplane' requires a different
-          # Python: 3.13.14 not in '>=3.14'``. Bump both together.
-          python-version: "3.14"
+          version: "0.13.0"
+          add-problem-matchers: false
+      - name: Install project deps
+        if: hashFiles('**/pyproject.toml') != ''
+        # Only Python project today is backend/. Promote to a matrix when more land.
+        # Installs the exact versions in backend/uv.lock, each checked
+        # against its hash. --no-dev leaves out the dev tools: the check
+        # is about what ships. A plain `pip install -e ./backend` took the
+        # newest versions from the registry on our own runners, and the
+        # check then saw other versions than the image has.
+        working-directory: backend
+        run: uv sync --locked --no-dev
       - name: Install pip-licenses
         if: hashFiles('**/pyproject.toml') != ''
         # 5.5.5 reads PEP 639 ``License-Expression`` metadata; 5.0.0 did
@@ -154,11 +162,18 @@ jobs:
         # fastapi / starlette / …). Upgrading collapses the
         # ``--ignore-packages`` set from a chain back to a single entry
         # for the last holdout (py_rust_stemmers — see comment below).
-        run: pip install pip-licenses==5.5.5
-      - name: Install project deps
-        if: hashFiles('**/pyproject.toml') != ''
-        # Only Python project today is backend/. Promote to a matrix when more land.
-        run: pip install -e ./backend
+        #
+        # scripts/ci/license-tools/requirements.txt pins pip-licenses and
+        # its dependencies with their sha256 hashes; --require-hashes
+        # refuses any file that does not match. It goes into the backend
+        # environment so it sees the backend packages; pip-licenses leaves
+        # itself and its own dependencies out of the list. Run from the
+        # repo root: inside backend/, uv pip would add the backend's own
+        # [tool.uv] constraints, and those have no hashes. To bump:
+        #   uv pip compile --generate-hashes --python-version 3.14 \
+        #     --no-header requirements.in -o requirements.txt
+        # with requirements.in holding the one `pip-licenses==<version>` line.
+        run: uv pip install --python backend/.venv --require-hashes -r scripts/ci/license-tools/requirements.txt
       - name: Verify license compatibility
         if: hashFiles('**/pyproject.toml') != ''
         # Apache 2.0 outbound: permissive + weak-copyleft inbound is fine.
@@ -215,11 +230,11 @@ jobs:
         # friends) switched its PEP 639 expression to MIT-0 (MIT No
         # Attribution) — MIT with the attribution requirement removed, OSI-
         # approved (https://opensource.org/license/mit-0), strictly more
-        # permissive than MIT which this list already allows. This job
-        # fresh-installs (ignoring uv.lock), so the gate broke on every
-        # dep-touching PR the day cffi 2.1.0 released.
+        # permissive than MIT which this list already allows. The job
+        # installed the newest versions then (not uv.lock), so the gate
+        # broke on every dep-touching PR the day cffi 2.1.0 released.
         run: >
-          pip-licenses --format=plain --ignore-packages py_rust_stemmers fastembed tiktoken --allow-only="
+          backend/.venv/bin/pip-licenses --format=plain --ignore-packages py_rust_stemmers fastembed tiktoken --allow-only="
           Apache Software License;
           Apache-2.0;
           Apache 2.0;
@@ -271,9 +286,16 @@ jobs:
           node-version: "20"
       - name: Install license-checker
         if: hashFiles('**/package-lock.json') != ''
-        run: npm install -g license-checker@25.0.1
+        # From scripts/ci/license-tools/package-lock.json: the exact
+        # version and every dependency, each checked against its integrity
+        # hash, with no install scripts. `npm install -g` pinned only the
+        # top package and took its dependencies fresh from the registry.
+        # To bump, change package.json there and run
+        # `npm install --package-lock-only` in that folder.
+        working-directory: scripts/ci/license-tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify license compatibility
         if: hashFiles('**/package-lock.json') != ''
         run: >
-          license-checker --onlyAllow "Apache-2.0;MIT;BSD-2-Clause;BSD-3-Clause;ISC;CC0-1.0;0BSD;Unlicense;MPL-2.0"
+          scripts/ci/license-tools/node_modules/.bin/license-checker --onlyAllow "Apache-2.0;MIT;BSD-2-Clause;BSD-3-Clause;ISC;CC0-1.0;0BSD;Unlicense;MPL-2.0"
           --excludePrivatePackages

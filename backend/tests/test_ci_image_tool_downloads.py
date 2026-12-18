@@ -36,9 +36,13 @@ _TOOL_VERSIONS = _REPO / "scripts" / "ci" / "tool-versions.env"
 _PUSH_ONLY = "github.event_name != 'pull_request'"
 
 
-def _steps() -> list[dict[str, Any]]:
+def _job() -> dict[str, Any]:
     workflow = cast("dict[str, Any]", yaml.safe_load(_IMAGE_WORKFLOW.read_text(encoding="utf-8")))
-    return cast("list[dict[str, Any]]", workflow["jobs"]["build"]["steps"])
+    return cast("dict[str, Any]", workflow["jobs"]["build"])
+
+
+def _steps() -> list[dict[str, Any]]:
+    return cast("list[dict[str, Any]]", _job()["steps"])
 
 
 def _index(steps: list[dict[str, Any]], *, uses: str = "", step_id: str = "") -> int:
@@ -72,7 +76,9 @@ def test_the_sbom_step_uses_the_syft_of_our_own_install_step() -> None:
     install = _index(steps, step_id="syft")
     assert install < _index(steps, uses="anchore/sbom-action")
     assert sbom["with"]["syft-version"] == "${{ steps.syft.outputs.version }}"
-    assert steps[install]["if"] == sbom["if"] == _PUSH_ONLY
+    # The whole job is push-only; the two steps run under the same condition.
+    assert _job()["if"] == _PUSH_ONLY
+    assert steps[install].get("if") == sbom.get("if")
 
     script = steps[install]["run"]
     assert "scripts/ci/fetch_with_retry.sh" in script
@@ -88,7 +94,8 @@ def test_the_scan_step_uses_the_trivy_of_our_own_install_step() -> None:
     assert scan["with"]["skip-setup-trivy"] is True
 
     install = steps[scan_index - 1]
-    assert install["if"] == scan["if"] == _PUSH_ONLY
+    assert _job()["if"] == _PUSH_ONLY
+    assert install.get("if") == scan.get("if")
     assert "scripts/ci/install_tool.sh" in install["run"]
     assert '"${TRIVY_SHA}"' in install["run"]
 
