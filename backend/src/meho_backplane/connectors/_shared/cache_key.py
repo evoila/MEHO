@@ -32,6 +32,7 @@ and the shared HTTP-client pool keying differently).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any, Final, Protocol, runtime_checkable
 
@@ -137,15 +138,31 @@ def _login_host(raw: object) -> str:
     return name.lower() + slash + path
 
 
+def _field_map_part(target: object, secret_ref: str) -> str:
+    """Return the target's ``secret_field_map`` as one stable text, or ``""``.
+
+    The map picks which fields of the secret the login reads (#3711), so two
+    targets with one secret but different maps log in as different users.
+    The map only applies to the target's own secret, so a login that uses
+    another secret (the *secret_ref* override) gets ``""``.
+    """
+    if secret_ref != getattr(target, "secret_ref", None):
+        return ""
+    field_map = getattr(target, "secret_field_map", None)
+    if not isinstance(field_map, Mapping) or not field_map:
+        return ""
+    return json.dumps(sorted((str(k), str(v)) for k, v in field_map.items()))
+
+
 def credential_cache_key(
     target: TenantScopedTargetLike, *login_inputs: Any, secret_ref: str | None = None
 ) -> tuple[str, ...]:
     """Return the cache key for a login token or session of *target*.
 
     The key is the credential: ``(tenant_id, secret_ref, scheme, host,
-    port)`` plus *login_inputs*. Two targets in one tenant with the same
-    secret and the same login address get the same key, so they share one
-    token.
+    port, secret_field_map)`` plus *login_inputs*. Two targets in one tenant
+    with the same secret, the same field map and the same login address get
+    the same key, so they share one token.
 
     * ``tenant_id`` keeps tenants apart (evoila/meho#1642).
     * ``scheme``, ``host`` and ``port`` name the login address the way the
@@ -163,6 +180,9 @@ def credential_cache_key(
       value the login does not read, such as the ``fqdn`` for most
       connectors, stays out of the key: two targets that differ only in such
       a value log in the same way and must share one token.
+    * ``secret_field_map`` names which fields of the secret the login reads.
+      Two targets with one secret but different maps sign in as different
+      users, so they must not share a token. An empty map is ``""``.
     * *secret_ref* replaces ``target.secret_ref`` when the login uses another
       secret than the target's own (the VCF Automation provider plane).
 
@@ -183,5 +203,6 @@ def credential_cache_key(
         scheme,
         host,
         str(port),
+        _field_map_part(target, secret_ref),
         *("" if value is None else str(value) for value in login_inputs),
     )
