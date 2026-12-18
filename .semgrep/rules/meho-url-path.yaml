@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-url-path-from-params
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options:
+      # A helper call (quote, quote_segment, path_param, int, a check that
+      # raises) is trusted. Only string building carries a value into the
+      # URL.
+      taint_assume_safe_functions: true
+      taint_assume_safe_indexes: true
+    message: >-
+      A value from the operation's params goes into a URL path without a
+      check. A value like "../../admin" or "a/b?x=1" then calls another
+      endpoint of the system than the one the operation names. Wrap each
+      value in urllib.parse.quote(value, safe=""), or check it with a helper
+      that raises on a bad value (for example path_param or quote_segment).
+    metadata:
+      category: security
+      cwe: "CWE-918: Server-Side Request Forgery (SSRF)"
+    paths:
+      include:
+        - "/backend/src/meho_backplane/connectors/**"
+    pattern-sources:
+      - pattern-either:
+          - pattern: params
+          - pattern: params.get(...)
+          - pattern: params.pop(...)
+          # str() and the string methods keep the value as it is, so they
+          # do not count as a check.
+          - pattern: str(<... params ...>)
+          - patterns:
+              - pattern: <... params ...>.$METHOD(...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: ^(strip|lstrip|rstrip|lower|upper|casefold|removeprefix|removesuffix|replace)$
+    pattern-sinks:
+      # The whole f-string: its text starts with "/" or "http(s)://" and has
+      # no space, so it is a URL and not a message. Semgrep reads files with
+      # a "type X = ..." line with an older parser that cannot match a
+      # pattern inside an f-string, so the sink is the whole string.
+      - patterns:
+          - pattern: $URL
+          - pattern: f"..."
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^f(["'])(/|https?://)([^\s{}]|\{[^{}]*\})*\1$
+      # The older parser drops the quotes of a plain string, so they are
+      # optional here.
+      - patterns:
+          - pattern-either:
+              - pattern: $URL + $VALUE
+              - pattern: $URL.format(..., $VALUE, ...)
+              - pattern: $URL.format(..., $KEY=$VALUE, ...)
+              - pattern: $URL % $VALUE
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^["']?(/|https?://)[^\s"']*["']?$
+          - focus-metavariable: $VALUE

@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-limit-without-max
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A page size (limit, page_size, max_results and the like) is declared
+      with Query, Form, Body or Field but has no upper bound. A caller can
+      then ask for every row in one answer. Add le= (or lt=) with the
+      largest page the endpoint serves, for example
+      Query(default=100, ge=1, le=500).
+    metadata:
+      category: security
+      cwe: "CWE-770: Allocation of Resources Without Limits or Throttling"
+    paths:
+      include:
+        - "/backend/src/**"
+      exclude:
+        # Reviewed: the shared result-query core refuses a limit above
+        # MAX_LIMIT (operations/result_query.py), and these declarations
+        # only describe the field.
+        - "/backend/src/meho_backplane/api/v1/operations.py"
+        - "/backend/src/meho_backplane/jsonflux/query/contract.py"
+        # Reviewed: the diagnostics form limit goes through _clamp_limit
+        # before the search runs.
+        - "/backend/src/meho_backplane/ui/routes/retrieval/routes.py"
+    patterns:
+      - pattern-either:
+          - pattern: |
+              def $FUNC(..., $NAME: $TYPE = $DECL(...), ...): ...
+          - pattern: |
+              def $FUNC(..., $NAME: Annotated[$TYPE, ..., $DECL(...), ...] = $DEFAULT, ...): ...
+          - pattern: |
+              def $FUNC(..., $NAME: Annotated[$TYPE, ..., $DECL(...), ...], ...): ...
+          - pattern: |
+              $NAME: $TYPE = $DECL(...)
+          - pattern: |
+              $NAME: Annotated[$TYPE, ..., $DECL(...), ...] = $DEFAULT
+          - pattern: |
+              $NAME: Annotated[$TYPE, ..., $DECL(...), ...]
+      - metavariable-regex:
+          metavariable: $DECL
+          regex: ^((fastapi|pydantic)\.)?(Query|Form|Body|Field)$
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: ^(limit|page_size|per_page|max_results|max_rows|max_items|top_k|batch_size)$
+      - pattern-not: |
+          def $FUNC(..., $NAME: $TYPE = $DECL(..., le=$MAX, ...), ...): ...
+      - pattern-not: |
+          def $FUNC(..., $NAME: $TYPE = $DECL(..., lt=$MAX, ...), ...): ...
+      - pattern-not: |
+          def $FUNC(..., $NAME: Annotated[$TYPE, ..., $DECL(..., le=$MAX, ...), ...] = $DEFAULT, ...): ...
+      - pattern-not: |
+          def $FUNC(..., $NAME: Annotated[$TYPE, ..., $DECL(..., lt=$MAX, ...), ...] = $DEFAULT, ...): ...
+      - pattern-not: |
+          def $FUNC(..., $NAME: Annotated[$TYPE, ..., $DECL(..., le=$MAX, ...), ...], ...): ...
+      - pattern-not: |
+          def $FUNC(..., $NAME: Annotated[$TYPE, ..., $DECL(..., lt=$MAX, ...), ...], ...): ...
+      - pattern-not: |
+          $NAME: $TYPE = $DECL(..., le=$MAX, ...)
+      - pattern-not: |
+          $NAME: $TYPE = $DECL(..., lt=$MAX, ...)
+      - pattern-not: |
+          $NAME: Annotated[$TYPE, ..., $DECL(..., le=$MAX, ...), ...] = $DEFAULT
+      - pattern-not: |
+          $NAME: Annotated[$TYPE, ..., $DECL(..., lt=$MAX, ...), ...] = $DEFAULT
+      - pattern-not: |
+          $NAME: Annotated[$TYPE, ..., $DECL(..., le=$MAX, ...), ...]
+      - pattern-not: |
+          $NAME: Annotated[$TYPE, ..., $DECL(..., lt=$MAX, ...), ...]
+  - id: meho-yaml-read-unbounded
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options:
+      # A helper that reads with a cap is trusted.
+      taint_assume_safe_functions: true
+    message: >-
+      YAML is parsed from a whole file, request body or vendor answer read
+      with no size cap. A large text, or a few nested aliases that stand
+      for a very large document, then uses all of MEHO's memory. Read at
+      most a fixed number of bytes (for example stream.read(MAX + 1)) and
+      refuse more, or check len(text) and raise before the parse.
+    metadata:
+      category: security
+      cwe: "CWE-400: Uncontrolled Resource Consumption"
+    paths:
+      include:
+        - "/backend/src/**"
+      exclude:
+        # Reviewed: reads the projection rule files that ship with MEHO,
+        # not text from a caller or a vendor.
+        - "/backend/src/meho_backplane/topology/declarative.py"
+    pattern-sources:
+      - pattern-either:
+          - pattern: $PATH.read_text(...)
+          - pattern: $PATH.read_bytes()
+          - pattern: $PATH.read_bytes().decode(...)
+          - pattern: $STREAM.read()
+          - pattern: $STREAM.read().decode(...)
+          - pattern: (await $STREAM.read()).decode(...)
+          - pattern: $STREAM.readlines()
+          - pattern: $REQUEST.body()
+          - pattern: (await $REQUEST.body()).decode(...)
+          - pattern: $RESPONSE.text
+          - pattern: $RESPONSE.content
+          - pattern: $RESPONSE.content.decode(...)
+          - patterns:
+              - pattern-inside: |
+                  with open(...) as $FILE:
+                      ...
+              - pattern: $FILE
+    pattern-sanitizers:
+      # The length is checked, and the check raises, before the parse.
+      - patterns:
+          - pattern-inside: |
+              if <... len($TEXT) ...>:
+                  raise $ERR
+              ...
+          - pattern: $TEXT
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: yaml.safe_load($TEXT, ...)
+              - pattern: yaml.safe_load_all($TEXT, ...)
+              - pattern: yaml.load($TEXT, ...)
+              - pattern: yaml.load_all($TEXT, ...)
+              - pattern: load_yaml_no_alias($TEXT)
+          - focus-metavariable: $TEXT
+  - id: meho-archive-read-unbounded
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This unpacks compressed data or an archive with no cap on the
+      unpacked size, or writes archive members to disk. A small upload or
+      vendor answer can unpack to gigabytes (a "zip bomb"), and a member
+      name like "../x" writes outside the folder. Read with a cap
+      (stream.read(MAX + 1), zlib.decompressobj().decompress(data, MAX)),
+      check the size of each member, and keep members in memory.
+    metadata:
+      category: security
+      cwe: "CWE-409: Improper Handling of Highly Compressed Data (Data Amplification)"
+    paths:
+      include:
+        - "/backend/src/**"
+    pattern-either:
+      - pattern: $ARCHIVE.extractall(...)
+      - pattern: shutil.unpack_archive(...)
+      - pattern: gzip.decompress(...)
+      - pattern: zlib.decompress(...)
+      - pattern: bz2.decompress(...)
+      - pattern: lzma.decompress(...)
+      # decompress(data) with no max_length unpacks all of it.
+      - pattern: zlib.decompressobj(...).decompress($DATA)
+      - patterns:
+          - pattern-inside: |
+              $INFLATER = zlib.decompressobj(...)
+              ...
+          - pattern: $INFLATER.decompress($DATA)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  with $OPEN(...) as $STREAM:
+                      ...
+              - pattern-inside: |
+                  $STREAM = $OPEN(...)
+                  ...
+          - metavariable-regex:
+              metavariable: $OPEN
+              regex: ^(gzip\.(open|GzipFile)|bz2\.(open|BZ2File)|lzma\.(open|LZMAFile))$
+          - pattern-either:
+              - pattern: $STREAM.read()
+              - pattern: $STREAM.read(-1)
+              - pattern: $STREAM.readlines()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  with zipfile.ZipFile(...) as $ZIP:
+                      ...
+              - pattern-inside: |
+                  $ZIP = zipfile.ZipFile(...)
+                  ...
+          - pattern-either:
+              - pattern: $ZIP.read(...)
+              - pattern: $ZIP.extract(...)
+              - pattern: $ZIP.open(...).read()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  with tarfile.open(...) as $TAR:
+                      ...
+              - pattern-inside: |
+                  $TAR = tarfile.open(...)
+                  ...
+          - pattern: $TAR.extract(...)

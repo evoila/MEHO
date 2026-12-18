@@ -3935,23 +3935,33 @@ level, so a finding fails the required check.
 | `meho-yaml-unsafe-load` | a YAML load that is not safe (`yaml.load` without `SafeLoader`, `unsafe_load`, `full_load`) |
 | `meho-xml-stdlib-parse` | XML parsed with the standard library or `lxml` (use `defusedxml`) |
 | `meho-route-without-login` | a route with no signed-in caller or login check in its parameters and no `dependencies=`. A login check counts only as the type (`Operator`), inside `Depends(...)`/`Security(...)`, or as a module-level name such as `_require_operator`; a plain `verify_tls: bool` or `is_admin: bool` does not |
+| `meho-url-path-from-params` | in a connector, a value from `params` in a URL path (an f-string, `+`, `.format` or `%` that starts with `/` or `http(s)://`) without `quote(...)` or a checking helper. `str()` and `.strip()`-like methods are not a check |
+| `meho-limit-without-max` | a page size (`limit`, `page_size`, `per_page`, `max_results`, `max_rows`, `max_items`, `top_k`, `batch_size`) declared with `Query`, `Form`, `Body` or `Field` without `le=` or `lt=` |
+| `meho-yaml-read-unbounded` | YAML parsed from a whole read with no size cap (`read_text()`, `read()`, `request.body()`, `response.text`/`.content`, an open file) unless a `len(...)` check raises first |
+| `meho-archive-read-unbounded` | `extractall`, `shutil.unpack_archive`, `gzip`/`zlib`/`bz2`/`lzma.decompress`, `decompressobj().decompress(data)` without a max length, `read()` with no size on a gzip/bz2/lzma stream, and zip or tar member reads or extracts |
 
 The taint rules (`params` into a command or script) treat a call to a
 helper as safe, so a helper that builds and quotes the text is trusted.
 Only string building (f-string, `+`, `.format`, `.join`) carries a value
 through.
 
+Semgrep reads a file with a `type X = ...` line with an older parser. That
+parser cannot match a pattern inside an f-string, and it drops the quotes
+of a plain string. So `meho-url-path-from-params` matches the whole
+f-string, and its fixture `meho-url-path.type-alias.py` has such a line.
+
 Each rule has a fixture file in `.semgrep/rules/tests/` with the same
-name: `# ruleid:` marks a line the rule must report, `# ok:` a line it
-must not. The step "Test the MEHO rules" runs
+name (a second one may add a part, like `meho-url-path.type-alias.py`):
+`# ruleid:` marks a line the rule must report, `# ok:` a line it must not,
+and `# todoruleid:` a known miss. The step "Test the MEHO rules" runs
 `semgrep --test --config .semgrep/rules .semgrep/rules/tests`. Run the same
 command, and `semgrep scan --config .semgrep/rules --error .`, before you
 change a rule. Default Semgrep scans skip folders named `tests`, so the
 registry packs never read the fixtures.
 
 A reviewed exception goes in the rule, with the reason in a comment: a
-file in `paths.exclude` (the SQL, HTTP client, Vault and YAML rules) or a
-handler name and route path in the public-route list of
+file in `paths.exclude` (the SQL, HTTP client, Vault, YAML and limit
+rules) or a handler name and route path in the public-route list of
 `meho-route-without-login`. Do not use `# nosemgrep`: the reason then
 sits far from the rule, and some registry rules do not honour it.
 
