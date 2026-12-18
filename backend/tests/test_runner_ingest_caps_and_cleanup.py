@@ -222,7 +222,9 @@ async def test_the_answer_is_cleaned_before_it_is_stored_in_each_tenant(
     assert in_b.json() == {"accepted": 3, "duplicates": 0}
     rows = await _stored_results()
     assert sorted((row.tenant_id, row.result_uid) for row in rows) == sorted(
-        (tenant, uid) for tenant in (_TENANT_A, _TENANT_B) for uid in ("same-uid", "nested-uid", "failed-uid")
+        (tenant, uid)
+        for tenant in (_TENANT_A, _TENANT_B)
+        for uid in ("same-uid", "nested-uid", "failed-uid")
     )
     for row in rows:
         assert _SECRET not in repr(row.result_payload)
