@@ -44,6 +44,14 @@ credential classes in :mod:`meho_backplane.broadcast.events`, so the
 approval row keeps B's params encrypted and the approval preview shows
 only addresses (:mod:`.handoff_preview`).
 
+**The approved import runs on the store the approver saw.** The import's
+approval card names the store target (``store``: id, name, host, port,
+scheme and TLS check, :func:`store_target_card`). The approved run finds
+the target again and compares them before the handoff is used
+(:func:`_check_approved_store`). Another target, address or TLS check, or
+a card without them, refuses the run with
+:class:`SecretHandoffStoreChangedError`, and the handoff stays usable.
+
 **How errors reach the caller.** Both ops send a secret, so the
 dispatcher withholds the raised message (``extras.exception_message``)
 from the error result and keeps only ``extras.remediation``
@@ -73,6 +81,7 @@ from meho_backplane.auth.send_check import check_before_send, to_thread_checked
 from meho_backplane.connectors._shared.cache_key import DEFAULT_PORTS, effective_scheme
 from meho_backplane.connectors._shared.dial_guard import screen_dial_addresses
 from meho_backplane.connectors._shared.pinned_transport import build_pinned_async_transport
+from meho_backplane.connectors.keycloak.secret_move_target import KeycloakTargetChangedError
 from meho_backplane.connectors.secret.endpoints import (
     SecretEndpoint,
     SecretMaterial,
@@ -87,6 +96,7 @@ from meho_backplane.connectors.secret.handoff_check import (
 )
 from meho_backplane.connectors.vault.tenant_scope import VaultTenantScopeError
 from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.operations._preview import approved_preview
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.targets.ssrf_guard import (
@@ -96,6 +106,7 @@ from meho_backplane.targets.ssrf_guard import (
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
+    from meho_backplane.db.models import Target as TargetORM
 
 __all__ = [
     "EXPORT_REFUSED_SOURCE_KINDS",
@@ -105,10 +116,12 @@ __all__ = [
     "SecretHandoffInvalidError",
     "SecretHandoffRefusedError",
     "SecretHandoffSinkWriteError",
+    "SecretHandoffStoreChangedError",
     "SecretHandoffStoreError",
     "SecretHandoffUnreachableError",
     "secret_handoff_export",
     "secret_handoff_import",
+    "store_target_card",
 ]
 
 _log = structlog.get_logger(__name__)
@@ -137,6 +150,24 @@ _LOCAL_STORE: Final[str] = "this instance's secret store"
 #: Only a Vault-API target can be the store a handoff is unwrapped at.
 #: OpenBao speaks the same API and registers under the same product.
 _STORE_PRODUCT: Final[str] = "vault"
+
+#: The fields of the import's approval card that name the store target.
+_STORE_CARD_KEYS: Final[tuple[str, ...]] = (
+    "target_id",
+    "target_name",
+    "host",
+    "port",
+    "scheme",
+    "tls",
+)
+
+#: The import's op id, whose approved card the run reads.
+_IMPORT_OP_ID: Final[str] = "secret.handoff.import"
+
+#: What to do when the store target is not the one the approver saw.
+_STORE_AGAIN: Final[str] = (
+    "The handoff was not used and is still usable. Send a new secret.handoff.import request"
+)
 
 #: The header Vault reads the token from, and the marker hvac also sends.
 _TOKEN_HEADER: Final[str] = "X-Vault-Token"
@@ -182,6 +213,14 @@ class SecretHandoffInvalidError(SecretHandoffError):
 
 class SecretHandoffStoreError(SecretHandoffError):
     """The store answered with another error, a bad target, or a malformed reply."""
+
+
+class SecretHandoffStoreChangedError(SecretHandoffError):
+    """The approved import finds another store target, address or TLS check than its card.
+
+    Or the card does not show them, so MEHO cannot tell what was approved.
+    Raised before the handoff is used.
+    """
 
 
 class SecretHandoffDigestMismatchError(SecretHandoffError):
@@ -257,6 +296,9 @@ async def _read_source(
         _raise_store_error(
             exc, store=_LOCAL_STORE, path=source_name, action="read the value", retry=_RETRY_EXPORT
         )
+    except KeycloakTargetChangedError:
+        # MEHO's own words: the approved run found another Keycloak target.
+        raise
     except (ValueError, NotImplementedError) as exc:
         raise SecretHandoffStoreError(
             f"the source {source_name} could not be read ({type(exc).__name__}); check that "
@@ -350,11 +392,65 @@ class _RemoteStore:
         self.verify = verify
 
 
+def store_target_card(row: TargetORM) -> dict[str, str]:
+    """What the import's approval card shows of the store target *row*.
+
+    Its id and name, and how the import connects to it: host, the port it
+    dials (its own or the scheme's default), scheme and TLS check. A target
+    with an unknown scheme raises :class:`ValueError`.
+    """
+    scheme = effective_scheme(row)
+    return {
+        "target_id": str(row.id),
+        "target_name": row.name,
+        "host": str(row.host),
+        "port": str(row.port or DEFAULT_PORTS[scheme]),
+        "scheme": scheme,
+        "tls": "checked" if row.verify_tls else "not checked",
+    }
+
+
+def _check_approved_store(label: str, row: TargetORM) -> None:
+    """Refuse an approved import whose store target is not the one on its card.
+
+    No card (an ordinary run) checks nothing. A card without the store
+    fields refuses: MEHO cannot tell what was approved.
+    """
+    card = approved_preview(_IMPORT_OP_ID)
+    if card is None:
+        return
+    found = card.get("store")
+    approved: dict[str, Any] = found if isinstance(found, dict) else {}
+    missing = [key for key in _STORE_CARD_KEYS if not isinstance(approved.get(key), str)]
+    if missing:
+        raise SecretHandoffStoreChangedError(
+            f"the approval does not show the {', '.join(missing)} of the {label}, so MEHO "
+            f"cannot tell what was approved. {_STORE_AGAIN}"
+        )
+    try:
+        now = store_target_card(row)
+    except ValueError:
+        raise SecretHandoffStoreChangedError(
+            f"the scheme of the {label} is not http or https, so it is not the scheme the "
+            f"approval showed. {_STORE_AGAIN}"
+        ) from None
+    changed = [key for key in _STORE_CARD_KEYS if approved[key] != now[key]]
+    if changed:
+        shown = ", ".join(f"{key} {approved[key]!r} -> {now[key]!r}" for key in changed)
+        raise SecretHandoffStoreChangedError(
+            f"the {label} changed since the approval ({shown}). {_STORE_AGAIN}"
+        )
+
+
 async def _resolve_remote_store(operator: Operator, name: str) -> _RemoteStore:
-    """Resolve the ``store`` target (tenant-scoped) to the other store's address."""
+    """Resolve the ``store`` target (tenant-scoped) to the other store's address.
+
+    During an approved run, the target must be the one on the approval card.
+    """
     async with get_sessionmaker()() as session:
         row = await resolve_target(session, operator.tenant_id, name)
     label = f"store target {name!r}"
+    _check_approved_store(label, row)
     if row.product != _STORE_PRODUCT:
         raise SecretHandoffStoreError(
             f"{label} has product {row.product!r}; a handoff can only be used at a "
