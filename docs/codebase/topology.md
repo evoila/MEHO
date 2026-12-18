@@ -276,9 +276,13 @@ the login is a person (`ensure_human_principal` in `auth/rbac.py`). So:
 - A service login with a read scope (see `service-principal-grants.md`)
   refreshes only the targets inside that scope. For any other target the
   REST route and the console route `POST /ui/topology/refresh/{target_name}`
-  answer 403 `read_scope_denied`. `refresh_target_topology` runs this check
-  first (`ensure_refresh_in_read_scope` in `topology/refresh_read_scope.py`),
-  so MEHO does not call the connector and does not change the graph.
+  answer 403 `read_scope_denied`. An agent needs a grant that lets it run
+  `topology.refresh` on the target at once; else it gets 403
+  `agent_no_grant` or `agent_grant_denied` (a `needs-approval` grant
+  refuses too: a refresh cannot wait for approval). `refresh_target_topology`
+  runs both checks first (`ensure_live_read_allowed` in
+  `operations/live_read_gate.py`), so MEHO does not call the connector and
+  does not change the graph.
 
 **The console graph writes are for people too.** The console pages call
 the topology services as plain functions, so the REST gate does not run

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""A topology refresh follows the read scope of a service login.
+"""A topology refresh follows the read scope of a service login and agent grants.
 
 A person can limit the targets a service login reads (its read scope).
 A topology refresh reads the target through its connector, so MEHO checks
@@ -12,7 +12,10 @@ the scope first:
   changed;
 * a target inside the scope, or a service login without a scope: the
   refresh runs;
-* a person is never limited by a scope row.
+* a person is never limited by a scope row;
+* an agent needs a grant that lets it run ``topology.refresh`` on the
+  target at once. No grant, a ``deny`` or ``needs-approval`` grant, a grant
+  for another target or in another tenant: refused before the connector.
 """
 
 from __future__ import annotations
@@ -36,7 +39,8 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.schemas import NodeHint, TopologyHints
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import GraphNode, Target
+from meho_backplane.db.models import AgentPermission, GraphNode, Target, Tenant
+from meho_backplane.operations.live_read_gate import LiveReadDeniedError
 from meho_backplane.operations.service_read_scope_schemas import (
     ReadScopeEntry,
     ServiceReadScopeSet,
@@ -44,7 +48,6 @@ from meho_backplane.operations.service_read_scope_schemas import (
 from meho_backplane.operations.service_read_scopes import ServiceReadScopeService
 from meho_backplane.settings import get_settings
 from meho_backplane.topology.refresh import refresh_target_topology
-from meho_backplane.topology.refresh_read_scope import RefreshReadScopeDeniedError
 
 from ._oidc_jwt_helpers import AUDIENCE, ISSUER, make_rsa_keypair, mint_token
 from ._oidc_jwt_helpers import mock_discovery_and_jwks as _mock_discovery_and_jwks
@@ -58,6 +61,8 @@ from .test_ui_agent_grants import (
 )
 
 _TENANT_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
+_OTHER_TENANT_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
+_AGENT = "agent-refresh-bot"
 _SERVICE = "svc:inventory-bot"
 _PERSON = "op-alice"
 _PRODUCT = "scopetopo"
@@ -159,7 +164,7 @@ async def test_a_target_outside_the_scope_is_refused_before_the_connector() -> N
     outside = await _register_target("outside")
     await _scope_to(_SERVICE, inside)
 
-    with pytest.raises(RefreshReadScopeDeniedError) as caught:
+    with pytest.raises(LiveReadDeniedError) as caught:
         await refresh_target_topology(outside, _operator(_SERVICE, PrincipalKind.SERVICE))
 
     assert caught.value.reason.startswith("read_scope_denied:")
@@ -309,6 +314,114 @@ def test_console_refresh_inside_the_scope_runs() -> None:
     asyncio.run(_scope_to(_SERVICE, inside))
 
     response = _console_refresh("inside", sub=_SERVICE, kind="service")
+
+    assert response.status_code == 200, response.text
+    assert _CountingConnector.calls == 1
+
+
+# ---------------------------------------------------------------------------
+# Agent grants
+# ---------------------------------------------------------------------------
+
+
+async def _grant(
+    verdict: str,
+    *,
+    op_pattern: str = "topology.refresh",
+    target_scope: str = "*",
+    tenant_id: uuid.UUID = _TENANT_ID,
+) -> None:
+    async with get_sessionmaker()() as session:
+        if await session.get(Tenant, tenant_id) is None:
+            session.add(Tenant(id=tenant_id, slug=f"t-{tenant_id.hex[:8]}", name="Test tenant"))
+            await session.flush()
+        session.add(
+            AgentPermission(
+                tenant_id=tenant_id,
+                principal_sub=_AGENT,
+                op_pattern=op_pattern,
+                target_scope=target_scope,
+                verdict=verdict,
+                created_by_sub="op-admin",
+            )
+        )
+        await session.commit()
+
+
+async def _refused(target: Target) -> LiveReadDeniedError:
+    with pytest.raises(LiveReadDeniedError) as caught:
+        await refresh_target_topology(target, _operator(_AGENT, PrincipalKind.AGENT))
+    assert _CountingConnector.calls == 0
+    assert await _node_count() == 0
+    return caught.value
+
+
+async def test_an_agent_with_no_grant_is_refused_before_the_connector() -> None:
+    target = await _register_target("any")
+
+    refused = await _refused(target)
+
+    assert refused.code == "agent_no_grant"
+    assert "topology.refresh" in refused.reason
+
+
+@pytest.mark.parametrize("verdict", ["deny", "needs-approval"])
+async def test_an_agent_whose_grant_does_not_run_at_once_is_refused(verdict: str) -> None:
+    target = await _register_target("any")
+    await _grant(verdict)
+
+    assert (await _refused(target)).code == "agent_grant_denied"
+
+
+async def test_an_agent_grant_for_another_target_does_not_cover_this_one() -> None:
+    target = await _register_target("this")
+    other = await _register_target("other")
+    await _grant("auto-execute", target_scope=str(other.id))
+
+    assert (await _refused(target)).code == "agent_no_grant"
+
+
+async def test_an_agent_grant_in_another_tenant_does_not_apply() -> None:
+    target = await _register_target("any")
+    await _grant("auto-execute", tenant_id=_OTHER_TENANT_ID)
+
+    assert (await _refused(target)).code == "agent_no_grant"
+
+
+async def test_an_agent_grant_for_discover_does_not_cover_refresh() -> None:
+    target = await _register_target("any")
+    await _grant("auto-execute", op_pattern="targets.discover")
+
+    assert (await _refused(target)).code == "agent_no_grant"
+
+
+async def test_an_agent_with_an_auto_execute_grant_refreshes() -> None:
+    target = await _register_target("any")
+    await _grant("auto-execute", target_scope=str(target.id))
+
+    result = await refresh_target_topology(target, _operator(_AGENT, PrincipalKind.AGENT))
+
+    assert result.added_nodes == 1
+    assert _CountingConnector.calls == 1
+
+
+def test_rest_refresh_by_an_agent_with_no_grant_is_403() -> None:
+    asyncio.run(_register_target("any"))
+
+    response = _rest_refresh("any", sub=_AGENT, kind="agent")
+
+    assert response.status_code == 403, response.text
+    detail = response.json()["detail"]
+    assert detail["error"] == "agent_no_grant"
+    assert detail["message"].startswith("agent_no_grant:")
+    assert _CountingConnector.calls == 0
+
+
+def test_rest_refresh_by_an_agent_with_a_grant_is_200() -> None:
+    asyncio.run(_register_target("any"))
+    asyncio.run(_grant("auto-execute"))
+
+    response = _rest_refresh("any", sub=_AGENT, kind="agent")
 
     assert response.status_code == 200, response.text
     assert _CountingConnector.calls == 1
