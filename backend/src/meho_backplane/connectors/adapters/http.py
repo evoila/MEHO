@@ -26,7 +26,9 @@ alone would collide two same-named targets in different tenants — target
 names are unique only per ``(tenant_id, name)`` — and since each pooled
 client is host-bound via ``base_url``, the collision would route one
 tenant's request to the other tenant's host and leak credentials across
-the tenant boundary (evoila/meho#1682).
+the tenant boundary (evoila/meho#1682). A target keeps one client: when a
+change of the target gives it a new pool key (below), the client built
+under the old key is closed and dropped.
 
 **Cert-bundle / TLS-trust support:** httpx honours ``SSL_CERT_FILE``
 natively. The per-target TLS trust has three states, in precedence order:
@@ -1417,9 +1419,23 @@ class HttpConnector(Connector):
             raise SsrfBlockedError(str(exc), refusal=exc) from exc
         cache_key = self._client_cache_key(target)
         async with self._lock:
-            if cache_key not in self._clients:
-                self._clients[cache_key] = self._build_http_client(target)
-            return self._clients[cache_key]
+            client = self._clients.get(cache_key)
+            if client is not None:
+                return client
+            client = self._clients[cache_key] = self._build_http_client(target)
+            # A new key for a known target means its TLS trust or URL
+            # changed. The clients built under the old values are never
+            # asked for again, so they leave the pool and close here;
+            # left in place, each one keeps its open sockets for the life
+            # of the process.
+            old = [
+                self._clients.pop(key)
+                for key in list(self._clients)
+                if key[:2] == cache_key[:2] and key != cache_key
+            ]
+        for stale in old:
+            await stale.aclose()
+        return client
 
     def _build_http_client(self, target: Target) -> httpx.AsyncClient:
         """Construct a new pinned-transport client for *target* (no SSRF pre-check).

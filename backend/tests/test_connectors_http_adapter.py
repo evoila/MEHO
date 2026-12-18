@@ -1555,9 +1555,15 @@ async def test_flipping_verify_tls_yields_distinct_client_not_served_stale() -> 
     # The insecure client really is insecure; the secure one really verifies.
     assert _client_ssl_context(client_insecure).verify_mode == ssl.CERT_NONE
     assert _client_ssl_context(client_secure).verify_mode == ssl.CERT_REQUIRED
-    # Re-fetching the secure target returns the original secure client,
-    # never the insecure one minted in between.
-    assert await conn._http_client(secure) is client_secure
+    # The secure client was closed when the insecure one was built: one
+    # client per target. Going back builds a new secure client, never the
+    # insecure one minted in between.
+    assert client_secure.is_closed
+    client_secure_again = await conn._http_client(secure)
+    assert client_secure_again is not client_insecure
+    assert _client_ssl_context(client_secure_again).verify_mode == ssl.CERT_REQUIRED
+    assert client_insecure.is_closed
+    assert list(conn._clients.values()) == [client_secure_again]
     await conn.aclose()
 
 
@@ -1644,9 +1650,12 @@ async def test_scheme_change_yields_distinct_client_not_served_stale() -> None:
     assert key_https != key_http
     # The (tenant_id, id) tenant-isolation prefix is untouched by the append.
     assert key_https[:2] == key_http[:2] == ("same-tenant", "same-id")
-    # Re-fetching the https target returns the original https client, never
-    # the http one minted after the scheme PATCH.
-    assert await conn._http_client(https) is client_https
+    # The https client was closed when the http one was built. Going back
+    # builds a new https client, never the http one minted after the PATCH.
+    assert client_https.is_closed
+    client_https_again = await conn._http_client(https)
+    assert str(client_https_again.base_url) == "https://h.example.com:8080"
+    assert client_http.is_closed
     await conn.aclose()
 
 
@@ -2001,8 +2010,12 @@ async def test_changing_ca_pin_yields_distinct_client_not_served_stale() -> None
     key_b = conn._client_cache_key(pin_b)
     assert key_a != key_b
     assert key_a[:2] == key_b[:2] == ("ten", "id")
-    # Re-fetching the first pin returns the original client, not the second.
-    assert await conn._http_client(pin_a) is client_a
+    # The first client was closed when the second was built. Going back to
+    # the first pin builds a new client, not the second one.
+    assert client_a.is_closed
+    client_a_again = await conn._http_client(pin_a)
+    assert client_a_again is not client_b
+    assert client_b.is_closed
     await conn.aclose()
 
 
