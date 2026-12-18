@@ -70,7 +70,6 @@ from dataclasses import dataclass
 from typing import Any, Protocol, cast, runtime_checkable
 
 import structlog
-import yaml
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors._shared.vault_creds import (
@@ -78,7 +77,7 @@ from meho_backplane.connectors._shared.vault_creds import (
     VaultCredentialsReadError,
     load_vault_secret_data,
 )
-from meho_backplane.connectors._shared.yaml_error_line import yaml_error_line
+from meho_backplane.connectors._shared.yaml_text import YamlTextError, load_yaml_text
 from meho_backplane.connectors.kubernetes.kubeconfig_schema import (
     enforce_passive_kubeconfig,
 )
@@ -218,13 +217,14 @@ so existing kubeconfig-only injections keep working unchanged.
 def parse_kubeconfig_yaml(kubeconfig_text: str) -> dict[str, Any]:
     """Parse a kubeconfig YAML string into the dict shape k_a consumes.
 
-    Wraps :func:`yaml.safe_load` so callers get a single failure path
-    when a Vault secret's ``kubeconfig`` field is malformed. Both
-    failure shapes — syntactically invalid YAML (parser/scanner
-    errors) and structurally wrong YAML (scalar, empty, list) — raise
-    :exc:`ValueError`, never the underlying :exc:`yaml.YAMLError`
-    subclass, so callers don't need to import ``yaml`` just to catch
-    parse failures.
+    Reads the text with
+    :func:`~meho_backplane.connectors._shared.yaml_text.load_yaml_text`
+    (at most 1 MiB, no anchors or aliases) so callers get a single
+    failure path when a Vault secret's ``kubeconfig`` field is
+    malformed. Both failure shapes — text that cannot be read as YAML
+    and structurally wrong YAML (scalar, empty, list) — raise
+    :exc:`ValueError` whose message names at most a line, never a
+    value: the kubeconfig can hold a token.
 
     This is a pure parse: it does **not** vet the kubeconfig's contents.
     The production loaders
@@ -237,10 +237,10 @@ def parse_kubeconfig_yaml(kubeconfig_text: str) -> dict[str, Any]:
     subprocess/file-read boundary.
     """
     try:
-        parsed = yaml.safe_load(kubeconfig_text)
-    except yaml.YAMLError as exc:
-        # The parser's message quotes the bad line, which can hold a token.
-        raise ValueError(f"kubeconfig YAML failed to parse{yaml_error_line(exc)}") from None
+        _, parsed = load_yaml_text(kubeconfig_text)
+    except YamlTextError as exc:
+        # The message names at most a line: the text can hold a token.
+        raise ValueError(f"the kubeconfig {exc}") from None
     if not isinstance(parsed, dict):
         raise ValueError(f"kubeconfig YAML must parse to a mapping, got {type(parsed).__name__}")
     return parsed

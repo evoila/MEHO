@@ -704,6 +704,21 @@ async def test_last_line_without_a_newline_is_kept() -> None:
 
 
 @pytest.mark.asyncio
+async def test_bytes_that_are_not_utf8_count_as_the_text_returned() -> None:
+    """A byte that is not UTF-8 becomes a 3-byte letter; the page counts that size."""
+    lines = [f"{_stamp(i)} ".encode() + b"\xff" * 40 for i in range(1, 11)]
+
+    async def _chunks() -> AsyncIterator[bytes]:
+        yield b"\n".join(lines) + b"\n"
+
+    page = await collect_window(_chunks(), _FROM_START, cap_bytes=500)
+    returned = "\n".join(page.lines).encode()
+    assert len(returned) <= 500
+    assert page.truncated is True
+    assert 0 < len(page.lines) < len(lines)
+
+
+@pytest.mark.asyncio
 async def test_oversized_line_inside_the_window_is_a_plain_error() -> None:
     """A line over the cap can never be returned, so the call says so and stops.
 

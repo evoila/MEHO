@@ -50,6 +50,7 @@ from meho_backplane.connectors.kubernetes.ops_logs import (
     MAX_BODY_BYTES,
     MAX_TAIL_LINES,
     ContainerNotFoundError,
+    LogStreamTooLargeError,
     MultiContainerAmbiguityError,
     NewestLogLineTooLargeError,
     PodNotFoundError,
@@ -750,6 +751,39 @@ async def test_collect_newest_line_exactly_at_the_cap_is_kept() -> None:
     page = await collect_newest(_stream([b"old\n" + b"z" * 100 + b"\n"]), cap_bytes=100)
     assert page.lines == ["z" * 100]
     assert page.dropped_byte_count == 4
+
+
+@pytest.mark.asyncio
+async def test_collect_newest_bytes_that_are_not_utf8_stay_under_the_cap() -> None:
+    """100 bytes of 0xff are 300 bytes of text: the answer counts the text."""
+    body = b"\n".join([b"\xff" * 10] * 10) + b"\n"
+    page = await collect_newest(_stream([body]), cap_bytes=100)
+    returned = "\n".join(page.lines).encode()
+    assert len(returned) <= 100
+    assert page.lines == ["\ufffd" * 10] * 3  # 3 * 30 + 2 newlines = 92 bytes
+    assert page.dropped_byte_count == len(body) - 1 - (3 * 10 + 2)
+
+
+@pytest.mark.asyncio
+async def test_collect_newest_one_line_not_utf8_over_the_cap_is_refused() -> None:
+    with pytest.raises(NewestLogLineTooLargeError):
+        await collect_newest(_stream([b"\xff" * 40 + b"\n"]), cap_bytes=100)
+
+
+@pytest.mark.asyncio
+async def test_collect_newest_stops_reading_past_the_stream_cap() -> None:
+    source = _HeldBytes(b"secret-looking-line\n", 1_000)
+    with pytest.raises(LogStreamTooLargeError) as exc:
+        await collect_newest(source.chunks(), cap_bytes=100, max_stream_bytes=2_000)
+    assert source.sent <= 2_000 + len(b"secret-looking-line\n")
+    assert "secret-looking" not in str(exc.value)
+    assert "tail" in str(exc.value) and "since" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_collect_newest_stream_exactly_at_the_cap_is_read() -> None:
+    page = await collect_newest(_stream([b"a" * 9 + b"\n"]), cap_bytes=100, max_stream_bytes=10)
+    assert page.lines == ["a" * 9]
 
 
 @pytest.mark.asyncio

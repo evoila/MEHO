@@ -74,9 +74,7 @@ import re
 import shlex
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
-from meho_backplane.connectors._shared.yaml_error_line import yaml_error_line
+from meho_backplane.connectors._shared.yaml_text import YamlTextError, load_yaml_text
 from meho_backplane.connectors.rke2.ops import SSH_TRANSPORT_NOTE, Rke2Op
 from meho_backplane.operations import register_plain_fields
 from meho_backplane.operations.effect_sentence import register_effect_sentence
@@ -968,34 +966,24 @@ def _parse_config_yaml(stdout: str, path: str) -> dict[str, Any]:
     """Parse the config file text into a mapping, or raise ``Rke2ConfigReadError``.
 
     Text with no YAML document (empty, or only comments) is the empty
-    mapping. Every error of the YAML read step -- the reader refusing a byte
-    (a NUL), a parse error or a value that cannot be converted
-    (``token: !!int ...``) -- becomes one message that names the line when the
-    parser has one. The parser's own message is never used: it can quote a
-    value of the file, and the file can hold the cluster's join token.
+    mapping. The text is read with
+    :func:`~meho_backplane.connectors._shared.yaml_text.load_yaml_text`: a
+    file over 1 MiB or with a YAML anchor or alias is refused, and every error
+    of the read step -- the reader refusing a byte (a NUL), a parse error or a
+    value that cannot be converted (``token: !!int ...``) -- becomes one
+    message that names at most the line. The parser's own message is never
+    used: it can quote a value of the file, and the file can hold the
+    cluster's join token.
     """
     try:
-        has_document, parsed = _load_single_yaml_document(stdout)
-    except Exception as exc:
-        line = yaml_error_line(exc) if isinstance(exc, yaml.YAMLError) else ""
-        raise Rke2ConfigReadError(f"the config file {path} is not valid YAML{line}") from None
+        has_document, parsed = load_yaml_text(stdout)
+    except YamlTextError as exc:
+        raise Rke2ConfigReadError(f"the config file {path} {exc}") from None
     if not has_document:
         return {}
     if not isinstance(parsed, dict):
         raise Rke2ConfigReadError(f"the config file {path} is not a YAML mapping")
     return parsed
-
-
-def _load_single_yaml_document(text: str) -> tuple[bool, Any]:
-    """Load *text* with the safe loader: ``(False, None)`` when it holds no document."""
-    loader = yaml.SafeLoader(text)
-    try:
-        node = loader.get_single_node()
-        if node is None:
-            return False, None
-        return True, loader.construct_document(node)
-    finally:
-        loader.dispose()
 
 
 def bound_read_config_path(raw_path: Any) -> str:
@@ -1092,7 +1080,7 @@ async def rke2_config_get(
 
     Reads the RKE2 server ``config.yaml`` (or a ``config.yaml.d/*.yaml``
     drop-in) over SSH with the
-    same ``cat`` + :func:`yaml.safe_load` step ``rke2.node.config.update``
+    same ``cat`` + YAML read step (:func:`read_server_config`) ``rke2.node.config.update``
     already runs, and returns the parsed top-level mapping with secret-bearing
     keys redacted (:func:`redact_config_content`) -- so an operator can verify
     ``tls-san`` / ``datastore-endpoint`` / ``node-taint`` before or after a

@@ -99,6 +99,7 @@ from meho_backplane.connectors.rke2._rke2_bin import (
 )
 from meho_backplane.connectors.rke2._sudo import run_remote_bash_with_sudo
 from meho_backplane.connectors.rke2.ops import SSH_TRANSPORT_NOTE, Rke2Op
+from meho_backplane.operations._preview import approved_preview
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
@@ -116,6 +117,7 @@ __all__ = [
     "bound_config_path",
     "bound_update_config_path",
     "changed_config_keys",
+    "config_key_diff",
     "ensure_config_path_under_root",
     "rke2_config_update",
     "rke2_service_restart",
@@ -127,6 +129,10 @@ __all__ = [
 # ===========================================================================
 # Shared errors
 # ===========================================================================
+
+
+#: The op id of the config update; its approved run reads its approval card.
+_CONFIG_UPDATE_OP_ID = "rke2.node.config.update"
 
 
 class Rke2WriteError(ValueError):
@@ -751,14 +757,55 @@ def apply_config_patch(
     return {**current, **patch}
 
 
+def config_key_diff(before: dict[str, Any], after: dict[str, Any]) -> dict[str, list[str]]:
+    """Return the top-level key names *after* adds, removes and changes.
+
+    The ``added_keys`` / ``removed_keys`` / ``changed_keys`` of the approval
+    preview; the approved run computes it again and compares. Names only, as
+    sorted texts: a YAML key may be a number, and numbers and texts do not
+    sort together.
+    """
+    return {
+        "added_keys": sorted(str(key) for key in set(after) - set(before)),
+        "removed_keys": sorted(str(key) for key in set(before) - set(after)),
+        "changed_keys": sorted(
+            str(key) for key in set(before) & set(after) if before[key] != after[key]
+        ),
+    }
+
+
 def changed_config_keys(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     """Return the sorted top-level key names whose value changed (names only).
 
     A key is "changed" when added, removed, or its value differs. Names only --
     no value leaks into the result envelope, audit ``raw_payload``, or feed.
     """
-    keys = set(before) | set(after)
-    return sorted(k for k in keys if before.get(k) != after.get(k))
+    return sorted(name for names in config_key_diff(before, after).values() for name in names)
+
+
+def _check_approved_key_diff(diff: dict[str, list[str]]) -> None:
+    """Refuse an approved run whose key changes are not the ones the approver saw.
+
+    Does nothing outside an approved run. In one, the approval card must name
+    the added, removed and changed keys (a park whose preview failed has
+    none), and they must equal *diff*, the changes this run would write now.
+    A file that changed after the approval fails here, before any write.
+    """
+    card = approved_preview(_CONFIG_UPDATE_OP_ID)
+    if card is None:
+        return
+    shown = {name: card.get(name) for name in diff}
+    if not all(isinstance(names, list) for names in shown.values()):
+        raise Rke2WriteOwnMessageError(
+            f"{_CONFIG_UPDATE_OP_ID}: the approval card does not show which keys the "
+            "update adds, changes and removes. Nothing was written. Send a new request."
+        )
+    if shown != diff:
+        raise Rke2WriteOwnMessageError(
+            f"{_CONFIG_UPDATE_OP_ID}: the config file changed after the approval, so the "
+            "keys this run would add, change or remove are not the ones on the approval "
+            "card. Nothing was written. Send a new request."
+        )
 
 
 def _build_atomic_write_script(path: str) -> str:
@@ -857,45 +904,46 @@ async def rke2_config_update(
     the key-level patch, validate it re-parses, write it back atomically
     (``0600 root:root``, body on stdin). Does **not** restart -- returns
     ``restart_required: true`` + changed key **names** only.
+
+    In an approved run the keys it would add, change and remove must be the
+    ones on the approval card (:func:`_check_approved_key_diff`). Every
+    failure raises before or instead of the write: a refused input
+    (:class:`Rke2WriteSafetyError`), a failed read (``Rke2ConfigReadError``),
+    a changed file or a card with no key lists, a merge that is not valid
+    YAML, or a failed write (:class:`Rke2WriteError`).
     """
-    from meho_backplane.connectors.rke2.ops_read import Rke2ConfigReadError, read_server_config
+    from meho_backplane.connectors.rke2.ops_read import read_server_config
 
-    try:
-        path = bound_update_config_path(params.get("path"))
-        patch = bound_patch(params.get("patch"))
-        semantics = bound_semantics(params.get("semantics"))
-    except Rke2WriteSafetyError as exc:
-        return {"updated": False, "error": f"config.update safety check: {exc}"}
-
-    try:
-        current = await read_server_config(connector, target, path, operator)
-    except Rke2ConfigReadError as exc:
-        # The message names the path and at most a line number, never a value.
-        return {"updated": False, "path": path, "error": str(exc)}
-
+    # Each failure raises, so the dispatcher ends the call as an error and
+    # its audit row says so. Rke2ConfigReadError of a failed read names the
+    # path and at most a line number, never a value.
+    path = bound_update_config_path(params.get("path"))
+    patch = bound_patch(params.get("patch"))
+    semantics = bound_semantics(params.get("semantics"))
+    current = await read_server_config(connector, target, path, operator)
     merged = apply_config_patch(current, patch, semantics)
+    _check_approved_key_diff(config_key_diff(current, merged))
     try:
         new_text = yaml.safe_dump(merged, default_flow_style=False, sort_keys=False)
         reparsed = yaml.safe_load(new_text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError, TypeError):
         # The YAML message can quote a value of the config, so it is not used.
-        return {"updated": False, "path": path, "error": "merged config failed to serialise"}
+        raise Rke2WriteOwnMessageError(
+            f"the merged config for {path} could not be written as YAML. Nothing was written."
+        ) from None
     if reparsed != merged:
-        return {
-            "updated": False,
-            "path": path,
-            "error": "merged config did not round-trip as YAML",
-        }
+        raise Rke2WriteOwnMessageError(
+            f"the merged config for {path} did not read back the same as YAML. Nothing was written."
+        )
 
     write_proc = await connector._run_command(
         target, _build_atomic_write_script(path), operator=operator, timeout=60.0, stdin=new_text
     )
     if getattr(write_proc, "exit_status", None) != 0:
-        return {
-            "updated": False,
-            "path": path,
-            "error": _stderr(write_proc) or "atomic config write returned a non-zero status",
-        }
+        raise Rke2WriteError(
+            f"the config write to {path} failed: "
+            f"{_stderr(write_proc) or 'the write script returned a non-zero status'}"
+        )
 
     return {
         "updated": True,
@@ -958,12 +1006,7 @@ async def _rke2_config_update_preview(ctx: PreviewContext) -> dict[str, Any] | N
         return preview
     current = await read_server_config(connector, ctx.target, path, ctx.operator)
     merged = apply_config_patch(current, patch, semantics)
-    # str(): a YAML key may be a number, and numbers and texts do not sort together.
-    preview["added_keys"] = sorted(str(key) for key in set(merged) - set(current))
-    preview["removed_keys"] = sorted(str(key) for key in set(current) - set(merged))
-    preview["changed_keys"] = sorted(
-        str(key) for key in set(current) & set(merged) if current[key] != merged[key]
-    )
+    preview.update(config_key_diff(current, merged))
     return preview
 
 
@@ -978,7 +1021,7 @@ def register_rke2_write_previews() -> None:
     from meho_backplane.operations._preview import register_preview_builder
 
     register_preview_builder("rke2.node.service.restart", _rke2_service_restart_preview)
-    register_preview_builder("rke2.node.config.update", _rke2_config_update_preview)
+    register_preview_builder(_CONFIG_UPDATE_OP_ID, _rke2_config_update_preview)
 
 
 # ===========================================================================
@@ -1184,7 +1227,7 @@ _RKE2_SERVICE_RESTART_OP = Rke2Op(
 
 
 _RKE2_CONFIG_UPDATE_OP = Rke2Op(
-    op_id="rke2.node.config.update",
+    op_id=_CONFIG_UPDATE_OP_ID,
     handler_attr="config_update",
     summary="Backplane-owned key merge of a bounded RKE2 config file (approval-gated).",
     description=(
@@ -1207,7 +1250,7 @@ _RKE2_CONFIG_UPDATE_OP = Rke2Op(
         "properties": {
             "path": {
                 "type": "string",
-                "pattern": r"^/etc/rancher/rke2/[^\x00\n\r]*\.yaml$",
+                "pattern": r"^/etc/rancher/rke2/config\.yaml(\.d/[^/\x00\n\r]+\.yaml)?$",
                 "description": (
                     "Absolute path to the RKE2 server config file: "
                     "/etc/rancher/rke2/config.yaml (the default) or a "

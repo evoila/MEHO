@@ -93,9 +93,11 @@ __all__ = [
     "K8S_LOGS_PARAMETER_SCHEMA",
     "K8S_LOGS_RESPONSE_SCHEMA",
     "MAX_BODY_BYTES",
+    "MAX_STREAM_BYTES",
     "MAX_TAIL_LINES",
     "ContainerNotFoundError",
     "LogLineTooLargeError",
+    "LogStreamTooLargeError",
     "LogWindowError",
     "MultiContainerAmbiguityError",
     "NewestLogLineTooLargeError",
@@ -546,6 +548,27 @@ def truncate_lines_to_byte_cap(lines: list[str], cap_bytes: int) -> tuple[list[s
     return kept, dropped
 
 
+#: The most bytes the newest-lines read takes from the cluster before it
+#: stops. ``tail`` caps lines and ``since`` caps time, but neither caps bytes,
+#: so a log of very long lines is cut off here instead of read to its end.
+MAX_STREAM_BYTES = 32 * 1024 * 1024
+
+
+class LogStreamTooLargeError(ValueError):
+    """The log answer of the cluster is larger than :data:`MAX_STREAM_BYTES`.
+
+    The newest lines are at the end of the answer, so a read that stops
+    early has none it may return. The message holds no part of the log.
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        mib = max_bytes // (1024 * 1024)
+        super().__init__(
+            f"the log is larger than {mib} MiB for this read, so its newest lines "
+            "cannot be found; ask for fewer lines with tail or a shorter time with since"
+        )
+
+
 class NewestLogLineTooLargeError(ValueError):
     """The newest log line alone is larger than :data:`MAX_BODY_BYTES`.
 
@@ -576,23 +599,32 @@ class NewestPage:
     dropped_byte_count: int
 
 
-async def collect_newest(chunks: AsyncIterator[bytes], *, cap_bytes: int) -> NewestPage:
+async def collect_newest(
+    chunks: AsyncIterator[bytes], *, cap_bytes: int, max_stream_bytes: int = MAX_STREAM_BYTES
+) -> NewestPage:
     """Keep the newest whole lines of a streamed log that fit in ``cap_bytes``.
 
     Only the last ``cap_bytes + 2`` bytes are held while the body
     streams in. Once older bytes were let go, those bytes joined are
     larger than the cap, so the first line in them -- which may have
-    lost its start -- never fits and is never kept. The lines are
-    counted joined by newlines with no trailing one, like
-    :func:`truncate_lines_to_byte_cap`. Raises
-    :class:`NewestLogLineTooLargeError` when the newest line alone does
-    not fit.
+    lost its start -- never fits and is never kept. Each line counts
+    with its size as UTF-8 text after decoding: a byte that is not
+    UTF-8 becomes the 3-byte replacement letter, so the answer may not
+    grow past the cap that way. The lines are counted joined by
+    newlines with no trailing one, like
+    :func:`truncate_lines_to_byte_cap`.
+
+    Raises :class:`NewestLogLineTooLargeError` when the newest line
+    alone does not fit, and :class:`LogStreamTooLargeError` once more
+    than ``max_stream_bytes`` came in.
     """
     keep = cap_bytes + 2
     tail = bytearray()
     total = 0
     async for chunk in chunks:
         total += len(chunk)
+        if total > max_stream_bytes:
+            raise LogStreamTooLargeError(max_stream_bytes)
         tail += chunk
         if len(tail) > keep:
             del tail[: len(tail) - keep]
@@ -605,22 +637,27 @@ async def collect_newest(chunks: AsyncIterator[bytes], *, cap_bytes: int) -> New
         raw = raw[:-1]
     parts = raw.split(b"\n")
 
-    kept_bytes = 0
-    first_kept = len(parts)
-    for index in range(len(parts) - 1, -1, -1):
-        size = len(parts[index]) + (1 if first_kept < len(parts) else 0)
-        if kept_bytes + size > cap_bytes:
+    lines: list[str] = []
+    kept_text_bytes = 0
+    kept_raw_bytes = 0
+    for part in reversed(parts):
+        line = part.decode("utf-8", errors="replace")
+        joiner = 1 if lines else 0
+        size = len(line.encode("utf-8")) + joiner
+        if kept_text_bytes + size > cap_bytes:
             break
-        kept_bytes += size
-        first_kept = index
-    if first_kept == len(parts):
+        kept_text_bytes += size
+        kept_raw_bytes += len(part) + joiner
+        lines.append(line)
+    if not lines:
         raise NewestLogLineTooLargeError(cap_bytes)
+    lines.reverse()
 
     body_bytes = total - (1 if ends_with_newline else 0)
     return NewestPage(
-        lines=[part.decode("utf-8", errors="replace") for part in parts[first_kept:]],
+        lines=lines,
         byte_count=total,
-        dropped_byte_count=body_bytes - kept_bytes,
+        dropped_byte_count=body_bytes - kept_raw_bytes,
     )
 
 
@@ -657,6 +694,8 @@ async def k8s_logs(
       :data:`MAX_BODY_BYTES`, so they can never be returned.
     * :class:`NewestLogLineTooLargeError` -- the newest line alone is
       larger than :data:`MAX_BODY_BYTES`.
+    * :class:`LogStreamTooLargeError` -- the cluster's answer for the
+      newest lines is larger than :data:`MAX_STREAM_BYTES`.
     * :class:`kubernetes_asyncio.client.ApiException` -- API errors
       (RBAC, missing namespace, container not running yet for
       ``previous=true``).

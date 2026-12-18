@@ -154,7 +154,13 @@ T3 (#2430) adds two more **approval-gated node-write ops**
   atomically (temp in the same folder, `chmod 0600` + `chown root:root`,
   `mv`). The new body goes to the write script on **stdin**, never on the
   command line, so the join token does not show in the node's process list.
-  A YAML error names only the line number. No host-side `sed`/`yq`, no
+  The file is read with `load_yaml_text` (over 1 MiB, or with a YAML
+  anchor or alias, is refused) and a YAML error names only the line number.
+  Every failure raises, so the call ends as an error with an error audit
+  row; nothing is written. In an approved run the handler computes the key
+  changes again (`config_key_diff`) and refuses to write when they differ
+  from the `added_keys` / `changed_keys` / `removed_keys` on the approval
+  card, or when the card has none. No host-side `sed`/`yq`, no
   arbitrary-file-write primitive. RKE2 config is inert until a restart, so this op does **not**
   restart — it returns `restart_required: true` and changed key **names**
   only (never a value; the config body carries `token:` join credentials).
