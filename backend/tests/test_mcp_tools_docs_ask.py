@@ -61,7 +61,7 @@ from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.schemas import INTERNAL_ERROR, INVALID_PARAMS
 from meho_backplane.operations.ingest import LlmJsonResult
 from meho_backplane.operations.ingest.pipeline import LlmClientUnavailable
-from meho_backplane.untrusted_text import BLOCK_END, BLOCK_START, wrap_untrusted_text
+from meho_backplane.untrusted_text import BLOCK_END, BLOCK_START, DATA_NOTICE, wrap_untrusted_text
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
     isolated_registry,  # noqa: F401 — pytest-discovered autouse fixture
@@ -516,7 +516,8 @@ def test_tools_call_ask_docs_returns_grounded_cited_answer(
     assert citation["link"]["href"] == "https://docs.example.com/nsx/9.0/maximums"
     # #2475: with no upstream title, the label falls back to the document_id
     # (today's behaviour, unchanged).
-    assert citation["link"]["label"] == "nsx-9.0-config-maximums"
+    assert citation["link"]["label"] == wrap_untrusted_text("nsx-9.0-config-maximums")
+    assert payload["data_notice"] == DATA_NOTICE
 
     # The optional refinements reached the backend and the operator identity
     # was forwarded.
@@ -691,8 +692,8 @@ def test_tools_call_ask_docs_citation_label_prefers_upstream_title(
     assert response.status_code == 200
     payload = json.loads(response.json()["result"]["content"][0]["text"])
     citation = payload["citations"][0]
-    assert citation["title"] == "NSX 9.0 Configuration Maximums"
-    assert citation["link"]["label"] == "NSX 9.0 Configuration Maximums"
+    assert citation["title"] == wrap_untrusted_text("NSX 9.0 Configuration Maximums")
+    assert citation["link"]["label"] == wrap_untrusted_text("NSX 9.0 Configuration Maximums")
 
 
 @pytest.mark.parametrize("docs_client", [_ENTITLED], indirect=True)
