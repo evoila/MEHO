@@ -271,7 +271,6 @@ async def test_standing_grant_for_a_membership_op_is_refused(op_id: str) -> None
         principal_sub="robot-service",
         op_id=op_id,
         connector_id=ROBOT_CONNECTOR_ID,
-        target_id=None,
         reason="unattended vSwitch changes",
         expires_at=None,
     )

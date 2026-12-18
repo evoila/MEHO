@@ -551,9 +551,10 @@ async def test_null_target_grant_parks_target_scoped_dispatch_with_hint() -> Non
 
 
 @pytest.mark.asyncio
-async def test_selector_grant_auto_executes_for_runtime_created_target() -> None:
-    """A selector grant clears the gate for a target that did not exist at create time."""
-    grant_id = await _seed_selector_grant(target_product="vmware", target_name_pattern="esx-host*")
+async def test_grant_use_row_names_the_target_that_matched() -> None:
+    """The audit row of a covered call names the one target the grant named."""
+    target_id = uuid.uuid4()
+    grant_id = await _seed_grant(target_id=target_id)
 
     result = await enforce_subop_policy(
         operator=_operator(principal_kind=PrincipalKind.SERVICE),
@@ -561,23 +562,22 @@ async def test_selector_grant_auto_executes_for_runtime_created_target() -> None
         op_id=_OP,
         safety_level="caution",
         requires_approval=False,
-        target=SimpleNamespace(id=uuid.uuid4(), product="vmware", name="esx-host19"),
+        target=SimpleNamespace(id=target_id, product="vmware", name="esx-host19"),
         params=_PARAMS,
     )
     assert result is None  # auto-executed
 
     rows = await _grant_use_rows(grant_id)
     assert len(rows) == 1
-    assert rows[0].payload.get("matched_by") == "selector"
-    assert rows[0].payload["target_selector"] == {
-        "target_product": "vmware",
-        "target_name_pattern": "esx-host*",
-    }
+    assert rows[0].target_id == target_id
+    assert rows[0].payload["matched_by"] == "target"
+    assert rows[0].payload["target_id"] == str(target_id)
+    assert "target_selector" not in rows[0].payload
 
 
 @pytest.mark.asyncio
-async def test_selector_grant_parks_on_fingerprint_mismatch() -> None:
-    """A selector grant does not clear the gate for a non-matching target fingerprint."""
+async def test_selector_grant_of_an_older_release_parks_on_a_fitting_target() -> None:
+    """A live row with a product and a name pattern covers no call, also on a target that fits."""
     await _seed_selector_grant(target_product="vmware", target_name_pattern="esx-host*")
 
     result = await enforce_subop_policy(
@@ -586,7 +586,7 @@ async def test_selector_grant_parks_on_fingerprint_mismatch() -> None:
         op_id=_OP,
         safety_level="caution",
         requires_approval=False,
-        target=SimpleNamespace(id=uuid.uuid4(), product="vmware", name="mgmt-dc01"),
+        target=SimpleNamespace(id=uuid.uuid4(), product="vmware", name="esx-host19"),
         params=_PARAMS,
     )
     assert result is not None

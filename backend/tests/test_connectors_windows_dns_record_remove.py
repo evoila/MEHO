@@ -687,7 +687,6 @@ async def test_service_grant_refuses_via_single_source_not_pattern_list() -> Non
         principal_sub="svc-runner",
         op_id=_OP_ID,
         connector_id=_CONNECTOR_ID,
-        target_id=None,
         reason="unattended teardown",
         expires_at=None,
     )

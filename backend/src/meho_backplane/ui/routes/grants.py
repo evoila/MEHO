@@ -127,10 +127,8 @@ _CREATE_FORM_FIELDS = frozenset(
         "principal_sub",
         "op",
         "connector_id",
-        "target_id",
+        "target_ids",
         "target_scope",
-        "target_product",
-        "target_name_pattern",
         "reason",
         "verdict",
         "expires_at",
@@ -205,9 +203,6 @@ async def _agent_row(grant: AgentGrantRead, tenant_id: UUID) -> dict[str, object
 
 
 async def _service_row(grant: ServiceGrantRead, tenant_id: UUID) -> dict[str, object]:
-    selector = ", ".join(
-        value for value in (grant.target_product, grant.target_name_pattern) if value
-    )
     effect = "active"
     # SQLite returns a naive datetime for a timezone-aware column; treat it
     # as UTC so the expiry comparison works on every database.
@@ -225,9 +220,7 @@ async def _service_row(grant: ServiceGrantRead, tenant_id: UUID) -> dict[str, ob
         "op": grant.op_id,
         "connector": grant.connector_id,
         "target": (
-            await _target_label(grant.target_id, tenant_id)
-            if grant.target_id
-            else (selector or "targetless")
+            await _target_label(grant.target_id, tenant_id) if grant.target_id else "targetless"
         ),
         "effect": effect,
         "remediation": grant.orphan_remediation,
@@ -322,10 +315,8 @@ async def _create(
     principal_sub: str = Form(default=""),
     op: str = Form(default=""),
     connector_id: str = Form(default=""),
-    target_id: str | None = Form(default=None),
+    target_ids: str | None = Form(default=None),
     target_scope: str | None = Form(default=None),
-    target_product: str | None = Form(default=None),
-    target_name_pattern: str | None = Form(default=None),
     reason: str | None = Form(default=None),
     verdict: str = Form(default="deny"),
     expires_at: str | None = Form(default=None),
@@ -352,9 +343,7 @@ async def _create(
                     "principal_sub": principal_sub,
                     "op_id": op,
                     "connector_id": connector_id,
-                    "target_id": target_id or None,
-                    "target_product": target_product or None,
-                    "target_name_pattern": target_name_pattern or None,
+                    "target_ids": (target_ids or "").replace(",", " ").split(),
                     "reason": reason or "",
                     "expires_at": _iso(expires_at),
                 }
@@ -386,10 +375,8 @@ async def _create(
                     "principal_sub": principal_sub,
                     "op": op,
                     "connector_id": connector_id,
-                    "target_id": target_id or "",
+                    "target_ids": target_ids or "",
                     "target_scope": target_scope or "",
-                    "target_product": target_product or "",
-                    "target_name_pattern": target_name_pattern or "",
                     "reason": reason or "",
                     "verdict": verdict,
                     "expires_at": expires_at or "",

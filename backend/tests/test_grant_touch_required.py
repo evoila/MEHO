@@ -169,7 +169,8 @@ def test_off_and_observe_create_and_revoke_a_service_grant_as_today(
 
     created = _call("POST", _SERVICE, _SERVICE_BODY)
     assert created.status_code == 201, created.text
-    revoked = _call("DELETE", f"{_SERVICE}/{created.json()['id']}", None)
+    (grant,) = created.json()["grants"]
+    revoked = _call("DELETE", f"{_SERVICE}/{grant['id']}", None)
 
     assert revoked.status_code == 204, revoked.text
 
@@ -292,7 +293,7 @@ async def test_a_good_touch_is_used_once_and_names_the_grant_change() -> None:
         {"principal_sub": "svc:other-bot"},
         {"op_id": "vmware.composite.vm.delete"},
         {"connector_id": "vmware-rest-8.0"},
-        {"target_id": str(uuid.uuid4())},
+        {"target_ids": [str(uuid.uuid4())]},
         {"expires_at": _FUTURE},
         {"reason": "another reason"},
     ],

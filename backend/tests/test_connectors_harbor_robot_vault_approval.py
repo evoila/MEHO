@@ -253,7 +253,6 @@ async def test_no_standing_grant_and_no_run_approval_cover_robot_create(
                 principal_sub="svc:robot-maker",
                 op_id=_OP_ID,
                 connector_id=_CONNECTOR_ID,
-                target_id=None,
                 reason="fixture: try to grant harbor.robot.create",
                 expires_at=None,
             ),

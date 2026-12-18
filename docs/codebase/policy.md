@@ -880,9 +880,10 @@ it lacks the operation's role, for a wildcard in the operation id, the
 connector id or the login, and when no grant can cover a call of the
 operation: the level in force is `destructive`, or every call of it waits
 (`always_waits`, the mark "a person approves each call", a credential
-capable operation). A grant that names one target is checked with that
-target, so its high-risk mark counts; a target the maker's tenant does not
-have is refused. A target name pattern is stored as before. A request for a
+capable operation). A grant names an explicit list of targets, and each
+target is checked by itself, so its high-risk mark counts; a target the
+maker's tenant does not have is refused. A grant names no target pattern
+([service-principal-grants.md](service-principal-grants.md)). A request for a
 run approval passes the same check (`cover_refusal_by_level`), so a
 `dangerous` credential read can be asked for. MEHO makes no delete
 grant.

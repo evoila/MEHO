@@ -170,7 +170,7 @@ async def _create(
                 principal_sub=_SERVICE,
                 op_id=op_id,
                 connector_id=_CONNECTOR,
-                target_id=target_id,
+                target_ids=[target_id] if target_id else [],
                 reason="test",
             ),
             creator_role=tenant_role,

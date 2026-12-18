@@ -36,11 +36,9 @@ or its connector's mark), or an operation marked "a person approves each
 call". Grant create (`_review_by_level`) refuses a maker without the
 operation's role, a wildcard in the operation id, the connector id or the
 login, and an operation that no grant can cover: a `destructive` level in
-force, or every call of it waits. A grant that names one target is checked
-with that target, so a target marked high risk counts
-(`cover_refusal_by_level`); a target the maker's tenant does not have is
-refused. A target name pattern (`target_name_pattern`) is stored as
-before. A request for a run approval passes the same check. A standing
+force, or every call of it waits. Each target a grant names is checked by
+itself, so a target marked high risk counts (`cover_refusal_by_level`); a
+target the maker's tenant does not have is refused. A request for a run approval passes the same check. A standing
 grant covers a call up to `dangerous`, never `destructive`. MEHO makes,
 reads, renews and uses no delete grant. Migration `0206` ends every live
 standing grant, delete grant and run approval when the upgrade runs its
@@ -422,16 +420,33 @@ run approval runs its call for a service login. `targets.update` is
 `destructive` (it cannot be undone): grant create refuses a grant, and
 every call waits for a person ([targets.md](targets.md)).
 
-The **target scope** is one of three shapes:
+The **target scope** is an explicit list of targets (`target_ids`), each
+named by its id (#3111). No wildcard and no pattern names a target:
 
-- a concrete `target_id` — the op on exactly that target (matched
-  **exactly**);
-- **neither `target_id` nor a selector** — a targetless / tenant-wide op
-  (`target_id IS NULL`). A null `target_id` is matched **literally**, not as
-  an any-target wildcard;
-- a **target selector** (#3349) — `target_product` and/or
-  `target_name_pattern`, resolved at dispatch time against the target
-  fingerprint (see below).
+- MEHO checks each target by itself when the grant is made: it must be a
+  live target of the maker's tenant, and its high-risk mark counts for the
+  level. When one target is refused, no grant is made.
+- MEHO stores **one grant row per target**, all in one transaction, and the
+  create answer is the list of grants it made (`ServiceGrantListResponse`).
+  Each row is listed, shown and revoked on its own.
+- A call is covered only when its target has a grant row (matched
+  **exactly** on `target_id`). A call on a third target waits.
+- An empty list makes one grant with no target. It covers only an
+  operation called with no target. A null `target_id` is matched
+  **literally**, never as "any target".
+
+Why one row per target and not one row with a list: the match at the call
+stays the exact `target_id` lookup it was, the two unique indexes still
+refuse a second live grant for the same target, and an older build that
+reads the table after a rollback sees the same narrow grants.
+
+The target selector of older releases (#3349: `target_product` and
+`target_name_pattern`) is gone from the create body (a 422, the body
+refuses unknown fields), the read shape, the CLI, the console and the
+match. Migration `0213` ends every live selector grant (`revoked_by_sub`
+`system:target-list`, the reason names the old product and name pattern).
+The two columns stay, because a database step only adds; a row with one of
+them set matches no call.
 
 **The target's connector must be the grant's connector.** The dispatcher
 picks the connector that runs a call from the target, not from the call's
@@ -451,44 +466,13 @@ Before #3349 that misfire was silent: the op parked with a generic
 service-principal-park reason and no signal the null was matched literally
 (exactly how a provisioning run misfired). Now, when a service-principal
 dispatch would park and the **only** live candidate grant for the same
-`(principal_sub, op_id, connector_id)` is a **pure null-target** grant (no
-selector), the gate appends a hint to the park reason naming the mismatch —
+`(principal_sub, op_id, connector_id)` is a **null-target** grant, the gate
+appends a hint to the park reason naming the mismatch —
 "this service login has a standing grant with no target, and such a grant
-covers only calls with no target … Give the grant this target, or a product or
-a name pattern of targets". The hint lookup
+covers only calls with no target … Make a grant that names this target". The
+hint lookup
 (`service_grants.null_target_only_park_hint`) runs only on the park path (the
 slow path), never on the auto-execute hot path.
-
-### Target selectors — grants for targets that do not exist yet (#3349)
-
-A **selector** grant carries `target_product` and/or `target_name_pattern`
-in place of a concrete `target_id`, so an operator can authorise "this op, on
-any target with `product=<x>` whose name matches `<pattern>`, for this
-principal" **before** those targets exist. This is what lets a blueprint that
-registers its own appliances mid-run execute unattended without a per-target
-grant. At dispatch (`find_live_grant`):
-
-- a concrete-`target_id` grant is tried **first** (a specific grant always
-  wins over a broad selector);
-- absent that, selector grants for the same exact
-  `(tenant, principal_sub, op_id, connector_id)` are evaluated against the
-  dispatch's target fingerprint — `target_product` matched exactly,
-  `target_name_pattern` an `fnmatchcase` glob over the target name (a NULL
-  dimension is "don't care", but at least one is set so a selector is never a
-  blanket any-target match);
-- a **targetless** dispatch (no target) never matches a selector — a selector
-  needs a fingerprint.
-
-The selector is still exact on `(tenant, principal_sub, op_id, connector_id)`,
-still deny-by-default, still honours revocation + expiry, and — crucially —
-**delete-shaped ops stay un-grantable regardless of the selector** (the
-create-time refusal fires before the target scope is even considered). The
-wildcard is requested **explicitly** via the selector fields; it is never
-implied by a NULL `target_id`. `target_id` and a selector are mutually
-exclusive (a 422 at the schema boundary). A selector match is **visibly
-distinct** on the grant-read surface (`target_product` /
-`target_name_pattern` are non-null) and in the auto-approval audit row
-(`matched_by="selector"` + the selector predicate under `target_selector`).
 
 An `op_id` **may** carry a literal query string (e.g.
 `POST:/vcenter/vm/{vm}/power?action=start`,
@@ -524,22 +508,17 @@ two **partial** unique indexes — `uq_service_principal_grant_targeted`
 unique index on the targetless case (`NULL != NULL`), and scoped to
 `revoked_at IS NULL` so a revoked scope can be re-granted. Since #3349 the
 `…_targetless` index is narrowed (`WHERE target_id IS NULL AND target_product
-IS NULL AND target_name_pattern IS NULL AND revoked_at IS NULL`) so a selector
-grant — which also keys `target_id IS NULL` — is not forced into the single
-pure-targetless slot. Selector-grant uniqueness ("at most one active selector
-per `(key, target_product, target_name_pattern)`") is enforced in the CRUD
-layer (`ServicePrincipalGrantService.create`, NULL-safe on the nullable
-selector columns) rather than by a partial index, sidestepping the awkward
-NULL-vs-NULL portability across Postgres / SQLite.
+IS NULL AND target_name_pattern IS NULL AND revoked_at IS NULL`); MEHO no
+longer writes the two selector columns, so every new row with no target is in
+that index.
 
 **A grant that has ended does not block a new one (#5424).** A grant whose
 `expires_at` is in the past gives no rights, but an index cannot compare with
 the current time. So both indexes also carry `AND replaced_at IS NULL`
 (migration `0134`, on `service_principal_grant` and `sandbox_delete_grant`).
 When a grant is created, `_insert` first sets `replaced_at` on every ended,
-never revoked row with the exact same key (target id and both selector
-columns matched NULL-safe), in the same transaction. The selector check skips
-rows with `replaced_at` set too. Then:
+never revoked row with the exact same key (target id matched NULL-safe, and
+both selector columns NULL), in the same transaction. Then:
 
 - the same grant can be made again without a revoke first;
 - a grant that has not ended still blocks a second one (422 "already exists;
@@ -564,22 +543,23 @@ as **orphaned**:
 - `orphaned: true` — the grant is not revoked, it has a concrete `target_id`,
   and no live (`deleted_at IS NULL`) target with that id exists in the tenant.
   A target id with no row at all counts too.
-- `orphan_remediation` — a plain-language fix: create a new grant with a
-  target selector (`target_name_pattern` set to the old target name when MEHO
-  still knows it, or `target_product`), which matches by name or product and
-  so survives a new registration; then revoke the orphaned grant. The
-  suggested pattern escapes `*`, `?` and `[` in the old name (`glob.escape`),
-  so it matches that name literally and not a look-alike target.
+- `orphan_remediation` — a plain-language fix: make a new grant that names
+  the target's new id, then revoke the orphaned grant. The orphaned grant
+  covers nothing: a deleted target drops out of the grants that named it.
+- A live row with a target selector of an older release (one an older
+  build wrote after migration `0213`) is orphaned too, with a fix that says
+  to make a grant that names each target by its id
+  (`service_grants._grant_read`).
 
 Rules:
 
 - **Read-time check only.** `orphaned` is not a stored column. It is worked
   out on each read by `service_grants.classify_orphaned_grants` (one query for
-  live targets, plus one for old names only when something is orphaned).
+  live targets).
 - **Never auto-revoked.** MEHO does not revoke or change an orphaned grant.
   Cleanup stays an operator decision.
-- **Selector and targetless grants are never orphaned** — they do not point
-  at one target id. Revoked grants are not flagged either (they are already
+- **Targetless grants are never orphaned** — they do not point at a target
+  id. Revoked grants are not flagged either (they are already
   cleaned up).
 - **Surfaces.** REST returns the two fields on `ServiceGrantRead`. The CLI
   `grants list` adds an `ORPHANED` column and a count line; `grants show`
@@ -587,8 +567,8 @@ Rules:
   an `orphaned` status badge with the remediation under it.
 
 A named grant profile attached at target registration (so a grant set is
-applied again by name on a new registration) is **not built**. The selector
-grant already survives a new registration, so it covers the same need.
+applied again by name on a new registration) is **not built**. A target
+registered again needs a new grant that names its new id.
 
 ### Delete-shaped guardrail
 
@@ -647,11 +627,9 @@ so it is indistinguishable in the ledger from a human Approve — except
 grant <id>"`. It is written in its own committed transaction before the op
 runs (the synchronous-audit invariant), and a fail-open
 `approval.auto_approved` broadcast is published for parity with a human
-decision's `approval.approved`. A **selector** match (#3349) additionally
-carries `matched_by="selector"` and the selector predicate under
-`target_selector`, so the ledger shows the op ran on a runtime-created target
-the selector authorised (a concrete / targetless match records
-`matched_by="target"`).
+decision's `approval.approved`. The row names the target that matched: the
+row's `target_id` column and the payload's `target_id` (null for a call with
+no target), with `matched_by="target"`.
 
 The row also carries lineage ids (#3695): `request_id` (the same value the
 call's `DISPATCH` row carries), `agent_session_id` (agent-run or MCP
@@ -683,7 +661,7 @@ with a JSON list of entries. Each entry is exactly one of:
 | Entry | Meaning |
 |---|---|
 | `target_id` | reads on exactly that target |
-| `target_product` and/or `target_name_pattern` | a selector, the same shapes a standing grant uses: `product` exact, `name` an `fnmatch` glob. It is checked at call time, so a target registered after the scope was set can match. |
+| `target_product` and/or `target_name_pattern` | a selector: `product` exact, `name` an `fnmatch` glob. It is checked at call time, so a target registered after the scope was set can match. (A standing grant no longer takes a selector; the read scope still does.) |
 | `no_target: true` | `safe` calls that have no target may run |
 
 Setting the scope replaces the whole list. Clearing it deletes the row; the
@@ -833,7 +811,7 @@ approve the calls the grant covers gets 403 `approval_group_required`.
 |---|---|---|
 | `GET` | `/api/v1/service-principals/grants` | List (`principal_sub`, `include_revoked`, `include_expired` (default `true`), `limit`, `offset`). |
 | `GET` | `/api/v1/service-principals/grants/{id}` | Show one. 404 cross-tenant. |
-| `POST` | `/api/v1/service-principals/grants` | Create (the review; `reason` required). 422 on wildcard / delete-shaped / past expiry / duplicate / `target_id`+selector. |
+| `POST` | `/api/v1/service-principals/grants` | Create (the review; `reason` required). Body `target_ids`: one grant per target, all or none; the answer is the list. 422 on wildcard / delete-shaped / past expiry / duplicate / a target the tenant does not have / a target named twice / a removed selector field. |
 | `DELETE` | `/api/v1/service-principals/grants/{id}` | Revoke (soft-delete). Optional `reason` query parameter (1–2048 chars, same limit as create), stored as `revoked_reason` and on the audit row. 404 when absent / already revoked / cross-tenant. |
 
 **Passkey touch (#6220).** With `APPROVAL_PRESENCE_TOUCH=required`,
@@ -880,7 +858,7 @@ audit, and error rules as REST. There is no MCP tool for this plane.
 |---|---|---|
 | `meho service-principals grants list` | `GET /api/v1/service-principals/grants` | `--principal`, `--include-revoked`, `--include-expired`, `--limit`, `--offset`, `--json`. Shows only active grants unless you pass `--include-expired` (REST includes expired grants by default). |
 | `meho service-principals grants show <grant-id>` | `GET /api/v1/service-principals/grants/{id}` | `--json`. |
-| `meho service-principals grants create` | `POST /api/v1/service-principals/grants` | `--principal`, `--op-id`, `--connector-id`, `--reason` (all required); either `--target`, or `--target-product` and/or `--target-name-pattern`, or none (targetless); `--expires`; `--json`. A 422 from the server is shown as a one-line error. A grant on a multi-step operation (an op id with `.composite.`) is accepted; the CLI then prints a note that each write step needs its own grant and names the governed-subop route that lists them (with `--json` the note goes to stderr). Globs and delete-shaped op ids are still refused. |
+| `meho service-principals grants create` | `POST /api/v1/service-principals/grants` | `--principal`, `--op-id`, `--connector-id`, `--reason` (all required); `--target <uuid>` (repeatable or comma-separated; one grant per target; leave it out for an op that has no target); `--expires`; `--json`. A `--target` that is not a UUID is refused before the call. A 422 from the server is shown as a one-line error. A grant on a multi-step operation (an op id with `.composite.`) is accepted; the CLI then prints a note that each write step needs its own grant and names the governed-subop route that lists them (with `--json` the note goes to stderr). Globs and delete-shaped op ids are still refused. |
 | `meho service-principals grants revoke <grant-id>` | `DELETE /api/v1/service-principals/grants/{id}` | Asks before it revokes; `--confirm` skips the question. `--json`. |
 
 The read scope (#4992) has one `meho service-principals read-scope` verb
@@ -906,26 +884,29 @@ on one of these routers has no matching CLI verb in that reference.
   either kind through the session BFF. Service principals have no registry or
   stored display-name field, so their JWT `sub` is deliberately shown as the
   fail-open identity; concrete target UUIDs resolve to a tenant-local target
-  name when available, while selector and targetless grants remain explicit.
+  name when available, while targetless grants remain explicit. The issue
+  form takes a list of target UUIDs, one per line.
 - **No agent-path change** — `resolve_verdict` and the `AgentPermission`
   model are untouched; agents keep their own grant model.
 
 ## Dependencies
 
 - `db/models.py` — `ServicePrincipalGrant` ORM model (incl. the #3349
-  `target_product` / `target_name_pattern` selector columns + narrowed
-  targetless index).
+  `target_product` / `target_name_pattern` columns, no longer written, +
+  narrowed targetless index).
 - `alembic/versions/0078_create_service_principal_grant.py` — table +
   lookup index + two partial unique indexes.
 - `alembic/versions/0098_add_service_principal_grant_target_selector.py`
   (#3349) — selector columns + narrowed targetless partial unique index.
+- `alembic/versions/0213_end_target_selector_grants.py` (#3111) — ends every
+  live selector grant.
 - `operations/service_grants.py` — CRUD service + `find_live_grant`
-  (selector matching) + `null_target_only_park_hint` (#3349) +
+  (exact target match) + `null_target_only_park_hint` (#3349) +
   `classify_orphaned_grants` (#3430, read-time orphan flag) +
   `consult_and_record_grant` + delete-shaped classification
   (`delete_shaped_refusal_reason` public alias).
 - `operations/service_grant_schemas.py` — REST request / response shapes
-  (selector fields + mutual-exclusion validator).
+  (`target_ids` list, at most 50, no target twice).
 - `operations/governed_subops.py` (#3349) — connector-agnostic discovery
   registry + `build_governed_subops_response` + grantability classifier;
   `connectors/vmware_rest/composites/_register.py` populates it from the

@@ -616,7 +616,6 @@ async def test_service_grant_is_refused_by_the_destructive_level() -> None:
         principal_sub="svc-runner",
         op_id=_OP_ID,
         connector_id=_CONNECTOR_ID,
-        target_id=None,
         reason="unattended teardown",
         expires_at=None,
     )

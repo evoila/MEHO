@@ -478,18 +478,19 @@ async def test_a_grant_that_names_a_high_risk_target_is_refused(
     async with service_client() as client:
         ac, key = client
         headers = {"Authorization": f"Bearer {_token(key, 'personal_agent', 'Admin')}"}
+        # Each target of the list is checked by itself: the high-risk one refuses the list.
         refused = await ac.post(
-            path, json=_grant_body(target_id=str(stored_policy)), headers=headers
+            path, json=_grant_body(target_ids=[str(other), str(stored_policy)]), headers=headers
         )
         assert refused.status_code == 422, refused.text
         assert "destructive on this target" in refused.json()["detail"]
         unknown = await ac.post(
-            path, json=_grant_body(target_id=str(uuid.uuid4())), headers=headers
+            path, json=_grant_body(target_ids=[str(uuid.uuid4())]), headers=headers
         )
         assert unknown.status_code == 422, unknown.text
         assert "was not found in this tenant" in unknown.json()["detail"]
         # The control: the same grant for a target without the mark is made.
-        made = await ac.post(path, json=_grant_body(target_id=str(other)), headers=headers)
+        made = await ac.post(path, json=_grant_body(target_ids=[str(other)]), headers=headers)
         assert made.status_code == 201, made.text
     async with get_sessionmaker()() as session:
         grants = (await session.scalars(select(ServicePrincipalGrant))).all()

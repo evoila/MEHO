@@ -1381,10 +1381,10 @@ check_13() {
     if [[ -z "$sub" ]]; then
         check_fail "$line: not tried; the login of SERVICE_TOKEN could not be read at the start"
     else
+        # The grant names no target: a grant names targets only by id, and
+        # MEHO refuses a destructive operation by its own level.
         body="$(jq -nc --arg s "$sub" --arg c "$(op_part CPC_OP_DESTRUCTIVE 1)" --arg o "$(op_part CPC_OP_DESTRUCTIVE 2)" \
-            --arg t "$(op_part CPC_OP_DESTRUCTIVE 3)" \
-            '{principal_sub:$s, connector_id:$c, op_id:$o, reason:"custom-policy-check.sh check 13: MEHO must refuse this grant"}
-             + (if $t == "" then {} else {target_name_pattern:$t} end)')"
+            '{principal_sub:$s, connector_id:$c, op_id:$o, reason:"custom-policy-check.sh check 13: MEHO must refuse this grant"}')"
         since="$(now_iso)"
         with_request_id c13-grant
         # A stop from here on names the grant: GRANT_ASKED while its state is
@@ -1395,7 +1395,7 @@ check_13() {
         rest c13-grant POST /api/v1/service-principals/grants CPC_ADMIN_TOKEN "$body"
         REST_HEADER=""
         code="$REPLY_CODE"
-        grant="$(jq -r 'if type == "object" then (.id // "") else "" end' <<<"$REPLY_BODY" 2>/dev/null || true)"
+        grant="$(jq -r 'if type == "object" then (.grants[0].id? // "") else "" end' <<<"$REPLY_BODY" 2>/dev/null || true)"
         # MEHO's refusal of a destructive grant says that delete-shaped
         # operations are "never grantable", or that "a destructive call
         # always waits for a person". An operation id never holds these

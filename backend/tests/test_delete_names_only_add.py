@@ -187,7 +187,6 @@ async def test_grant_create_sees_the_delete_name() -> None:
         principal_sub=_SERVICE_SUB,
         op_id=_DELETE_OP,
         connector_id=_CONNECTOR,
-        target_id=None,
         reason="fixture: standing grant",
         expires_at=None,
     )

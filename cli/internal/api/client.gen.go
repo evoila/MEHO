@@ -3018,17 +3018,15 @@ type BodyCreateUiEventSourcesPost struct {
 
 // BodyCreateUiGrantsCreatePost defines model for Body__create_ui_grants_create_post.
 type BodyCreateUiGrantsCreatePost struct {
-	ConnectorId       *string `json:"connector_id,omitempty"`
-	ExpiresAt         *string `json:"expires_at"`
-	Kind              *string `json:"kind,omitempty"`
-	Op                *string `json:"op,omitempty"`
-	PrincipalSub      *string `json:"principal_sub,omitempty"`
-	Reason            *string `json:"reason"`
-	TargetId          *string `json:"target_id"`
-	TargetNamePattern *string `json:"target_name_pattern"`
-	TargetProduct     *string `json:"target_product"`
-	TargetScope       *string `json:"target_scope"`
-	Verdict           *string `json:"verdict,omitempty"`
+	ConnectorId  *string `json:"connector_id,omitempty"`
+	ExpiresAt    *string `json:"expires_at"`
+	Kind         *string `json:"kind,omitempty"`
+	Op           *string `json:"op,omitempty"`
+	PrincipalSub *string `json:"principal_sub,omitempty"`
+	Reason       *string `json:"reason"`
+	TargetIds    *string `json:"target_ids"`
+	TargetScope  *string `json:"target_scope"`
+	Verdict      *string `json:"verdict,omitempty"`
 }
 
 // BodyEditUiEventSourcesSlugEditPost defines model for Body__edit_ui_event_sources__slug__edit_post.
@@ -11982,24 +11980,14 @@ type SensorUpdateStatus string
 
 // ServiceGrantCreate Body for creating a standing scoped auto-approval grant.
 //
-// “extra="forbid"“ rejects unknown fields with 422. “op_id“ and
-// “connector_id“ name one exact operation on one exact connector, with
-// deliberately **no wildcards**. The target scope is one of three shapes:
-//
-//   - a concrete “target_id“ (the op on exactly that target),
-//   - a **selector** — “target_product“ and/or “target_name_pattern“
-//     (#3349) — matching any dispatch whose target fingerprint satisfies it
-//     (“product“ exact + “name“ “fnmatch“ glob), so an operator can
-//     authorise an op on targets that **do not yet exist** (a blueprint that
-//     registers its own appliances mid-run), or
-//   - neither — a targetless / tenant-wide op (“target_id IS NULL“ with no
-//     selector).
-//
-// A selector and a concrete “target_id“ are mutually exclusive: the
-// selector stands **in place of** a concrete target. The service layer
-// refuses delete-shaped ops regardless of the target scope (a grant is the
-// floor of what runs unattended, not a bypass of a modeled destructive
-// gate).
+// “extra="forbid"“ rejects unknown fields with 422, so the removed
+// “target_id“, “target_product“ and “target_name_pattern“ fields
+// are refused too. “op_id“ and “connector_id“ name one exact operation
+// on one exact connector, with deliberately **no wildcards**.
+// “target_ids“ is an explicit list of target ids. MEHO checks each
+// target by itself and stores one grant per target, so a call is covered
+// only on a target the list names. An empty list makes one grant for an
+// op that has no target; it never means "any target".
 type ServiceGrantCreate struct {
 	// ConnectorId Exact '<impl_id>-<version>' connector id, e.g. 'gh-rest-3'.
 	ConnectorId string `json:"connector_id"`
@@ -12016,17 +12004,11 @@ type ServiceGrantCreate struct {
 	// Reason Operator's upfront justification (creating the grant is the review).
 	Reason string `json:"reason"`
 
-	// TargetId Target UUID the grant is scoped to, or null for a targetless op or a selector grant. Mutually exclusive with target_product / target_name_pattern.
-	TargetId *openapi_types.UUID `json:"target_id"`
-
-	// TargetNamePattern Target selector (#3349): match any dispatch whose target name matches this fnmatch glob (e.g. 'esx-site*'). Requires target_id to be null. This glob is the explicit any-target request — it is never implied by a null target_id.
-	TargetNamePattern *string `json:"target_name_pattern"`
-
-	// TargetProduct Target selector (#3349): match any dispatch whose target product equals this exact value (e.g. 'gh'). Requires target_id to be null.
-	TargetProduct *string `json:"target_product"`
+	// TargetIds The ids of the targets the grant covers, each named on its own. MEHO stores one grant per target. An empty list makes one grant for an op that has no target; it never means any target.
+	TargetIds *[]openapi_types.UUID `json:"target_ids,omitempty"`
 }
 
-// ServiceGrantListResponse Response envelope for “GET /api/v1/service-principals/grants“.
+// ServiceGrantListResponse Response envelope for “GET“ and “POST /api/v1/service-principals/grants“.
 type ServiceGrantListResponse struct {
 	Grants []ServiceGrantRead `json:"grants"`
 }
@@ -12059,8 +12041,6 @@ type ServiceGrantRead struct {
 	RevokedBySub      *string             `json:"revoked_by_sub"`
 	RevokedReason     *string             `json:"revoked_reason"`
 	TargetId          *openapi_types.UUID `json:"target_id"`
-	TargetNamePattern *string             `json:"target_name_pattern"`
-	TargetProduct     *string             `json:"target_product"`
 	TenantId          openapi_types.UUID  `json:"tenant_id"`
 }
 
@@ -65307,7 +65287,7 @@ func (r ListGrantsApiV1ServicePrincipalsGrantsGetResponse) StatusCode() int {
 type CreateGrantApiV1ServicePrincipalsGrantsPostResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON201      *ServiceGrantRead
+	JSON201      *ServiceGrantListResponse
 	JSON422      *HTTPValidationError
 }
 
@@ -84868,7 +84848,7 @@ func ParseCreateGrantApiV1ServicePrincipalsGrantsPostResponse(rsp *http.Response
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest ServiceGrantRead
+		var dest ServiceGrantListResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

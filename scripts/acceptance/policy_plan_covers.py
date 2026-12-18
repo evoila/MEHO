@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from fnmatch import fnmatchcase
 from typing import Any
 from urllib.parse import urlencode
 
@@ -81,22 +80,11 @@ def _active(grant: Mapping[str, Any], now: datetime) -> bool:
 
 
 def _covers_target(grant: Mapping[str, Any], target: Mapping[str, Any] | None) -> bool:
-    """MEHO's target match: none for a call without a target; else the ID, then the selector."""
+    """MEHO's target match: the grant's target id is the call's target, or both have none."""
     target_id = grant.get("target_id")
-    product = grant.get("target_product")
-    pattern = grant.get("target_name_pattern")
     if target is None:
-        return target_id is None and product is None and pattern is None
-    if target_id is not None:
-        return bool(target_id == target.get("id"))
-    if product is None and pattern is None:
-        return False
-    name = target.get("name")
-    product_ok = product is None or product == target.get("product")
-    name_ok = pattern is None or (
-        isinstance(name, str) and isinstance(pattern, str) and fnmatchcase(name, pattern)
-    )
-    return product_ok and name_ok
+        return target_id is None
+    return target_id is not None and bool(target_id == target.get("id"))
 
 
 def grant_covers(

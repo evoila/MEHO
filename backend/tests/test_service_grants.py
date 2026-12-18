@@ -12,13 +12,12 @@ filtering (active-only vs full history).
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
-from fnmatch import fnmatchcase
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +34,7 @@ from meho_backplane.operations.service_grants import (
     null_target_only_park_hint,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000031a4")
 _OTHER_TENANT = uuid.UUID("00000000-0000-0000-0000-0000000031b5")
@@ -51,6 +51,13 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _whole_tenant_view() -> Iterator[None]:
+    """Grant create reads each named target; these tests call the service with no entrance."""
+    with bound_target_view(WHOLE_TENANT):
+        yield
 
 
 @pytest.fixture
@@ -73,7 +80,7 @@ def _payload(
         principal_sub=principal_sub,
         op_id=op_id,
         connector_id=connector_id,
-        target_id=target_id,
+        target_ids=[target_id] if target_id else [],
         reason=reason,
         expires_at=expires_at,
     )
@@ -83,7 +90,7 @@ def _payload(
 async def test_create_returns_row_with_scopes() -> None:
     """A well-formed grant is created and echoes its exact scopes."""
     svc = ServicePrincipalGrantService()
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload())
+    (entry,) = await svc.create(_TENANT_ID, _CREATOR, _payload())
     assert entry.principal_sub == _PRINCIPAL
     assert entry.op_id == "vmware.composite.vm.create"
     assert entry.connector_id == _CONNECTOR
@@ -128,7 +135,7 @@ async def test_create_refuses_wildcards(field: str, payload_kwargs: dict[str, st
 async def test_create_accepts_literal_query_string_op_id(op_id: str) -> None:
     """A literal ``?action=`` query string on an op_id is exact, not a glob."""
     svc = ServicePrincipalGrantService()
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op_id))
+    (entry,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op_id))
     assert entry.op_id == op_id
 
 
@@ -167,7 +174,7 @@ async def test_query_string_grant_round_trips_to_find_live_grant(
     """
     op_id = "POST:/vcenter/vm/{vm}/power?action=start"
     svc = ServicePrincipalGrantService()
-    created = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op_id))
+    (created,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op_id))
 
     matched = await find_live_grant(
         session,
@@ -240,7 +247,7 @@ async def test_create_refuses_vendor_delete_action_name(op_id: str) -> None:
 async def test_create_allows_names_that_only_look_like_a_delete(op_id: str) -> None:
     """The same lookalike pair the parser test uses stays grantable."""
     svc = ServicePrincipalGrantService()
-    row = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op_id))
+    (row,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op_id))
     assert row.op_id == op_id
 
 
@@ -382,7 +389,7 @@ async def test_create_does_not_read_a_destructive_tag(tenant_id: uuid.UUID) -> N
 
     svc = ServicePrincipalGrantService()
     payload = _payload(op_id="vault.sys.seal", connector_id="vault-1.x")
-    entry = await svc.create(tenant_id, _CREATOR, payload)
+    (entry,) = await svc.create(tenant_id, _CREATOR, payload)
     assert entry.op_id == "vault.sys.seal"
 
 
@@ -458,7 +465,7 @@ async def test_revoke_is_soft_delete_and_allows_regrant() -> None:
     """Revoke stamps ``revoked_at`` (retains the row) and frees the key for re-grant."""
     svc = ServicePrincipalGrantService()
     op = "vmware.composite.vm.deploy"
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op))
+    (entry,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op))
 
     assert await svc.revoke(_TENANT_ID, entry.id, "op-revoker") is True
     revoked = await svc.get(_TENANT_ID, entry.id)
@@ -472,7 +479,7 @@ async def test_revoke_is_soft_delete_and_allows_regrant() -> None:
     assert await svc.revoke(_TENANT_ID, entry.id, "op-revoker") is False
 
     # The scope is free again: a fresh grant for the same key is accepted.
-    again = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op))
+    (again,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id=op))
     assert again.id != entry.id
 
 
@@ -480,7 +487,7 @@ async def test_revoke_is_soft_delete_and_allows_regrant() -> None:
 async def test_revoke_stores_optional_reason() -> None:
     """A reason passed to revoke is stored as ``revoked_reason`` on the row (#3489)."""
     svc = ServicePrincipalGrantService()
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.update"))
+    (entry,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.update"))
 
     assert await svc.revoke(_TENANT_ID, entry.id, "op-revoker", reason="bot retired") is True
     revoked = await svc.get(_TENANT_ID, entry.id)
@@ -492,7 +499,7 @@ async def test_revoke_stores_optional_reason() -> None:
 async def test_revoke_absent_and_cross_tenant_returns_false() -> None:
     """Revoke of an absent / cross-tenant id returns False (no cross-tenant leak)."""
     svc = ServicePrincipalGrantService()
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.clone"))
+    (entry,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.clone"))
     assert await svc.revoke(_TENANT_ID, uuid.uuid4(), "x") is False
     assert await svc.revoke(_OTHER_TENANT, entry.id, "x") is False
 
@@ -500,7 +507,7 @@ async def test_revoke_absent_and_cross_tenant_returns_false() -> None:
 @pytest.mark.asyncio
 async def test_get_cross_tenant_returns_none() -> None:
     svc = ServicePrincipalGrantService()
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.host.list"))
+    (entry,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.host.list"))
     assert await svc.get(_OTHER_TENANT, entry.id) is None
 
 
@@ -508,8 +515,8 @@ async def test_get_cross_tenant_returns_none() -> None:
 async def test_list_excludes_revoked_by_default() -> None:
     """``list_`` hides revoked grants unless ``include_revoked=True``."""
     svc = ServicePrincipalGrantService()
-    live = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.snap.create"))
-    gone = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.snap.list"))
+    (live,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.snap.create"))
+    (gone,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.snap.list"))
     await svc.revoke(_TENANT_ID, gone.id, "op-revoker")
 
     active = await svc.list_(_TENANT_ID, principal_sub=_PRINCIPAL)
@@ -526,8 +533,8 @@ async def test_list_excludes_revoked_by_default() -> None:
 async def test_list_can_hide_expired_grants() -> None:
     """The explicit expiry filter keeps old REST list behavior by default."""
     svc = ServicePrincipalGrantService()
-    live = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.live"))
-    expired = await svc.create(
+    (live,) = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.live"))
+    (expired,) = await svc.create(
         _TENANT_ID,
         _CREATOR,
         _payload(
@@ -558,18 +565,17 @@ async def test_list_can_hide_expired_grants() -> None:
 # A grant that ended but was never revoked does not block a new one (#5424)
 # ---------------------------------------------------------------------------
 
-_SHAPES = ("targetless", "targeted", "selector")
+_SHAPES = ("targetless", "targeted")
 _SHAPE_TARGET = uuid.UUID("00000000-0000-0000-0000-000000005424")
 
 
 def _shape_payload(shape: str, op_id: str, expires_at: datetime | None) -> ServiceGrantCreate:
-    """One grant of each shape: no target, one target id, or a target selector."""
+    """One grant of each shape: no target, or one target id."""
     return ServiceGrantCreate(
         principal_sub=_PRINCIPAL,
         op_id=op_id,
         connector_id=_CONNECTOR,
-        target_id=_SHAPE_TARGET if shape == "targeted" else None,
-        target_name_pattern="<target-name>" if shape == "selector" else None,
+        target_ids=[_SHAPE_TARGET] if shape == "targeted" else [],
         reason="one-day test run",
         expires_at=expires_at,
     )
@@ -596,14 +602,15 @@ async def _replaced_at(grant_id: uuid.UUID) -> datetime | None:
 @pytest.mark.parametrize("shape", _SHAPES)
 async def test_ended_grant_does_not_block_a_new_grant_with_the_same_key(shape: str) -> None:
     """An ended, never revoked grant frees its key; the old row stays in the history."""
+    await _seed_target("shape-target", target_id=_SHAPE_TARGET)
     svc = ServicePrincipalGrantService()
     op_id = f"vmware.composite.vm.{shape}_ended"
-    ended = await svc.create(
+    (ended,) = await svc.create(
         _TENANT_ID, _CREATOR, _shape_payload(shape, op_id, datetime.now(UTC) + timedelta(days=1))
     )
     await _end_grant(ended.id)
 
-    again = await svc.create(
+    (again,) = await svc.create(
         _TENANT_ID, _CREATOR, _shape_payload(shape, op_id, datetime.now(UTC) + timedelta(days=1))
     )
     assert again.id != ended.id
@@ -629,9 +636,10 @@ async def test_ended_grant_does_not_block_a_new_grant_with_the_same_key(shape: s
 @pytest.mark.parametrize("shape", _SHAPES)
 async def test_grant_that_has_not_ended_still_blocks_a_second_one(shape: str) -> None:
     """A live grant with an expiry in the future still refuses a duplicate."""
+    await _seed_target("shape-target", target_id=_SHAPE_TARGET)
     svc = ServicePrincipalGrantService()
     op_id = f"vmware.composite.vm.{shape}_live"
-    live = await svc.create(
+    (live,) = await svc.create(
         _TENANT_ID, _CREATOR, _shape_payload(shape, op_id, datetime.now(UTC) + timedelta(hours=1))
     )
     with pytest.raises(GrantValidationError, match="already exists; revoke it first"):
@@ -641,40 +649,12 @@ async def test_grant_that_has_not_ended_still_blocks_a_second_one(shape: str) ->
 
 
 @pytest.mark.asyncio
-async def test_refused_selector_duplicate_keeps_the_ended_grant_unmarked() -> None:
-    """A refused create rolls back its mark: the ended selector row stays as it was.
-
-    No index guards selector grants, so an unmarked ended row can sit next to
-    a live one (for example rows from before the mark existed).
-    """
-    svc = ServicePrincipalGrantService()
-    op_id = "vmware.composite.vm.selector_both"
-    ended = await svc.create(
-        _TENANT_ID,
-        _CREATOR,
-        _shape_payload("selector", op_id, datetime.now(UTC) + timedelta(days=1)),
-    )
-    await _end_grant(ended.id)
-    await svc.create(_TENANT_ID, _CREATOR, _shape_payload("selector", op_id, None))
-    async with get_sessionmaker()() as db_session, db_session.begin():
-        await db_session.execute(
-            update(ServicePrincipalGrant)
-            .where(ServicePrincipalGrant.id == ended.id)
-            .values(replaced_at=None)
-        )
-
-    with pytest.raises(GrantValidationError, match="already exists"):
-        await svc.create(_TENANT_ID, _CREATOR, _shape_payload("selector", op_id, None))
-    assert await _replaced_at(ended.id) is None
-    assert await _grant_rows_for(op_id) == 2
-
-
-@pytest.mark.asyncio
 async def test_ended_grant_of_another_key_is_not_marked() -> None:
     """Only the ended grant with the exact same key is marked; others keep their state."""
+    await _seed_target("shape-target", target_id=_SHAPE_TARGET)
     svc = ServicePrincipalGrantService()
     op_id = "vmware.composite.vm.key_check"
-    other_principal = await svc.create(
+    (other_principal,) = await svc.create(
         _TENANT_ID,
         _CREATOR,
         _payload(
@@ -683,10 +663,10 @@ async def test_ended_grant_of_another_key_is_not_marked() -> None:
             expires_at=datetime.now(UTC) + timedelta(days=1),
         ),
     )
-    other_shape = await svc.create(
+    (other_shape,) = await svc.create(
         _TENANT_ID,
         _CREATOR,
-        _shape_payload("selector", op_id, datetime.now(UTC) + timedelta(days=1)),
+        _shape_payload("targeted", op_id, datetime.now(UTC) + timedelta(days=1)),
     )
     await _end_grant(other_principal.id)
     await _end_grant(other_shape.id)
@@ -697,205 +677,211 @@ async def test_ended_grant_of_another_key_is_not_marked() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Target selectors (#3349)
+# Explicit target lists (#3111)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_create_selector_grant_round_trips() -> None:
-    """A selector grant is created and echoes its selector fields."""
-    svc = ServicePrincipalGrantService()
-    entry = await svc.create(
-        _TENANT_ID,
-        _CREATOR,
-        ServiceGrantCreate(
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_product="vmware",
-            target_name_pattern="esx-host*",
-            reason="authorise runtime-created ESXi appliances",
-        ),
-    )
-    assert entry.target_id is None
-    assert entry.target_product == "vmware"
-    assert entry.target_name_pattern == "esx-host*"
-
-
-def test_create_rejects_target_id_with_selector() -> None:
-    """target_id and a selector are mutually exclusive at the schema boundary."""
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        ServiceGrantCreate(
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_id=uuid.uuid4(),
-            target_product="vmware",
-            reason="contradiction",
+async def _seed_target(
+    name: str,
+    *,
+    deleted: bool = False,
+    tenant_id: uuid.UUID = _TENANT_ID,
+    target_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    target_id = target_id or uuid.uuid4()
+    async with get_sessionmaker()() as s, s.begin():
+        s.add(
+            Target(
+                id=target_id,
+                tenant_id=tenant_id,
+                name=name,
+                aliases=[],
+                product="vmware",
+                host=f"{name}.test",
+                port=443,
+                deleted_at=datetime.now(UTC) if deleted else None,
+            )
         )
+    return target_id
 
 
-@pytest.mark.asyncio
-async def test_create_refuses_duplicate_active_selector() -> None:
-    """A second live selector with the identical (product, pattern) is refused."""
-    svc = ServicePrincipalGrantService()
-    payload = ServiceGrantCreate(
+def _list_payload(
+    *target_ids: uuid.UUID, op_id: str = "vmware.composite.vm.create"
+) -> ServiceGrantCreate:
+    return ServiceGrantCreate(
         principal_sub=_PRINCIPAL,
-        op_id="vmware.composite.vm.create",
+        op_id=op_id,
         connector_id=_CONNECTOR,
-        target_product="vmware",
-        target_name_pattern="esx-host*",
-        reason="first",
+        target_ids=list(target_ids),
+        reason="build on two named hosts",
     )
-    await svc.create(_TENANT_ID, _CREATOR, payload)
-    with pytest.raises(GrantValidationError, match="selector grant"):
-        await svc.create(_TENANT_ID, _CREATOR, payload)
 
 
-@pytest.mark.asyncio
-async def test_create_selector_and_pure_targetless_coexist() -> None:
-    """A selector grant and a pure targetless grant share the same key without collision."""
-    svc = ServicePrincipalGrantService()
-    await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.create"))
-    # Same (principal, op, connector) but a selector — the narrowed targetless
-    # unique index must not treat these as duplicates.
-    entry = await svc.create(
-        _TENANT_ID,
-        _CREATOR,
-        ServiceGrantCreate(
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_product="vmware",
-            reason="selector alongside targetless",
-        ),
-    )
-    assert entry.target_product == "vmware"
-
-
-@pytest.mark.asyncio
-async def test_selector_grant_matches_target_fingerprint(session: AsyncSession) -> None:
-    """A selector grant matches a target-scoped dispatch whose fingerprint fits.
-
-    The core #3349 win: the target need not have existed at grant-create time.
-    """
-    svc = ServicePrincipalGrantService()
-    created = await svc.create(
-        _TENANT_ID,
-        _CREATOR,
-        ServiceGrantCreate(
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_product="vmware",
-            target_name_pattern="esx-host*",
-            reason="runtime-created appliances",
-        ),
-    )
-    fresh_target_id = uuid.uuid4()  # a target that did not exist at create time
-
-    matched = await find_live_grant(
+async def _match(
+    session: AsyncSession, target_id: uuid.UUID | None
+) -> ServicePrincipalGrant | None:
+    return await find_live_grant(
         session,
         tenant_id=_TENANT_ID,
         principal_sub=_PRINCIPAL,
         op_id="vmware.composite.vm.create",
         connector_id=_CONNECTOR,
-        target_id=fresh_target_id,
-        target_product="vmware",
-        target_name="esx-host19",
+        target_id=target_id,
     )
-    assert matched is not None
-    assert matched.id == created.id
-
-    # Product mismatch -> no match.
-    assert (
-        await find_live_grant(
-            session,
-            tenant_id=_TENANT_ID,
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_id=fresh_target_id,
-            target_product="k8s",
-            target_name="esx-host19",
-        )
-    ) is None
-
-    # Name-glob mismatch -> no match.
-    assert (
-        await find_live_grant(
-            session,
-            tenant_id=_TENANT_ID,
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_id=fresh_target_id,
-            target_product="vmware",
-            target_name="mgmt-dc01",
-        )
-    ) is None
 
 
 @pytest.mark.asyncio
-async def test_selector_grant_does_not_match_targetless_dispatch(session: AsyncSession) -> None:
-    """A selector needs a target fingerprint; it never covers a targetless dispatch."""
+async def test_a_grant_with_two_targets_covers_each_and_a_third_waits(
+    session: AsyncSession,
+) -> None:
+    """One grant per named target: a call on each is covered, a call on a third is not."""
+    first = await _seed_target("esx-01")
+    second = await _seed_target("esx-02")
+    third = await _seed_target("esx-03")
     svc = ServicePrincipalGrantService()
-    await svc.create(
-        _TENANT_ID,
-        _CREATOR,
-        ServiceGrantCreate(
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_product="vmware",
-            reason="selector only",
-        ),
-    )
-    assert (
-        await find_live_grant(
-            session,
-            tenant_id=_TENANT_ID,
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_id=None,
-        )
-    ) is None
+
+    created = await svc.create(_TENANT_ID, _CREATOR, _list_payload(first, second))
+
+    assert [entry.target_id for entry in created] == [first, second]
+    assert len({entry.id for entry in created}) == 2
+    for target_id, entry in ((first, created[0]), (second, created[1])):
+        matched = await _match(session, target_id)
+        assert matched is not None
+        assert matched.id == entry.id
+        assert matched.target_id == target_id
+    assert await _match(session, third) is None
+    assert await _match(session, None) is None
 
 
 @pytest.mark.asyncio
-async def test_concrete_target_grant_wins_over_selector(session: AsyncSession) -> None:
-    """A concrete-target grant is preferred over a matching selector."""
+@pytest.mark.parametrize("where", ["other_tenant", "deleted", "unknown"])
+async def test_a_target_not_in_the_tenant_refuses_the_whole_list(where: str) -> None:
+    """A target of another tenant, a deleted target or an unknown id: no grant is made."""
+    own = await _seed_target("esx-01")
+    if where == "other_tenant":
+        bad = await _seed_target("esx-01", tenant_id=_OTHER_TENANT)
+    elif where == "deleted":
+        bad = await _seed_target("esx-gone", deleted=True)
+    else:
+        bad = uuid.uuid4()
     svc = ServicePrincipalGrantService()
-    concrete_id = uuid.uuid4()
-    concrete = await svc.create(
-        _TENANT_ID,
-        _CREATOR,
-        _payload(op_id="vmware.composite.vm.create", target_id=concrete_id),
-    )
-    await svc.create(
-        _TENANT_ID,
-        _CREATOR,
-        ServiceGrantCreate(
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_product="vmware",
-            reason="broad selector",
-        ),
-    )
-    matched = await find_live_grant(
-        session,
-        tenant_id=_TENANT_ID,
-        principal_sub=_PRINCIPAL,
-        op_id="vmware.composite.vm.create",
-        connector_id=_CONNECTOR,
-        target_id=concrete_id,
-        target_product="vmware",
-        target_name="esx-host19",
-    )
-    assert matched is not None
-    assert matched.id == concrete.id
+
+    with pytest.raises(GrantValidationError, match=f"target {bad} was not found in this tenant"):
+        await svc.create(_TENANT_ID, _CREATOR, _list_payload(own, bad))
+
+    assert await svc.list_(_TENANT_ID, include_revoked=True) == []
+    assert await svc.list_(_OTHER_TENANT, include_revoked=True) == []
+
+
+@pytest.mark.asyncio
+async def test_one_target_with_a_live_grant_refuses_the_whole_list() -> None:
+    """A duplicate on one target rolls back the rows of the other targets."""
+    first = await _seed_target("esx-01")
+    second = await _seed_target("esx-02")
+    svc = ServicePrincipalGrantService()
+    (existing,) = await svc.create(_TENANT_ID, _CREATOR, _list_payload(first))
+
+    with pytest.raises(GrantValidationError, match=f"target {first} already exists"):
+        await svc.create(_TENANT_ID, _CREATOR, _list_payload(second, first))
+
+    assert [entry.id for entry in await svc.list_(_TENANT_ID)] == [existing.id]
+
+
+@pytest.mark.asyncio
+async def test_a_grant_for_another_tenant_covers_no_call_in_this_tenant(
+    session: AsyncSession,
+) -> None:
+    """The same target id and key in a second tenant does not cover a call here."""
+    other_target = await _seed_target("esx-01", tenant_id=_OTHER_TENANT)
+    svc = ServicePrincipalGrantService()
+    await svc.create(_OTHER_TENANT, _CREATOR, _list_payload(other_target))
+
+    assert await _match(session, other_target) is None
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"target_product": "vmware"},
+        {"target_name_pattern": "esx-*"},
+        {"target_id": str(uuid.uuid4())},
+        {"target_ids": ["*"]},
+        {"target_ids": ["esx-*"]},
+        {"target_ids": [""]},
+        {"target_ids": "esx-01"},
+        {"target_ids": None},
+        {"target_ids": [str(uuid.UUID(int=n)) for n in range(51)]},
+    ],
+)
+def test_the_body_refuses_a_target_pattern_or_a_bad_list(fields: dict[str, object]) -> None:
+    """No wildcard, no pattern, no product, no old single field, no list longer than 50."""
+    with pytest.raises(ValidationError):
+        ServiceGrantCreate.model_validate(
+            {
+                "principal_sub": _PRINCIPAL,
+                "op_id": "vmware.composite.vm.create",
+                "connector_id": _CONNECTOR,
+                "reason": "x",
+                **fields,
+            }
+        )
+
+
+def test_the_body_refuses_a_target_named_twice() -> None:
+    target = str(uuid.uuid4())
+    with pytest.raises(ValidationError, match="more than once"):
+        ServiceGrantCreate.model_validate(
+            {
+                "principal_sub": _PRINCIPAL,
+                "op_id": "vmware.composite.vm.create",
+                "connector_id": _CONNECTOR,
+                "reason": "x",
+                "target_ids": [target, target.upper()],
+            }
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {"target_product": "vmware"},
+        {"target_name_pattern": "esx-*"},
+        {"target_product": "vmware", "target_name_pattern": "*"},
+    ],
+)
+async def test_a_selector_row_of_an_older_release_covers_nothing(
+    session: AsyncSession, selector: dict[str, str]
+) -> None:
+    """A live row with a product or a name pattern matches no call, with or without a target."""
+    target = await _seed_target("esx-01")
+    async with get_sessionmaker()() as s, s.begin():
+        s.add(
+            ServicePrincipalGrant(
+                tenant_id=_TENANT_ID,
+                principal_sub=_PRINCIPAL,
+                op_id="vmware.composite.vm.create",
+                connector_id=_CONNECTOR,
+                target_id=None,
+                reason="old selector grant",
+                created_by_sub=_CREATOR,
+                **selector,
+            )
+        )
+
+    assert await _match(session, target) is None
+    assert await _match(session, None) is None
+
+    # The grant list marks it: it covers nothing, and the fix names target ids.
+    svc = ServicePrincipalGrantService()
+    (listed,) = await svc.list_(_TENANT_ID)
+    assert listed.orphaned is True
+    assert listed.orphan_remediation is not None
+    assert "covers nothing" in listed.orphan_remediation
+    assert "names each target by its id" in listed.orphan_remediation
+    shown = await svc.get(_TENANT_ID, listed.id)
+    assert shown is not None
+    assert shown.orphaned is True
 
 
 @pytest.mark.asyncio
@@ -916,6 +902,8 @@ async def test_null_target_only_park_hint_fires_for_target_scoped_dispatch(
     )
     assert hint is not None
     assert "standing grant with no target" in hint
+    assert "Make a grant that names this target" in hint
+    assert "pattern" not in hint
 
     # A targetless dispatch has no mismatch to name.
     assert (
@@ -935,24 +923,6 @@ async def test_null_target_only_park_hint_fires_for_target_scoped_dispatch(
 # ---------------------------------------------------------------------------
 
 
-async def _seed_target(name: str, *, deleted: bool = False) -> uuid.UUID:
-    target_id = uuid.uuid4()
-    async with get_sessionmaker()() as s, s.begin():
-        s.add(
-            Target(
-                id=target_id,
-                tenant_id=_TENANT_ID,
-                name=name,
-                aliases=[],
-                product="vmware",
-                host=f"{name}.test",
-                port=443,
-                deleted_at=datetime.now(UTC) if deleted else None,
-            )
-        )
-    return target_id
-
-
 async def _soft_delete_target(target_id: uuid.UUID) -> None:
     async with get_sessionmaker()() as s, s.begin():
         await s.execute(
@@ -964,39 +934,32 @@ async def _soft_delete_target(target_id: uuid.UUID) -> None:
 async def test_grant_on_re_registered_target_is_orphaned_with_remediation() -> None:
     """Delete + register again under a new id: the old grant reads as orphaned.
 
-    The live-target grant and a selector grant on the same op are not flagged.
-    The orphaned grant is not revoked (read-time classification only).
+    The live-target grant and a targetless grant are not flagged. The
+    orphaned grant is not revoked (read-time classification only).
     """
     svc = ServicePrincipalGrantService()
     old_id = await _seed_target("sddc-mgr")
-    orphan = await svc.create(_TENANT_ID, _CREATOR, _payload(target_id=old_id))
+    other_id = await _seed_target("sddc-mgr-2")
+    orphan, kept = await svc.create(_TENANT_ID, _CREATOR, _list_payload(old_id, other_id))
     assert orphan.orphaned is False
 
     # Tear down and rebuild: the old row is soft-deleted, the new row gets a new id.
     await _soft_delete_target(old_id)
     new_id = await _seed_target("sddc-mgr")
-    live = await svc.create(_TENANT_ID, _CREATOR, _payload(target_id=new_id))
-    selector = await svc.create(
-        _TENANT_ID,
-        _CREATOR,
-        ServiceGrantCreate(
-            principal_sub=_PRINCIPAL,
-            op_id="vmware.composite.vm.create",
-            connector_id=_CONNECTOR,
-            target_name_pattern="sddc-mgr",
-            reason="survives a new registration",
-        ),
+    (live,) = await svc.create(_TENANT_ID, _CREATOR, _payload(target_id=new_id))
+    (targetless,) = await svc.create(
+        _TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.power")
     )
-    targetless = await svc.create(_TENANT_ID, _CREATOR, _payload(op_id="vmware.composite.vm.power"))
 
     listed = {g.id: g for g in await svc.list_(_TENANT_ID)}
     assert listed[orphan.id].orphaned is True
     remediation = listed[orphan.id].orphan_remediation
     assert remediation is not None
     assert str(old_id) in remediation
-    assert "target_name_pattern='sddc-mgr'" in remediation
+    assert "names the target's new id" in remediation
     assert "revoke" in remediation
-    for ok in (live, selector, targetless):
+    assert "pattern" not in remediation
+    for ok in (kept, live, targetless):
         assert listed[ok.id].orphaned is False
         assert listed[ok.id].orphan_remediation is None
 
@@ -1008,53 +971,15 @@ async def test_grant_on_re_registered_target_is_orphaned_with_remediation() -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("old_name", "lookalike", "expected_pattern"),
-    [
-        ("example[1]", "example1", "example[[]1]"),
-        ("ex*ample", "example", "ex[*]ample"),
-        ("ex?ample", "exXample", "ex[?]ample"),
-    ],
-)
-async def test_orphan_remediation_escapes_glob_characters_in_old_name(
-    old_name: str, lookalike: str, expected_pattern: str
-) -> None:
-    """The suggested selector matches the old name literally, not a look-alike.
-
-    ``target_name_pattern`` is an fnmatch glob. A raw ``example[1]`` would
-    match ``example1`` and miss ``example[1]`` itself.
-    """
-    svc = ServicePrincipalGrantService()
-    old_id = await _seed_target(old_name, deleted=True)
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload(target_id=old_id))
-    assert entry.orphaned is True
-    remediation = entry.orphan_remediation
-    assert remediation is not None
-    assert f"target_name_pattern={expected_pattern!r}" in remediation
-
-    pattern = re.search(r"target_name_pattern='([^']*)'", remediation)
-    assert pattern is not None
-    assert fnmatchcase(old_name, pattern.group(1))
-    assert not fnmatchcase(lookalike, pattern.group(1))
-
-
-@pytest.mark.asyncio
-async def test_grant_on_unknown_target_id_is_orphaned_without_old_name() -> None:
-    """A target id with no row at all (or in another tenant) is orphaned too."""
-    svc = ServicePrincipalGrantService()
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload(target_id=uuid.uuid4()))
-    assert entry.orphaned is True
-    assert entry.orphan_remediation is not None
-    assert "target_name_pattern or target_product" in entry.orphan_remediation
-
-
-@pytest.mark.asyncio
 async def test_revoked_grant_on_deleted_target_is_not_flagged() -> None:
     """A revoked grant is already cleaned up, so it is not called orphaned."""
     svc = ServicePrincipalGrantService()
-    target_id = await _seed_target("gone", deleted=True)
-    entry = await svc.create(_TENANT_ID, _CREATOR, _payload(target_id=target_id))
-    assert entry.orphaned is True
+    target_id = await _seed_target("gone")
+    (entry,) = await svc.create(_TENANT_ID, _CREATOR, _payload(target_id=target_id))
+    await _soft_delete_target(target_id)
+    shown = await svc.get(_TENANT_ID, entry.id)
+    assert shown is not None
+    assert shown.orphaned is True
     assert await svc.revoke(_TENANT_ID, entry.id, _CREATOR)
 
     history = {g.id: g for g in await svc.list_(_TENANT_ID, include_revoked=True)}

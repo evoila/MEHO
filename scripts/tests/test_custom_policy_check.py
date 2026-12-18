@@ -905,7 +905,7 @@ class Check13Test(DryRunTestCase):
         )
 
     def test_a_grant_that_meho_made_fails_and_is_revoked_at_once(self) -> None:
-        self.answers["c13-grant"] = {"code": 201, "body": {"id": "grant-1"}}
+        self.answers["c13-grant"] = {"code": 201, "body": {"grants": [{"id": "grant-1"}]}}
         self.answers["c13-grant-revoke"] = {"code": 204, "body": None}
         result = self.run_script()
         self.assert_one_fail(result, self.GRANT, "HTTP 201", "expected HTTP 422")
@@ -914,7 +914,7 @@ class Check13Test(DryRunTestCase):
 
     def test_a_grant_that_cannot_be_revoked_is_named_and_stops_the_call(self) -> None:
         for body, revoke, shown in (
-            ({"id": "grant-1"}, {"code": 500, "body": None}, "grant-1"),
+            ({"grants": [{"id": "grant-1"}]}, {"code": 500, "body": None}, "grant-1"),
             ({}, {"code": 204, "body": None}, "with no id"),
         ):
             with self.subTest(body=body):
@@ -935,7 +935,7 @@ class Check13Test(DryRunTestCase):
                 )
 
     def test_after_a_grant_that_is_not_revoked_no_later_destructive_call_is_sent(self) -> None:
-        self.answers["c13-grant"] = {"code": 201, "body": {"id": "grant-1"}}
+        self.answers["c13-grant"] = {"code": 201, "body": {"grants": [{"id": "grant-1"}]}}
         self.answers["c13-grant-revoke"] = {"code": 500, "body": None}
         result = self.run_script()
         skips = self.skips(result)
@@ -982,9 +982,8 @@ class Check13Test(DryRunTestCase):
     def test_a_refusal_for_another_reason_is_not_the_refusal_of_the_grant(self) -> None:
         shape = [{"loc": ["body", "reason"], "msg": "Field required"}]
         exists = (
-            "an active selector grant for principal 'service-1' on op 'k8s.namespace.delete' / "
-            "connector 'k8s' / target_product=None / target_name_pattern='web-a' already exists; "
-            "revoke it first"
+            "an active grant for principal 'service-1' on op 'k8s.namespace.delete' / "
+            "connector 'k8s' / target None already exists; revoke it first"
         )
         for code, detail in (
             (403, "x"),

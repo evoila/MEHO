@@ -77,7 +77,6 @@ async def test_no_new_grant_and_no_run_approval_for_secret_move(embedding: Async
                 principal_sub=_SERVICE_SUB,
                 op_id=_OP,
                 connector_id=_CONNECTOR,
-                target_id=None,
                 reason="fixture: try to grant secret.move",
                 expires_at=None,
             ),

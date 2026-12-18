@@ -6554,19 +6554,13 @@ class _StandingGrantColumns:
     # (same shape as ApprovalRequest.connector_id).
     connector_id: Mapped[str] = mapped_column(Text, nullable=False)
     # NULL keys a targetless / tenant-wide op; a UUID keys exactly one
-    # target. Matched exactly at dispatch (no any-target wildcard).
+    # target. Matched exactly at dispatch (no any-target wildcard). A create
+    # request names a list of targets and gets one row per target.
     target_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
-    # Target *selector* (#3349), an alternative to a concrete ``target_id``:
-    # a grant with a selector matches any dispatch whose target fingerprint
-    # satisfies it, so an operator can authorise an op on targets that do
-    # not yet exist (a blueprint that registers its own appliances mid-run).
-    # ``target_product`` matches the target's ``product`` exactly;
-    # ``target_name_pattern`` is an ``fnmatch`` glob over the target ``name``.
-    # A selector grant keys ``target_id IS NULL`` with at least one of these
-    # non-NULL; a pure targetless grant keys all three NULL. The wildcard is
-    # requested explicitly here (never implied by a NULL ``target_id``), and
-    # matching is still exact on ``(tenant, principal_sub, op_id,
-    # connector_id)`` — deny-by-default is preserved.
+    # The target selector of an older release (#3349): a product and a name
+    # pattern. MEHO no longer writes these columns, and a row with one of
+    # them set matches no call; migration ``0213`` ended every live one.
+    # The columns stay, because a database step only adds.
     target_product: Mapped[str | None] = mapped_column(Text, nullable=True)
     target_name_pattern: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Operator's upfront justification (the review flow requires it).

@@ -3376,7 +3376,6 @@ class CoverTest(unittest.TestCase):
             {"revoked_at": "2026-01-01T00:00:00+00:00"},
             {"connector_id": "other-1.0"},
             {"target_id": None},
-            {"target_id": None, "target_product": "other"},
         ):
             with self.subTest(fields=fields):
                 self.install.grants = [grant(**fields)]
@@ -3395,14 +3394,15 @@ class CoverTest(unittest.TestCase):
             self.assertIn("(0 grants read)", line["note"])
         self.assertEqual(self.install.grant_reads[-1]["principal_sub"], ["service"])
 
-    def test_a_selector_grant_that_fits_the_target_counts(self) -> None:
+    def test_a_grant_row_of_an_older_release_with_a_selector_does_not_count(self) -> None:
+        """MEHO matches no call with a target product or name pattern, so neither does the read."""
         self.install.grants = [
             grant(target_id=None, target_product="demo", target_name_pattern="demo-*")
         ]
         code, text, _, lines = self.run_runner(edit=with_covers)
         self.assertEqual(code, 0, text)
         results = {x["result"] for x in self.cover_lines(lines, "standing_grant")}
-        self.assertEqual(results, {"pass"})
+        self.assertEqual(results, {"not covered"})
 
     def test_the_grants_read_follows_every_page(self) -> None:
         self.install.grants = [grant(op_id=f"demo.other.{n}") for n in range(150)] + [grant()]
