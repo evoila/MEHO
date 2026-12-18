@@ -72,6 +72,9 @@ class Check:
     form: dict[str, str] | None = None
     #: A text that only the page of an Admin holds.
     shows: str = ""
+    #: The ``detail`` of the ``403`` of a machine login, when the page is for
+    #: people only; ``None`` when a machine login gets the role answer.
+    machine: str | None = None
 
     def ask(self, login: Console) -> Any:
         """The answer of *login*. ``{sub}`` in a form value is the login's own name."""
@@ -96,7 +99,12 @@ CHECKS: Final[tuple[Check, ...]] = (
     _admin_only("1-connector-ingest", "/ui/connectors/registry/ingest", _TARGET_WRITE),
     _admin_only("1-policy-overrides", "/ui/connectors/overrides", _TARGET_WRITE),
     _admin_only("1-scheduler-create", "/ui/scheduler/create", _TARGET_WRITE),
-    _admin_only("1-convention-create", "/ui/conventions/create", _TARGET_WRITE),
+    _admin_only(
+        "1-convention-create",
+        "/ui/conventions/create",
+        _TARGET_WRITE,
+        machine="human_principal_required",
+    ),
     Check(
         "1-policy",
         "/ui/policy",
@@ -104,7 +112,12 @@ CHECKS: Final[tuple[Check, ...]] = (
         _NO_READER_PAGE,
         "The policy page needs the tenant_admin role.",
     ),
-    _admin_only("1-event-source-new", "/ui/event-sources/new", _TARGET_WRITE),
+    _admin_only(
+        "1-event-source-new",
+        "/ui/event-sources/new",
+        _TARGET_WRITE,
+        machine="human_principal_required",
+    ),
     _admin_only("1-broadcast-overrides", "/ui/broadcast/overrides", _HTML),
     _admin_only(
         "1-scheduler-validate-cron",
@@ -320,6 +333,9 @@ def test_a_machine_login_with_the_platform_admin_claim_keeps_its_own_role(
 ) -> None:
     got = check.ask(Console(group, platform_admin=True, column=column))
 
+    if check.machine is not None:
+        _refused(got, check.machine, check)
+        return
     _answered_as(got, group, check)
 
 

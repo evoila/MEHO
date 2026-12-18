@@ -52,9 +52,11 @@ each write handler binds the same ``audit_op_id`` / ``audit_op_class`` /
 RBAC + CSRF
 -----------
 
-Write = TENANT_ADMIN. Every write handler resolves the operator through
-:func:`~meho_backplane.ui.routes.connectors.operator.resolve_operator_or_403`
-(403 on a non-admin) -- the connectors surface is the authoritative
+Write = a person with TENANT_ADMIN. Every write handler resolves the
+operator through
+:func:`~meho_backplane.ui.routes.conventions.operator.resolve_write_context`
+(403 ``human_principal_required`` on a machine login, 403 on a non-admin
+person) -- the connectors surface is the authoritative
 precedent for these BFF write helpers. The CSRF double-submit pair is
 enforced by the chassis :class:`~meho_backplane.ui.csrf.CSRFMiddleware`
 on every ``/ui/*`` mutating verb; each modal render mints a fresh token

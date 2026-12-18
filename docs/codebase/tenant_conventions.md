@@ -164,9 +164,11 @@ shipped the schema; T3-T5 layer CLI / preamble / seed on top.
    the convention row from `tenant_conventions`. The history row has
    `change_kind=deleted`.
 
-   POST, PATCH and DELETE also need a person: a service login with
-   `tenant_admin` gets 403 `human_principal_required`
-   before any lookup or body check. Reads stay open to machine logins.
+   POST, PATCH and DELETE also need a person: a service or agent
+   login gets 403 `human_principal_required` before any lookup or body
+   check (a runner is stopped earlier with `runner_scope_violation`).
+   The console write pages refuse all three through
+   `resolve_write_context`. Reads stay open to machine logins.
 
 4. **GET /api/v1/conventions** (T2) -- list all conventions for the
    operator's tenant. Filters by `tenant_id` (resolved from the JWT

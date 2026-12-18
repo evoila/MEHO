@@ -99,6 +99,7 @@ RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
         "meho_backplane.ui.routes.connectors.high_risk:_admin_or_platform_admin",
         "meho_backplane.ui.routes.connectors.operator:resolve_human_admin_or_403",
         "meho_backplane.ui.routes.connectors.operator:resolve_operator_or_403",
+        "meho_backplane.ui.routes.connectors.operator:resolve_person_admin_or_403",
         "meho_backplane.ui.routes.conventions.operator:resolve_read_context",
         "meho_backplane.ui.routes.conventions.operator:resolve_write_context",
         "meho_backplane.ui.routes.grants:_admin",
@@ -194,8 +195,6 @@ RIGHTS_IN_HANDLER: Final[frozenset[str]] = frozenset(
         "POST /ui/account/tools/sign-out",
         # The handler asks for the operator or tenant admin role.
         "GET /ui/broadcast/overrides",
-        "POST /ui/broadcast/overrides",
-        "DELETE /ui/broadcast/overrides/{override_id}",
         "GET /ui/memory/tags",
         "POST /ui/memory/preview",
         "GET /ui/memory",
@@ -214,11 +213,6 @@ RIGHTS_IN_HANDLER: Final[frozenset[str]] = frozenset(
         "GET /ui/connectors/registry/{connector_id}/review/waiting-groups",
         "GET /ui/connectors/registry/{connector_id}/review/ungrouped",
         "POST /ui/connectors/registry/{connector_id}/review/confirm-groups",
-        "GET /ui/event-sources/new",
-        "POST /ui/event-sources",
-        "GET /ui/event-sources/{slug}/edit",
-        "POST /ui/event-sources/{slug}/edit",
-        "POST /ui/event-sources/{slug}/delete",
         "GET /ui/audit/sessions/{session_id}/replay",
         "GET /ui/settings",
         # Pages and counts the handler cuts to what the caller may see.

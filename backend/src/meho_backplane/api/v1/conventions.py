@@ -79,6 +79,7 @@ from meho_backplane.conventions.service import (
 )
 from meho_backplane.db.engine import get_session
 from meho_backplane.mcp.server import RESOURCES_SUBSCRIBE_ENABLED
+from meho_backplane.middleware import verify_jwt_and_bind
 
 __all__ = ["router"]
 
@@ -91,7 +92,8 @@ router = APIRouter(prefix="/api/v1/conventions", tags=["conventions"])
 #: :mod:`~meho_backplane.api.v1.memory` and
 #: :mod:`~meho_backplane.api.v1.broadcast_overrides`.
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
-_require_tenant_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+_require_jwt = Depends(verify_jwt_and_bind)
+_check_tenant_admin = require_role(TenantRole.TENANT_ADMIN)
 
 #: The 403 text a machine login gets on a convention write.
 MACHINE_CONVENTION_WRITE_REMEDIATION: Final[str] = (
@@ -102,15 +104,16 @@ MACHINE_CONVENTION_WRITE_REMEDIATION: Final[str] = (
 )
 
 
-def _require_admin_person(operator: Operator = _require_tenant_admin) -> Operator:
-    """The gate of ``POST``, ``PATCH`` and ``DELETE``: ``tenant_admin``, then a person.
+def _require_admin_person(operator: Operator = _require_jwt) -> Operator:
+    """The gate of ``POST``, ``PATCH`` and ``DELETE``: a person, then ``tenant_admin``.
 
-    The role check runs first, so a login with a lower role gets
-    ``insufficient_role``. A machine login with ``tenant_admin`` then gets
-    403 ``human_principal_required``.
+    The person check runs first, so every machine login (agent, service or
+    runner) gets 403 ``human_principal_required``, also an agent, whose
+    role MEHO caps below ``tenant_admin``. A person with a lower role then
+    gets ``insufficient_role``.
     """
     ensure_human_principal(operator, remediation=MACHINE_CONVENTION_WRITE_REMEDIATION)
-    return operator
+    return _check_tenant_admin(operator)
 
 
 _require_admin_person_dep = Depends(_require_admin_person)

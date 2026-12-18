@@ -3,16 +3,19 @@
 
 """Convention, event-source and broadcast-override writes on REST are for people.
 
-* **Machine logins** -- a service login with the ``tenant_admin`` role
-  gets 403 ``human_principal_required`` on every write: create, change and
-  delete of a convention, an event source (which stores the webhook secret)
-  and a broadcast-override rule. Nothing is written and no secret is
-  stored. A runner login never gets this far on REST (``runner_scope_violation``),
-  and an agent login gets ``insufficient_role`` (MEHO caps its role at
-  ``operator``).
+* **Machine logins** -- a service or agent login with the ``tenant_admin``
+  role gets 403 ``human_principal_required`` on every write: create, change
+  and delete of a convention, an event source (which stores the webhook
+  secret) and a broadcast-override rule. The person check runs before the
+  role check, so the agent (MEHO caps its role at ``operator``) also learns
+  the real reason. A runner login never gets this far on REST
+  (``runner_scope_violation``). Nothing is written and no secret is stored.
 * **Before any lookup** -- the refusal is the same for a slug or id that
   exists, one that does not, and one in another tenant, and it comes before
-  the body check, so a malformed body still gets 403.
+  the body and path checks, so an empty or malformed body and an id that is
+  not a UUID still get 403.
+* **Second tenant** -- a ``tenant_admin`` person of tenant B gets 404 on
+  tenant A's rows, and tenant A's rows stay as they were.
 * **Reads** -- a service login still lists conventions, event sources and
   override rules.
 * **People** -- a ``tenant_admin`` person still creates, changes and
@@ -69,6 +72,8 @@ _SOURCE = {
     "auth_strategy": "hmac-sha256",
 }
 _OVERRIDE = {"op_id_pattern": "vault.kv.*", "detail": "aggregate"}
+_MISSING_ID = "00000000-0000-0000-0000-0000000000f1"
+_MACHINE_KINDS = ("service", "agent", "runner")
 
 
 @pytest.fixture(autouse=True)
@@ -120,13 +125,28 @@ def _token(
 ) -> str:
     if kind is None:
         return mint_token(key, sub="person-1", tenant_role=role.value, tenant_id=str(tenant_id))
+    extra: dict[str, Any] = {"runner_id": str(uuid.uuid4())} if kind == "runner" else {}
     return mint_token(
         key,
         sub=f"{kind}:deploy-bot",
         tenant_role=role.value,
         tenant_id=str(tenant_id),
         principal_kind=kind,
+        **extra,
     )
+
+
+def _assert_machine_refused(response: Any, kind: str, text: str | None = None) -> None:
+    """A runner is stopped by the route cage; a service or agent by the person check."""
+    assert response.status_code == 403, response.text
+    detail = response.json()["detail"]
+    if kind == "runner":
+        assert "runner_scope_violation" in str(detail), detail
+    elif text is None:
+        assert detail.startswith("human_principal_required: "), detail
+    else:
+        assert detail == f"human_principal_required: {text}"
+    assert _MADE_UP_SECRET not in response.text
 
 
 async def _seed_tenants() -> None:
@@ -202,50 +222,54 @@ async def _assert_seed_unchanged() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_service_login_with_tenant_admin_cannot_write(
-    client: TestClient, stored_secrets: list[str]
+@pytest.mark.parametrize("kind", _MACHINE_KINDS)
+async def test_a_machine_login_with_tenant_admin_cannot_write(
+    client: TestClient, stored_secrets: list[str], kind: str
 ) -> None:
     await _seed_tenants()
     key = make_rsa_keypair("kid-A")
     with respx.mock as router:
         mock_discovery_and_jwks(router, public_jwks(key))
         override_id = _seed_as_person(client, key)
-        machine = _token(key, kind="service")
+        machine = _token(key, kind=kind)
         for method, path, body, area in _writes(override_id):
             response = _send(client, method, path, body, machine)
-            assert response.status_code == 403, (method, path, response.text)
-            detail = response.json()["detail"]
-            assert detail == f"human_principal_required: {_TEXTS[area]}", (method, path)
-            assert _MADE_UP_SECRET not in response.text
+            _assert_machine_refused(response, kind, _TEXTS[area])
 
     await _assert_seed_unchanged()
     assert _MADE_UP_SECRET not in stored_secrets
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", _MACHINE_KINDS)
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [
         ("PATCH", "/api/v1/conventions/no-such-slug", {"body": "x"}),
         ("DELETE", "/api/v1/event-sources/no-such-slug", None),
-        ("DELETE", f"/api/v1/broadcast/overrides/{uuid.uuid4()}", None),
+        ("DELETE", f"/api/v1/broadcast/overrides/{_MISSING_ID}", None),
+        ("DELETE", "/api/v1/broadcast/overrides/not-a-uuid", None),
         ("POST", "/api/v1/conventions", {"slug": 7, "kind": None}),
+        ("POST", "/api/v1/conventions", {}),
+        ("PATCH", "/api/v1/conventions/naming", {}),
         ("POST", "/api/v1/event-sources", []),
+        ("POST", "/api/v1/event-sources", {}),
+        ("PATCH", "/api/v1/event-sources/alerts", {}),
         ("POST", "/api/v1/broadcast/overrides", {"op_id_pattern": "a(b)", "detail": "loud"}),
+        ("POST", "/api/v1/broadcast/overrides", {}),
     ],
 )
 async def test_a_machine_login_is_refused_before_the_lookup_and_the_body_check(
-    client: TestClient, method: str, path: str, body: Any
+    client: TestClient, method: str, path: str, body: Any, kind: str
 ) -> None:
-    """A missing row and a malformed body give the same 403, not 404 or 422."""
+    """A missing row, a bad id and an empty or malformed body give 403, not 404 or 422."""
     await _seed_tenants()
     key = make_rsa_keypair("kid-A")
     with respx.mock as router:
         mock_discovery_and_jwks(router, public_jwks(key))
-        response = _send(client, method, path, body, _token(key, kind="service"))
+        response = _send(client, method, path, body, _token(key, kind=kind))
 
-    assert response.status_code == 403, response.text
-    assert response.json()["detail"].startswith("human_principal_required: ")
+    _assert_machine_refused(response, kind)
 
 
 @pytest.mark.asyncio
@@ -261,10 +285,35 @@ async def test_a_machine_login_in_tenant_b_gets_the_same_403_on_tenant_a_rows(
         machine_b = _token(key, kind="service", tenant_id=_TENANT_B)
         for method, path, body, area in _writes(override_id):
             response = _send(client, method, path, body, machine_b)
-            assert response.status_code == 403, (method, path, response.text)
-            assert response.json()["detail"] == f"human_principal_required: {_TEXTS[area]}"
+            _assert_machine_refused(response, "service", _TEXTS[area])
 
     await _assert_seed_unchanged()
+
+
+@pytest.mark.asyncio
+async def test_a_person_admin_of_tenant_b_gets_404_on_tenant_a_rows(
+    client: TestClient, stored_secrets: list[str]
+) -> None:
+    """The person check passes; the tenant scope still hides tenant A's rows."""
+    await _seed_tenants()
+    key = make_rsa_keypair("kid-A")
+    with respx.mock as router:
+        mock_discovery_and_jwks(router, public_jwks(key))
+        override_id = _seed_as_person(client, key)
+        person_b = _token(key, tenant_id=_TENANT_B)
+        for method, path, body in (
+            ("PATCH", "/api/v1/conventions/naming", {"body": "Changed."}),
+            ("DELETE", "/api/v1/conventions/naming", None),
+            ("PATCH", "/api/v1/event-sources/alerts", {"secret": _MADE_UP_SECRET}),
+            ("DELETE", "/api/v1/event-sources/alerts", None),
+            ("DELETE", f"/api/v1/broadcast/overrides/{override_id}", None),
+        ):
+            response = _send(client, method, path, body, person_b)
+            assert response.status_code == 404, (method, path, response.text)
+            assert _MADE_UP_SECRET not in response.text
+
+    await _assert_seed_unchanged()
+    assert _MADE_UP_SECRET not in stored_secrets
 
 
 @pytest.mark.asyncio
