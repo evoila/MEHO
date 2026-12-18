@@ -346,8 +346,11 @@ It raises `kit.InsecureTransportError` when:
 
 - the target is set to plain HTTP (`extras.scheme` is not `https`);
 - the target turns the certificate check off (`verify_tls` is not `true`);
-- the host is empty or is a full address, or the CA pin or the TLS server
-  name has the wrong type, or the CA pin is not a PEM certificate bundle.
+- the host or the TLS server name is not a bare host name or IP address
+  (it holds a scheme, a port, a path, a user name, a query, a space or a
+  sign that is not ASCII);
+- the port is set but is not a whole number from 1 to 65535;
+- the CA pin is not text or not a PEM certificate bundle.
 
 There is no switch to turn the check off. Otherwise you get an
 `AuthenticatedTls`. Its `ssl_context` checks the certificate chain and

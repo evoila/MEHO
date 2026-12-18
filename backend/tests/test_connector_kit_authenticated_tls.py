@@ -121,8 +121,40 @@ async def test_a_checked_https_target_goes_on_to_the_vault_read(
         pytest.param({"host": f"{_HOST}/api"}, id="host-with-path"),
         pytest.param({"host": f"user@{_HOST}"}, id="host-with-user"),
         pytest.param({"host": f" {_HOST}"}, id="host-with-space"),
+        pytest.param({"host": f"evil.example.test?{_HOST}"}, id="host-with-query"),
+        pytest.param({"host": "evil.example.test#x"}, id="host-with-fragment"),
+        pytest.param({"host": "evil.example.test\\x"}, id="host-with-backslash"),
+        pytest.param({"host": "evil.example.test foo"}, id="host-with-inner-space"),
+        pytest.param({"host": f"{_HOST}\n"}, id="host-with-newline"),
+        pytest.param({"host": f"{_HOST}\x00"}, id="host-with-control-sign"),
+        pytest.param({"host": f"http:{_HOST}"}, id="host-with-scheme-no-slashes"),
+        pytest.param({"host": f"{_HOST}:8443"}, id="host-with-port"),
+        pytest.param({"host": f"{_HOST}:abc"}, id="host-with-text-port"),
+        pytest.param({"host": f"{_HOST}:0"}, id="host-with-port-zero"),
+        pytest.param({"host": "[::1]"}, id="host-ipv6-in-brackets"),
+        pytest.param({"host": "fe80::1%eth0?x"}, id="host-ipv6-with-zone"),
+        pytest.param({"host": "-bad.example.test"}, id="host-label-starts-with-dash"),
+        pytest.param({"host": "a..example.test"}, id="host-empty-label"),
+        pytest.param({"host": f"{'a' * 64}.example.test"}, id="host-label-too-long"),
+        pytest.param({"host": "zielt\u00fcr.example.test"}, id="host-not-ascii"),
+        pytest.param({"port": 0}, id="port-zero"),
+        pytest.param({"port": 65536}, id="port-too-big"),
+        pytest.param({"port": -1}, id="port-negative"),
+        pytest.param({"port": True}, id="port-bool"),
+        pytest.param({"port": "443"}, id="port-text"),
+        pytest.param({"port": 443.0}, id="port-float"),
         pytest.param({"tls_server_name": ""}, id="server-name-empty"),
         pytest.param({"tls_server_name": 7}, id="server-name-number"),
+        pytest.param({"tls_server_name": " "}, id="server-name-blank"),
+        pytest.param({"tls_server_name": f"https://{_HOST}"}, id="server-name-with-scheme"),
+        pytest.param({"tls_server_name": f"{_HOST}:443"}, id="server-name-with-port"),
+        pytest.param({"tls_server_name": f"{_HOST}/x"}, id="server-name-with-path"),
+        pytest.param({"tls_server_name": f"user@{_HOST}"}, id="server-name-with-user"),
+        pytest.param({"tls_server_name": f"{_HOST}?x"}, id="server-name-with-query"),
+        pytest.param({"tls_server_name": f"{_HOST}#x"}, id="server-name-with-fragment"),
+        pytest.param({"tls_server_name": f"{_HOST}\\x"}, id="server-name-with-backslash"),
+        pytest.param({"tls_server_name": f"a {_HOST}"}, id="server-name-with-space"),
+        pytest.param({"tls_server_name": f"{_HOST}\t"}, id="server-name-with-tab"),
         pytest.param({"tls_ca_pin": 123}, id="ca-pin-number"),
         pytest.param({"tls_ca_pin": b"-----BEGIN CERTIFICATE-----"}, id="ca-pin-bytes"),
     ],
@@ -131,6 +163,22 @@ def test_a_wrong_tls_setting_is_refused(overrides: dict[str, Any]) -> None:
     with pytest.raises(kit.InsecureTransportError) as caught:
         kit.require_authenticated_tls(_target(**overrides))
     assert str(caught.value).startswith("MEHO sends a credential only over HTTPS")
+
+
+@pytest.mark.parametrize(
+    ("overrides", "server_name"),
+    [
+        pytest.param({"host": "10.0.0.5"}, "10.0.0.5", id="ipv4"),
+        pytest.param({"host": "::1"}, "::1", id="ipv6"),
+        pytest.param({"host": "vc_01.lab-a.example.test"}, "vc_01.lab-a.example.test", id="name"),
+        pytest.param({"host": "localhost", "port": 8443}, "localhost", id="name-and-port"),
+        pytest.param({"port": 1}, _HOST, id="port-lowest"),
+        pytest.param({"port": 65535}, _HOST, id="port-highest"),
+        pytest.param({"port": None}, _HOST, id="port-unset"),
+    ],
+)
+def test_a_bare_host_and_a_good_port_pass(overrides: dict[str, Any], server_name: str) -> None:
+    assert kit.require_authenticated_tls(_target(**overrides)).server_name == server_name
 
 
 def test_a_target_without_settings_uses_https() -> None:
@@ -148,6 +196,17 @@ def test_a_broken_ca_pin_is_refused_without_its_text() -> None:
     assert _MADE_UP_SECRET not in repr(caught.value)
     assert caught.value.__cause__ is None
     assert caught.value.__suppress_context__
+
+
+def test_a_ca_pin_with_a_sign_that_is_not_ascii_is_refused_without_its_text() -> None:
+    pin = f"-----BEGIN CERTIFICATE-----\n{_MADE_UP_SECRET}\u00e9\n-----END CERTIFICATE-----\n"
+
+    with pytest.raises(kit.InsecureTransportError) as caught:
+        kit.require_authenticated_tls(_target(tls_ca_pin=pin))
+
+    assert _MADE_UP_SECRET not in str(caught.value)
+    assert _MADE_UP_SECRET not in repr(caught.value)
+    assert caught.value.__cause__ is None
 
 
 def test_the_refusal_is_an_own_message_of_meho() -> None:
@@ -262,6 +321,8 @@ async def _tls_server(
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
+            # The client refused our certificate and hung up: that is the
+            # case the failing-handshake tests want, so nothing to answer.
             pass
         finally:
             writer.close()
