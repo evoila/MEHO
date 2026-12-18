@@ -11,22 +11,26 @@
 * The ``max`` of the four list ops is a whole number from 1 to 1000. The
   schema refuses anything else, and the handler refuses it on a direct call
   before any request goes out.
+* A transport error whose text repeats the secret is named by its type only.
+* The four list ops read page by page up to ``max`` (or 1000) and say in
+  ``complete`` whether more rows are left. A page that is not a JSON array,
+  or that fails, raises.
 * A list answer over the response byte cap is refused, not read.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import quote, quote_plus
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import respx
 
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.connectors._shared.secret_echo import mentions_secret
 from meho_backplane.connectors.adapters.http import ResponseTooLargeError
 from meho_backplane.connectors.keycloak import KeycloakConnector
 from meho_backplane.connectors.keycloak.connector import KeycloakAdminTokenError
@@ -46,8 +50,9 @@ from meho_backplane.connectors.keycloak.session import (
 )
 from meho_backplane.connectors.schemas import AuthModel
 from meho_backplane.operations._validate import validate_params
+from tests._secret_echo_forms import echo_forms
 
-_SECRET = "made-up-Secret 7&q/9=x+é-must-not-leak"
+_SECRET = "made-up-Secret 7&q/9=x+é*'\"-must-not-leak"
 _ADMIN_TOKEN = "kc-admin-token-bounds"
 _TOKEN_PATH = "/realms/master/protocol/openid-connect/token"
 _GROUP_ID = "0b5f3e4c-1d2a-4b6c-8e9f-0a1b2c3d4e5f"
@@ -113,12 +118,23 @@ async def _token_error(
 # The admin token error never repeats the secret
 # ---------------------------------------------------------------------------
 
-_ECHO_FORMS = {
-    "as is": _SECRET,
-    "json escaped": json.dumps(_SECRET)[1:-1],
-    "url encoded": quote(_SECRET, safe=""),
-    "form encoded": quote_plus(_SECRET, safe=""),
-}
+_ECHO_FORMS = echo_forms(_SECRET)
+
+
+@pytest.mark.parametrize("form", list(_ECHO_FORMS), ids=list(_ECHO_FORMS))
+def test_mentions_secret_finds_every_encoded_copy(form: str) -> None:
+    assert mentions_secret([f"refused: {_ECHO_FORMS[form]} (end)"], _SECRET)
+
+
+@pytest.mark.parametrize(
+    "text", ["", "Invalid client credentials", "made-up-Secret 7", "%zz &#; &bogus;"]
+)
+def test_mentions_secret_leaves_other_text_alone(text: str) -> None:
+    assert not mentions_secret([text], _SECRET)
+
+
+def test_mentions_secret_with_an_empty_secret_matches_nothing() -> None:
+    assert not mentions_secret(["anything at all"], "")
 
 
 @pytest.mark.parametrize("creds", [_CLIENT_CREDS, _PASSWORD_CREDS], ids=["client", "password"])
@@ -165,21 +181,89 @@ async def test_token_error_with_an_empty_secret_keeps_the_description() -> None:
 
 
 async def test_token_error_checks_the_secret_of_its_own_tenant() -> None:
-    """Two same-name targets in two tenants: each error is checked against its own secret."""
+    """Two same-name targets in two tenants share one connector; each checks its own secret."""
     other_secret = "made-up-other-tenant-secret-42"
-    other = KeycloakClientCredentials(client_id="meho-admin", client_secret=other_secret)
-    first = await _token_error(
-        _CLIENT_CREDS,
-        {"error": "invalid_client", "error_description": f"bad {_SECRET}"},
-        target=_target(tenant=1),
+    by_tenant = {
+        UUID(int=1): _CLIENT_CREDS,
+        UUID(int=2): KeycloakClientCredentials(client_id="meho-admin", client_secret=other_secret),
+    }
+
+    async def _load(target: KeycloakTargetLike, _o: Operator) -> KeycloakAdminCredentials:
+        return by_tenant[target.tenant_id]  # type: ignore[attr-defined]
+
+    connector = KeycloakConnector(credentials_loader=_load)
+    messages = []
+    try:
+        for tenant, secret in ((1, _SECRET), (2, other_secret)):
+            async with respx.mock(base_url="https://keycloak-a.test.invalid") as mock:
+                mock.post(_TOKEN_PATH).respond(
+                    401, json={"error": "invalid_client", "error_description": f"bad {secret}"}
+                )
+                with pytest.raises(KeycloakAdminTokenError) as excinfo:
+                    await connector.auth_headers(_target(tenant=tenant), operator=_operator())
+            messages.append(str(excinfo.value))
+    finally:
+        await connector.aclose()
+    assert all("error_description" not in message for message in messages)
+    assert _SECRET not in messages[0]
+    assert other_secret not in messages[1]
+
+
+async def _token_failure(answer: Any) -> KeycloakAdminTokenError:
+    connector = _connector(_CLIENT_CREDS)
+    try:
+        async with respx.mock(base_url="https://keycloak-a.test.invalid") as mock:
+            route = mock.post(_TOKEN_PATH)
+            if isinstance(answer, Exception):
+                route.mock(side_effect=answer)
+            else:
+                route.respond(**answer)
+            with pytest.raises(KeycloakAdminTokenError) as excinfo:
+                await connector.auth_headers(_target(), operator=_operator())
+    finally:
+        await connector.aclose()
+    return excinfo.value
+
+
+@pytest.mark.parametrize("form", ["as is", "form encoded", "html escaped"])
+async def test_transport_error_that_repeats_the_secret_is_named_by_type_only(form: str) -> None:
+    error = await _token_failure(
+        httpx.RemoteProtocolError(f"illegal header line: {_ECHO_FORMS[form]}")
     )
-    second = await _token_error(
-        other,
-        {"error": "invalid_client", "error_description": f"bad {other_secret}"},
-        target=_target(tenant=2),
+    message = str(error)
+    assert message.endswith("failed: RemoteProtocolError")
+    assert all(value not in message for value in _ECHO_FORMS.values())
+    assert error.__cause__ is None
+
+
+async def test_transport_error_without_the_secret_keeps_its_text() -> None:
+    error = await _token_failure(httpx.RemoteProtocolError("peer closed connection"))
+    assert str(error).endswith("failed: RemoteProtocolError: peer closed connection")
+    assert isinstance(error.__cause__, httpx.RemoteProtocolError)
+
+
+async def test_token_error_with_a_body_that_is_not_utf8() -> None:
+    error = await _token_failure(
+        {
+            "status_code": 401,
+            "content": b"\xff\xfe" + _SECRET.encode("latin-1", "replace"),
+            "headers": {"content-type": "application/json"},
+        }
     )
-    assert _SECRET not in first and "error_description" not in first
-    assert other_secret not in second and "error_description" not in second
+    assert "returned HTTP 401" in str(error)
+    assert _SECRET not in str(error)
+
+
+async def test_token_answer_that_is_not_json_is_an_error() -> None:
+    error = await _token_failure(
+        {
+            "status_code": 200,
+            "content": f"{{not json {_SECRET}".encode(),
+            "headers": {"content-type": "application/json"},
+        }
+    )
+    assert "failed: JSONDecodeError" in str(error)
+    assert _SECRET not in str(error)
 
 
 async def test_token_answer_over_the_byte_cap_is_refused(
@@ -257,9 +341,8 @@ async def test_handler_refuses_a_bad_max_before_any_request(
 
 
 @pytest.mark.parametrize("op_id", list(_LIST_OPS))
-async def test_handler_sends_a_good_max_and_none_when_left_out(
-    connector: KeycloakConnector, op_id: str
-) -> None:
+async def test_handler_asks_one_row_past_max(connector: KeycloakConnector, op_id: str) -> None:
+    """``max`` 25 asks for 26 rows: 25 or fewer back means the list is complete."""
     handler, base, path = _LIST_OPS[op_id]
     async with respx.mock(
         base_url="https://keycloak-a.test.invalid", assert_all_called=False
@@ -267,10 +350,116 @@ async def test_handler_sends_a_good_max_and_none_when_left_out(
         _mount_realm(mock)
         list_route = mock.get(path).respond(200, json=[{"id": "a"}])
         result = await handler(connector, _operator(), _target(), {**base, "max": 25})
-        assert list_route.calls.last.request.url.params["max"] == "25"
-        assert result == {"rows": [{"id": "a"}], "total": 1}
+        params = list_route.calls.last.request.url.params
+        assert (params["first"], params["max"]) == ("0", "26")
+        assert result == {"rows": [{"id": "a"}], "total": 1, "complete": True}
         await handler(connector, _operator(), _target(), dict(base))
-        assert "max" not in list_route.calls.last.request.url.params
+        params = list_route.calls.last.request.url.params
+        assert (params["first"], params["max"]) == ("0", "100")
+    await connector.aclose()
+
+
+def _pages(total: int, *, fail_from: int | None = None) -> Any:
+    """A list endpoint with *total* rows that honours ``first`` and ``max``."""
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        first = int(request.url.params["first"])
+        size = int(request.url.params["max"])
+        if fail_from is not None and first >= fail_from:
+            return httpx.Response(403, json={"error": "forbidden"})
+        return httpx.Response(
+            200, json=[{"id": str(n)} for n in range(first, min(first + size, total))]
+        )
+
+    return _answer
+
+
+@pytest.mark.parametrize("op_id", list(_LIST_OPS))
+async def test_handler_reads_every_page(connector: KeycloakConnector, op_id: str) -> None:
+    handler, base, path = _LIST_OPS[op_id]
+    async with respx.mock(
+        base_url="https://keycloak-a.test.invalid", assert_all_called=False
+    ) as mock:
+        _mount_realm(mock)
+        list_route = mock.get(path).mock(side_effect=_pages(230))
+        result = await handler(connector, _operator(), _target(), dict(base))
+    await connector.aclose()
+    assert result["total"] == 230
+    assert result["complete"] is True
+    assert [row["id"] for row in result["rows"]] == [str(n) for n in range(230)]
+    firsts = [call.request.url.params["first"] for call in list_route.calls]
+    assert firsts == ["0", "100", "200"]
+
+
+async def test_handler_says_not_complete_when_more_rows_are_left(
+    connector: KeycloakConnector,
+) -> None:
+    async with respx.mock(
+        base_url="https://keycloak-a.test.invalid", assert_all_called=False
+    ) as mock:
+        _mount_realm(mock)
+        mock.get("/admin/realms/example/users").mock(side_effect=_pages(150))
+        result = await keycloak_user_list(connector, _operator(), _target(), {"max": 120})
+    await connector.aclose()
+    assert (result["total"], result["complete"]) == (120, False)
+
+
+async def test_handler_with_exactly_max_rows_is_complete(connector: KeycloakConnector) -> None:
+    async with respx.mock(
+        base_url="https://keycloak-a.test.invalid", assert_all_called=False
+    ) as mock:
+        _mount_realm(mock)
+        mock.get("/admin/realms/example/users").mock(side_effect=_pages(120))
+        result = await keycloak_user_list(connector, _operator(), _target(), {"max": 120})
+    await connector.aclose()
+    assert (result["total"], result["complete"]) == (120, True)
+
+
+async def test_handler_stops_at_the_limit_when_keycloak_ignores_paging(
+    connector: KeycloakConnector,
+) -> None:
+    """A server that sends the same full page each time is read up to 1000 rows, not complete."""
+    async with respx.mock(
+        base_url="https://keycloak-a.test.invalid", assert_all_called=False
+    ) as mock:
+        _mount_realm(mock)
+        route = mock.get("/admin/realms/example/users").respond(
+            200, json=[{"id": str(n)} for n in range(100)]
+        )
+        result = await keycloak_user_list(connector, _operator(), _target(), {})
+    await connector.aclose()
+    assert (result["total"], result["complete"]) == (LIST_MAX_LIMIT, False)
+    assert route.call_count == 11
+
+
+@pytest.mark.parametrize("op_id", list(_LIST_OPS))
+async def test_handler_fails_when_a_later_page_fails(
+    connector: KeycloakConnector, op_id: str
+) -> None:
+    handler, base, path = _LIST_OPS[op_id]
+    async with respx.mock(
+        base_url="https://keycloak-a.test.invalid", assert_all_called=False
+    ) as mock:
+        _mount_realm(mock)
+        mock.get(path).mock(side_effect=_pages(300, fail_from=100))
+        with pytest.raises(httpx.HTTPStatusError):
+            await handler(connector, _operator(), _target(), dict(base))
+    await connector.aclose()
+
+
+@pytest.mark.parametrize("op_id", list(_LIST_OPS))
+@pytest.mark.parametrize("body", [b'{"error": "unknown_error"}', b"null", b'"rows"', b"0", b""])
+async def test_handler_fails_on_an_answer_that_is_not_a_list(
+    connector: KeycloakConnector, op_id: str, body: bytes
+) -> None:
+    handler, base, path = _LIST_OPS[op_id]
+    async with respx.mock(
+        base_url="https://keycloak-a.test.invalid", assert_all_called=False
+    ) as mock:
+        _mount_realm(mock)
+        mock.get(path).respond(200, content=body, headers={"content-type": "application/json"})
+        with pytest.raises(ValueError):
+            await handler(connector, _operator(), _target(), dict(base))
     await connector.aclose()
 
 

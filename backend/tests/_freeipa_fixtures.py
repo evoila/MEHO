@@ -38,7 +38,7 @@ BASE_URL = f"https://{HOST}"
 LOGIN = "/ipa/session/login_password"
 JSON = "/ipa/session/json"
 USERNAME = "meho-svc"
-PASSWORD = "made-up-ipa-password"
+PASSWORD = "made-up ipa&pw/'\"+é*-password"
 SESSION_COOKIE = "MagBearerToken=made-up-session"
 PRINCIPAL = "meho-svc@EXAMPLE.TEST"
 

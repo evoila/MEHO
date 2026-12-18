@@ -70,7 +70,11 @@ from meho_backplane.connectors._shared.vcf_auth import (
     is_acceptable_auth_model,
     session_establish_auth_error,
 )
-from meho_backplane.connectors.adapters.http import HttpConnector
+from meho_backplane.connectors.adapters.http import (
+    HttpConnector,
+    ResponseTooLargeError,
+    _read_capped_json_response,
+)
 from meho_backplane.connectors.freeipa.access_writes import FreeipaAccessWriteOps
 from meho_backplane.connectors.freeipa.identity_writes import FreeipaIdentityWriteOps
 from meho_backplane.connectors.freeipa.rpc import (
@@ -111,8 +115,10 @@ _REJECTION_REASON_LIMIT: Final[int] = 200
 #: Errors that mean "the target cannot be read now". The fingerprint turns them
 #: into ``reachable=False`` with the reason, instead of failing the probe.
 #: ``RuntimeError`` covers a refused login, a command error and a ``400``.
+#: ``ResponseTooLargeError`` is a login answer over the byte cap.
 _UNREACHABLE_ERRORS: Final[tuple[type[BaseException], ...]] = (
     httpx.HTTPError,
+    ResponseTooLargeError,
     OSError,
     ValueError,
     RuntimeError,
@@ -297,7 +303,9 @@ class FreeipaConnector(FreeipaIdentityWriteOps, FreeipaAccessWriteOps, HttpConne
         referer = referer_for(target)
         client = await self._http_client(target)
         with login_request():
-            resp = await client.post(
+            resp = await _read_capped_json_response(
+                client,
+                "POST",
                 LOGIN_PATH,
                 data={"user": username, "password": password},
                 headers={**request_headers(target), "Accept": "text/plain"},

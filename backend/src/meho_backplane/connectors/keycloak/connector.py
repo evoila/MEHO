@@ -302,6 +302,18 @@ def _sent_secrets(creds: KeycloakAdminCredentials) -> tuple[str, ...]:
     return (creds.password,)
 
 
+def _exception_text(exc: BaseException, secrets: Iterable[str]) -> str | None:
+    """The text of *exc*, cut short; ``None`` when it repeats one of *secrets*.
+
+    A transport error can quote bytes the server sent back, and a server or
+    proxy may repeat the request body. Such a text is left out whole.
+    """
+    text = str(exc)
+    if any(mentions_secret([text], secret) for secret in secrets):
+        return None
+    return text[:_MAX_ERROR_DESCRIPTION_CHARS]
+
+
 def _upstream_token_error_detail(response: httpx.Response, secrets: Iterable[str]) -> str:
     """Render Keycloak's ``{error, error_description}`` as an operator hint.
 
@@ -573,10 +585,14 @@ class KeycloakConnector(HttpConnector):
                 f"{_upstream_token_error_detail(exc.response, _sent_secrets(creds))}"
             ) from exc
         except (httpx.HTTPError, ValueError, ResponseTooLargeError) as exc:
-            raise KeycloakAdminTokenError(
+            reason = _exception_text(exc, _sent_secrets(creds))
+            error = KeycloakAdminTokenError(
                 f"admin token request for target {target.name!r} against admin realm "
-                f"{realms.admin_realm!r} failed: {type(exc).__name__}: {exc}"
-            ) from exc
+                f"{realms.admin_realm!r} failed: {type(exc).__name__}"
+                + (f": {reason}" if reason else "")
+            )
+            # An error text that repeats a secret stays out of the chain too.
+            raise error from (exc if reason is not None else None)
 
         try:
             token, ttl = _parse_token_response(payload)

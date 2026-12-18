@@ -164,7 +164,9 @@ fresh target with no asserted version still resolves.
   noise or leaks a value. Any other body adds no detail. An
   `error_description` that repeats the client secret or password the
   request sent (as is, or JSON, URL, form or HTML encoded) is left out
-  whole; the `error` code stays.
+  whole; the `error` code stays. A transport error (for example
+  `RemoteProtocolError`) whose text repeats the secret is named by its type
+  only, and is not chained to the error.
 - `KeycloakAmbiguousVaultPayloadError` — raised when the admin Vault
   secret carries neither credential shape.
 
@@ -293,17 +295,22 @@ realm is the target's `managed_realm` (no per-op realm param). The `max` of
 `keycloak.client.list`, `keycloak.user.list`, `keycloak.group.list` and
 `keycloak.group.member.list` is a whole number from 1 to 1000; anything else
 (also `-1`, which Keycloak reads as "no limit") is refused before a request
-goes out. Every Keycloak answer the connector reads itself (list reads, the
+goes out. These four ops read page by page (`first`/`max`, 100 rows a page)
+up to `max`, or 1000 rows when `max` is not given, and return
+`{rows, total, complete}`. They ask for one row more than the limit, so
+`complete` is `false` only when more rows are left. A page that is not a JSON
+array, or that fails, fails the op; a list is never cut short without saying
+so. Every Keycloak answer the connector reads itself (list reads, the
 token request, the login check) goes through the shared response byte cap,
 like the answers of `_get_json`:
 
 | op_id | Admin REST API | returns |
 |---|---|---|
 | `keycloak.realm.get` | `GET /admin/realms/{realm}` | realm config |
-| `keycloak.client.list` | `GET .../clients` (`?clientId=`/`?max=`) | `{rows, total}` |
+| `keycloak.client.list` | `GET .../clients` (`?clientId=`/`?max=`) | `{rows, total, complete}` |
 | `keycloak.client.get` | `GET .../clients/{id}` | one client (flows, redirect URIs, mappers) |
 | `keycloak.client_scope.list` | `GET .../client-scopes` | `{rows, total}` |
-| `keycloak.user.list` | `GET .../users` (`?username=`/`?max=`) | `{rows, total}`, no credentials |
+| `keycloak.user.list` | `GET .../users` (`?username=`/`?max=`) | `{rows, total, complete}`, no credentials |
 | `keycloak.user.get` | `GET .../users/{user-id}` and `.../credentials` | one user's state, credential type and date only |
 | `keycloak.user.sessions` | `GET .../users/{user-id}/sessions` | `{count, sessions}`, no session id, no token |
 | `keycloak.user.lock_status` | `GET .../attack-detection/brute-force/users/{user-id}` | `{locked, numFailures, numTemporaryLockouts, lastFailure}`, no IP address |
@@ -311,8 +318,8 @@ like the answers of `_get_json`:
 | `keycloak.role_mapping.get` | `GET .../users/{id}/role-mappings` | realm + client role mappings |
 | `keycloak.role.list` | `GET .../roles` | `{rows, total}` — realm role catalogue |
 | `keycloak.role.users` | `GET .../roles/{role-name}/users` | `{rows, total}`, no credentials — role members |
-| `keycloak.group.list` | `GET .../groups` (or `.../groups/{group-id}/children`) | `{rows, total}` — `brief=false` includes attributes |
-| `keycloak.group.member.list` | `GET .../groups/{group-id}/members` | `{rows, total}`, no credentials — group members |
+| `keycloak.group.list` | `GET .../groups` (or `.../groups/{group-id}/children`) | `{rows, total, complete}` — `brief=false` includes attributes |
+| `keycloak.group.member.list` | `GET .../groups/{group-id}/members` | `{rows, total, complete}`, no credentials — group members |
 
 `keycloak.group.list` lists top-level groups, or a parent's children when
 `parent_id` is set. Keycloak's default group projection is **brief** and
