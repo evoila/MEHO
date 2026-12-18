@@ -361,8 +361,6 @@ most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (5 minutes by default):
 - approving your own change of rights;
 - approving a policy edit (`policy.op_edit`, `policy.op_remove_override`)
   that turns approval off or lowers a risk level;
-- an edit of one operation in the review drawer that turns approval off
-  or lowers a risk level;
 - confirming a group of imported operations.
 
 The check reads the sign-in time (`auth_time`) of the session's login, not

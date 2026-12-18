@@ -111,6 +111,7 @@ _BACKPLANE_URL = "https://meho.test"
 _GROUP_TRIGGER = 'hx-trigger="toggle[this.open], meho:review-groups-confirmed[this.open] from:body"'
 
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+_TENANT_B = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 
 _OP_OPERATOR = "op-operator"
 _OP_ADMIN = "op-admin"
@@ -559,13 +560,11 @@ def test_op_id_with_slash_round_trips() -> None:
     # The re-rendered row is for the exact op_id (round-tripped intact).
     assert f'data-op-id="{_OP_ID}"' in body
     assert f'id="review-op-row-{_OP_ID}"' in body
-    # The new state is reflected: caution selected + enabled.
-    assert 'value="caution"\n              selected' in body or "caution" in body
+    # The new state is reflected: the read-only risk badge reads caution.
+    assert 'data-current-safety="caution"' in body
     # The is_enabled control now reads "enabled" (the edit applied).
     assert 'data-control="is_enabled"' in body
-    assert "enabled" in body
-    # The new safety_level option is marked selected in the re-rendered select.
-    assert "selected" in body
+    assert 'data-current="true"' in body
 
 
 def test_op_edit_persists_and_reread_reflects_it() -> None:
@@ -593,8 +592,8 @@ def test_op_edit_persists_and_reread_reflects_it() -> None:
 
     assert edit.status_code == 200, edit.text
     assert reread.status_code == 200, reread.text
-    # The re-read group body shows ``dangerous`` selected on the op's select.
-    assert "dangerous" in reread.text
+    # The re-read group body shows ``dangerous`` on the op's read-only badge.
+    assert 'data-current-safety="dangerous"' in reread.text
 
 
 # ---------------------------------------------------------------------------
@@ -904,6 +903,7 @@ def test_op_edit_rbac_softhide() -> None:
     # read-only badges render instead.
     assert "data-op-edit-controls" not in group_body.text
     assert "data-op-readonly" in group_body.text
+    assert "data-op-policy-link" in group_body.text
     # The PATCH is the security authority: 403 for a non-admin.
     assert patch_403.status_code == 403, patch_403.text
 
@@ -923,10 +923,17 @@ def test_op_edit_rbac_softhide() -> None:
     assert admin_body.status_code == 200, admin_body.text
     body = admin_body.text
     assert "data-op-edit-controls" in body
-    assert 'data-control="safety_level"' in body
     assert 'data-control="is_enabled"' in body
-    assert 'data-control="requires_approval"' in body
     assert 'data-control="custom_description"' in body
+    # The Policy sets the risk level and approval: the row shows them
+    # read-only with a link there, and has no form for them.
+    assert 'data-control="safety_level"' not in body
+    assert 'data-control="requires_approval"' not in body
+    assert 'name="safety_level"' not in body
+    assert 'name="requires_approval"' not in body
+    assert 'name="reason"' not in body
+    assert 'data-current-safety="safe"' in body
+    assert 'href="/ui/policy" data-op-policy-link' in body
 
 
 def test_op_edit_requires_csrf() -> None:
@@ -1093,8 +1100,7 @@ def test_loosening_edit_confirm_gated() -> None:
     assert "Enable" in disabled_body.text
     # The enabled op's is_enabled control (disable = tightening) carries NO
     # hx-confirm on its form. Isolate the is_enabled form block and assert
-    # the confirm is absent there (the safety select still confirms, which
-    # is fine -- the per-direction guard is on the is_enabled toggle).
+    # the confirm is absent there.
     enabled_html = enabled_body.text
     marker = 'data-control-form="is_enabled"'
     assert marker in enabled_html
@@ -1769,7 +1775,6 @@ def test_edit_forms_find_their_row_for_an_op_id_with_dots() -> None:
             "summary": "Read a secret",
             "custom_description": None,
             "safety_level": "caution",
-            "classified_safety_level": "safe",
             "requires_approval": True,
             "is_enabled": True,
             "tenant_enabled": None,
@@ -1780,14 +1785,123 @@ def test_edit_forms_find_their_row_for_an_op_id_with_dots() -> None:
     )
 
     targets = re.findall(r'hx-target="([^"]*)"', body)
-    assert len(targets) == 4
+    assert len(targets) == 2
     assert all(target == "closest [data-review-op-row]" for target in targets)
     assert all(op_id not in target for target in targets)
     forms = _start_tags(body, "form")
-    assert len(forms) == 4
+    assert len(forms) == 2
     assert all("data-review-op-edit" in form for form in forms)
     assert "data-review-op-row" in body
     assert "data-review-op-error" in body
+
+
+def _render_row(op: dict[str, Any], *, is_tenant_admin: bool) -> str:
+    """Render one op row straight from the template, as the group body includes it."""
+    template = get_templates().env.get_template("connectors/_review_op_row.html")
+    return template.render(
+        connector_id="vault-1.x",
+        op={
+            "summary": None,
+            "custom_description": None,
+            "is_enabled": True,
+            "tenant_enabled": None,
+            "category": None,
+            **op,
+        },
+        is_tenant_admin=is_tenant_admin,
+        csrf_token="token",
+    )
+
+
+@pytest.mark.parametrize("is_tenant_admin", [True, False])
+@pytest.mark.parametrize(
+    ("level", "approval", "colour", "approval_text"),
+    [
+        ("safe", False, "badge-ghost", "approval: by policy"),
+        ("caution", False, "badge-warning", "approval: by policy"),
+        ("dangerous", True, "badge-error", "every call waits for approval"),
+        ("destructive", True, "badge-error", "every call waits for approval"),
+    ],
+)
+def test_row_shows_risk_and_approval_read_only_with_a_link_to_the_policy(
+    is_tenant_admin: bool, level: str, approval: bool, colour: str, approval_text: str
+) -> None:
+    """Every row shows the risk level and approval as badges, never as a form.
+
+    The Policy is the one place that sets them, so the row links there. An
+    Admin keeps only the catalog controls: the enabled switch and the
+    custom description.
+    """
+    body = _render_row(
+        {"op_id": "vault.kv.read", "safety_level": level, "requires_approval": approval},
+        is_tenant_admin=is_tenant_admin,
+    )
+
+    policy = body[body.index("data-op-policy>") :]
+    policy = policy[: policy.index("</div>")]
+    assert f'data-current-safety="{level}"' in policy
+    assert f'data-current-approval="{str(approval).lower()}"' in policy
+    assert colour in policy
+    assert approval_text in policy
+    assert 'href="/ui/policy" data-op-policy-link' in policy
+    for gone in ('name="safety_level"', 'name="requires_approval"', 'name="reason"', "<select"):
+        assert gone not in body
+    controls = re.findall(r'data-control-form="([a-z_]+)"', body)
+    assert controls == (["is_enabled", "custom_description"] if is_tenant_admin else [])
+
+
+def test_row_with_an_unknown_risk_level_shows_it_plainly() -> None:
+    """A level the row has no colour for still shows, as a plain badge, not a crash."""
+    body = _render_row(
+        {"op_id": "GET:/x", "safety_level": "unknown", "requires_approval": False},
+        is_tenant_admin=True,
+    )
+
+    assert 'data-current-safety="unknown"' in body
+    assert "badge-ghost" in body
+
+
+def test_row_escapes_an_op_id_and_a_level_with_html_in_them() -> None:
+    """The badges and the row escape what an imported API file can put in an op id."""
+    op_id = 'GET:/a"><script>alert(1)</script>'
+    body = _render_row(
+        {"op_id": op_id, "safety_level": '"><b>x', "requires_approval": False},
+        is_tenant_admin=True,
+    )
+
+    assert "<script>" not in body
+    assert "<b>x" not in body
+    assert "&lt;script&gt;" in body
+
+
+def test_row_shows_the_risk_level_of_the_own_tenant_not_of_a_second_tenant() -> None:
+    """Tenant B's own copy of the connector never colours tenant A's row.
+
+    Both tenants hold a copy under the same connector id. Tenant B's copy
+    is ``destructive`` and every call waits; tenant A's is ``safe``.
+    """
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_tenant(_TENANT_B, "tenant-b")
+    _seed_connector(tenant_id=_TENANT_A, safety_level="safe", requires_approval=False)
+    _seed_connector(tenant_id=_TENANT_B, safety_level="destructive", requires_approval=True)
+
+    client, mock, _csrf = _client_with_role(
+        tenant_id=_TENANT_A,
+        operator_sub=_OP_ADMIN,
+        role=TenantRole.TENANT_ADMIN,
+    )
+    try:
+        body = client.get(
+            f"/ui/connectors/registry/{_CONNECTOR_ID}/review/groups/resources",
+            headers={"HX-Request": "true"},
+        )
+    finally:
+        mock.stop()
+
+    assert body.status_code == 200, body.text
+    assert 'data-current-safety="safe"' in body.text
+    assert 'data-current-approval="false"' in body.text
+    assert "destructive" not in body.text
 
 
 def test_refused_edit_panel_is_marked_for_the_row_swap() -> None:
