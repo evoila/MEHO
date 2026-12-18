@@ -60,6 +60,7 @@ minimalism -- no unreliable heuristic sniffing.
 from __future__ import annotations
 
 import base64
+import json
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -79,6 +80,7 @@ from meho_backplane.connectors._shared.vault_creds import (
     strip_credential_value,
 )
 from meho_backplane.connectors.adapters.http import HttpConnector
+from meho_backplane.connectors.prometheus.answer import PrometheusAnswerError, success_envelope
 from meho_backplane.connectors.prometheus.ops import PROMETHEUS_OPS
 from meho_backplane.connectors.prometheus.ops_read import PrometheusReadOps
 from meho_backplane.connectors.schemas import (
@@ -89,6 +91,7 @@ from meho_backplane.connectors.schemas import (
 from meho_backplane.connectors.target_form import CredentialField, CredentialWay, TargetField
 
 __all__ = [
+    "PrometheusAnswerError",
     "PrometheusConnector",
     "PrometheusReadOnlyError",
     "PrometheusSecretLoader",
@@ -368,10 +371,20 @@ class PrometheusConnector(PrometheusReadOps, HttpConnector):
         and the per-target prefix is applied only afterwards. Delegates to
         the base :meth:`HttpConnector._request_json` (idempotent-GET retry
         + ``auth_headers``).
+
+        A 200 answer must be a Prometheus success envelope
+        (:func:`success_envelope`); a body that is not JSON, not an object,
+        or not ``"status": "success"`` raises :class:`PrometheusAnswerError`.
         """
         _enforce_read_only("GET", logical_path)
         wire_path = self._wire_path(target, logical_path)
-        return await self._get_json(target, wire_path, operator=operator, params=params)
+        try:
+            payload = await self._get_json(target, wire_path, operator=operator, params=params)
+        except json.JSONDecodeError as exc:
+            raise PrometheusAnswerError(
+                "prometheus answered with a body that is not JSON; the answer is not used"
+            ) from exc
+        return success_envelope(payload)
 
     async def _ready(self, target: Target, operator: Operator) -> bool | None:
         """Best-effort ``GET /-/ready`` -- ``True``/``False`` or ``None`` on error.
@@ -448,6 +461,7 @@ class PrometheusConnector(PrometheusReadOps, HttpConnector):
             VaultClientError,
             CredentialsReadError,
             PrometheusReadOnlyError,
+            PrometheusAnswerError,
         ) as exc:
             result = unreachable_fingerprint(
                 exc,
@@ -528,6 +542,7 @@ class PrometheusConnector(PrometheusReadOps, HttpConnector):
             VaultClientError,
             CredentialsReadError,
             PrometheusReadOnlyError,
+            PrometheusAnswerError,
         ) as exc:
             return ProbeResult(
                 ok=False,

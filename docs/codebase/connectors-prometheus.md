@@ -28,6 +28,9 @@ under a `/prometheus` path prefix), not in the op catalog.
   `PrometheusOp` descriptors registered at lifespan startup.
 - `PrometheusReadOnlyError` — raised by the read-only gate before any
   upstream call.
+- `PrometheusAnswerError` (`connectors/prometheus/answer.py`) — raised when
+  a 200 answer is not a Prometheus success envelope. See
+  [Bad answers fail closed](#bad-answers-fail-closed).
 - `PrometheusSecretLoader` — injectable KV-v2 secret loader (defaults to
   `load_vault_secret_data`), the seam tests use to exercise Bearer/Basic
   selection without a live Vault.
@@ -50,6 +53,24 @@ Every dispatched request flows through `_api_get`, which calls
 The gate runs on the API-relative `logical_path` (the op's declared
 path), *before* the per-target mount prefix is applied — so the allowlist
 is checked against the caller's intent, not the wire path.
+
+## Bad answers fail closed
+
+Every `/api/v1` answer is wrapped in `{"status": "success", "data": ...}`
+on Prometheus, Thanos Query and Mimir. `_api_get` checks each 200 answer
+with `success_envelope` (`connectors/prometheus/answer.py`). An empty body,
+a body that is not JSON, a JSON value that is not an object, or another
+`status` raises `PrometheusAnswerError`, so the call ends with a
+`connector_error` and no op turns the answer into an empty list or a zero.
+
+- The error text is fixed. It never holds the answer body, the path or
+  the query.
+- `fingerprint` and `probe` treat such a buildinfo answer as not
+  reachable. A bad answer on a best-effort count (targets, alerts, rules)
+  leaves that count `None`.
+- `prometheus.targets` also needs a `data.activeTargets` list. Without one
+  it raises, so a broken answer never reads as zero targets down. Only a
+  `state=dropped` read may leave that list out.
 
 ## Ops
 
@@ -156,7 +177,8 @@ Limits:
 - `target_health` is left out when there are no active targets (for
   example `state=dropped`). An empty list would be picked as the
   collection and stop a large `droppedTargets` body from being kept
-  whole as a document record. `target_health_totals` is always present.
+  whole as a document record. `target_health_totals` is present on every
+  answer the op returns.
 - When the body is reduced on `target_health`, the raw `data` object is
   not part of the stored rows. Call with `state=dropped` to read dropped
   targets; that body has no `target_health` and is kept whole as a
