@@ -14,8 +14,7 @@
   from the op id: an op id with dots (``vault.kv.read``) would read as CSS
   classes in an ``#id`` selector, and no element would match.
 
-  A refused edit (400, or the 403 for a tenant admin turning approval off)
-  answers with the "Edit rejected" panel and the error status. Every edit
+  A refused edit (400 or 403) answers with the "Edit rejected" panel and the error status. Every edit
   form carries ``data-review-op-edit``, so ``review-op-edit-refused.js``
   puts that panel into the row's ``data-review-op-error`` slot. The row
   stays as it was, because the edit did not land. The ``op_id`` is the
@@ -25,22 +24,18 @@
   the request reaches exactly this operation, also for an op id with a
   ``./``, a ``//``, a ``%2F``, a ``?`` or a ``#`` in it.
 
-  Governance footgun (loosening confirms): a LOOSENING edit widens the
-  safety boundary, so it is confirm-gated via ``hx-confirm``
-  (https://htmx.org/attributes/hx-confirm/) before it fires; a TIGHTENING
-  edit applies directly. Direction is computed from the op's CURRENT
-  value:
-    * ``is_enabled`` toggle: enable (false->true) loosens -> confirm;
-      disable (true->false) tightens -> direct.
-    * ``requires_approval`` toggle: remove approval (true->false) loosens
-      -> confirm; add approval (false->true) tightens -> direct.
-    * ``safety_level`` ``<select>``: any relaxation loosens; the select is
-      confirm-gated (a blanket confirm never under-confirms a loosening).
+  The risk level and the approval setting are read-only here for everyone.
+  The Policy is the one place that sets them, so the row shows them as
+  badges with a link to ``/ui/policy``. The row edits only the catalog:
+  the enabled switch and the custom description.
 
-  Soft-hide: when ``is_tenant_admin`` is false the controls render as
-  read-only badges (no forms) -- an operator sees the op's current
-  governance state but no edit affordances. The PATCH route's
-  ``resolve_operator_or_403`` is the security authority regardless.
+  Enabling an operation makes it callable by agents, so the enable asks
+  first via ``hx-confirm`` (https://htmx.org/attributes/hx-confirm/);
+  a disable applies directly.
+
+  Soft-hide: when ``is_tenant_admin`` is false the row has no forms, only
+  badges. The PATCH route's ``resolve_operator_or_403`` is the security
+  authority regardless.
 
   ``warnings`` carries ``EditOpResponse.warnings`` (the enable-time
   connector-tier advisory: ``unreplaced_auto_shim`` for a bare ingest
@@ -58,21 +53,15 @@
     * ``connector_id``   -- str: the ``<impl_id>-<version>`` key.
     * ``op``             -- dict: {op_id, summary, description,
                             custom_description, safety_level,
-                            requires_approval, classified_safety_level,
-                            is_enabled, tenant_enabled, tags, category,
-                            labels, suggested?}. ``suggested`` is MEHO's
-                            suggestion of the attributes of an imported op.
-                            ``safety_level`` / ``requires_approval`` are
-                            the effective values (operator overrides
-                            applied, #4711).
+                            requires_approval, is_enabled, tenant_enabled,
+                            tags, category, labels, suggested?}.
+                            ``suggested`` is MEHO's suggestion of the
+                            attributes of an imported op. ``safety_level``
+                            and ``requires_approval`` are the values in
+                            force, shown read-only.
     * ``is_tenant_admin``-- bool: edit controls vs read-only badges.
     * ``copy_query``     -- str: ``?prefer=<copy>`` of the picked copy, or
                             empty; the edit goes to that copy.
-    * ``op_policy_shared`` -- bool: the connector id has a tenant copy and
-                            an install-wide copy. The risk level and the
-                            approval setting hold for both, so the row shows
-                            them read-only; the group body says why, once
-                            (``_review_group_body.html``).
     * ``csrf_token``     -- str: minted double-submit token.
     * ``warnings``       -- list[dict]: {code, connector_class, message}
                             EditOpResponse advisories (empty on read /
@@ -82,10 +71,11 @@
 {% from "_components.html" import badge %}
 {%- set patch_url = "/ui/connectors/registry/" ~ connector_id ~ "/review/operation" ~ (copy_query | default("")) -%}
 {%- set row_id = "review-op-row-" ~ op.op_id -%}
-{#- Why "dangerous" can show next to "approval: off": the switch only says
-    whether every call waits; by the default policy a call from an agent or
-    the command line still waits unless the operation is safe (#8170). -#}
-{%- set approval_hint = "Every call waits for a person to approve it." if op.requires_approval else "Approval off: this switch does not make every call wait. By the default policy, a call from an agent or the command line still waits for approval unless the operation is safe." -%}
+{#- Why "dangerous" can show next to "approval: by policy": only a
+    stored "every call waits" makes every call wait; otherwise the Policy
+    decides, and by the default policy a call from an agent or the command
+    line still waits unless the operation is safe. -#}
+{%- set approval_hint = "Every call waits for a person to approve it." if op.requires_approval else "The Policy decides which calls wait. By the default policy, a call from an agent or the command line waits for approval unless the operation is safe." -%}
 <li
   id="{{ row_id }}"
   class="flex flex-col gap-1.5 py-2"
@@ -112,103 +102,35 @@
     {% endif %}
   </div>
 
+  {#- ---- Risk level and approval: read-only, set by the Policy ---- -#}
+  <div class="flex flex-wrap items-center gap-2 text-xs" data-op-policy>
+    {%- set safety = op.safety_level -%}
+    <span data-current-safety="{{ safety }}"
+          title="Risk level: how much harm a call can do.">
+      {%- if safety in ("dangerous", "destructive") -%}
+        {{ badge(safety, variant="error", size="xs") }}
+      {%- elif safety == "caution" -%}
+        {{ badge(safety, variant="warning", size="xs") }}
+      {%- else -%}
+        {{ badge(safety, variant="quiet", size="xs") }}
+      {%- endif -%}
+    </span>
+    <span data-current-approval="{{ 'true' if op.requires_approval else 'false' }}" title="{{ approval_hint }}">
+      {{- badge("every call waits for approval" if op.requires_approval else "approval: by policy", variant="outline", size="xs") -}}
+    </span>
+    <a class="link link-hover" href="/ui/policy" data-op-policy-link>change in Policy</a>
+  </div>
+
   {% if is_tenant_admin %}
     {#- ---- Edit controls (tenant_admin) ----
         Each control is its own micro-form so a change to one field does
-        not bundle the others; the handler treats an omitted field as "no
-        edit". All four PATCH the same route with the op id of the row as
+        not bundle the other; the handler treats an omitted field as "no
+        edit". Both PATCH the same route with the op id of the row as
         the hidden field ``op_id``, and swap this row's outerHTML. -#}
     <div
       class="flex flex-wrap items-center gap-3 text-xs"
       data-op-edit-controls
     >
-      {% if op_policy_shared | default(false) %}
-        {#- The risk level and approval are stored for the operation in the
-            tenant, so they hold for the tenant copy and the install-wide
-            copy alike; this view does not change them. -#}
-        <span class="flex items-center gap-1" data-op-policy-every-copy>
-          <span class="badge badge-xs badge-ghost" data-current-safety="{{ op.safety_level }}"
-                title="Risk level: how much harm a call can do. Set for this tenant's import and the install-wide import.">{{ op.safety_level }}</span>
-          <span class="badge badge-xs badge-ghost" data-current-approval="{{ 'true' if op.requires_approval else 'false' }}"
-                title="{{ approval_hint }}">
-            {{ "approval: on" if op.requires_approval else "approval: off" }}
-          </span>
-        </span>
-      {% else %}
-      {#- safety_level select: confirm-gated (relaxation loosens). -#}
-      <form
-        class="flex items-center gap-1"
-        hx-patch="{{ patch_url }}"
-        hx-target="closest [data-review-op-row]"
-        data-review-op-edit
-        hx-swap="outerHTML"
-        hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
-        hx-confirm="Change the safety level of {{ op.op_id }}? Relaxing it widens what agents may call without extra gating."
-      >
-        <input type="hidden" name="op_id" value="{{ op.op_id }}" />
-        <label class="text-subtle" for="safety-{{ row_id }}">safety</label>
-        <select
-          id="safety-{{ row_id }}"
-          name="safety_level"
-          class="select select-xs"
-          data-control="safety_level"
-          onchange="this.form.requestSubmit()"
-        >
-          {#- #4711: only levels at or above the classification. Lowering the
-              classification needs a pull request, not an edit. -#}
-          {%- set levels = ["safe", "caution", "dangerous", "destructive"] -%}
-          {% for level in levels[levels.index(op.classified_safety_level | default("safe")):] %}
-            <option value="{{ level }}" {{ "selected" if op.safety_level == level else "" }}>
-              {{ level }}
-            </option>
-          {% endfor %}
-        </select>
-      </form>
-
-      {#- requires_approval toggle: removing approval loosens -> confirm;
-          adding approval tightens -> direct. The hidden field submits the
-          TARGET value (the flip of the current state). -#}
-      <form
-        class="flex items-center gap-1"
-        hx-patch="{{ patch_url }}"
-        hx-target="closest [data-review-op-row]"
-        data-review-op-edit
-        hx-swap="outerHTML"
-        hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
-        {% if op.requires_approval %}
-          hx-confirm="Remove the approval requirement on {{ op.op_id }}? Calls will dispatch without an operator decision."
-        {% endif %}
-        data-control-form="requires_approval"
-      >
-        <input type="hidden" name="op_id" value="{{ op.op_id }}" />
-        <input type="hidden" name="requires_approval" value="{{ "false" if op.requires_approval else "true" }}" />
-        {% if op.requires_approval %}
-          {#- #4711: turning approval off is a platform-admin act with a
-              written reason; the server refuses it without one. -#}
-          <input
-            type="text"
-            name="reason"
-            class="input input-xs"
-            maxlength="1024"
-            required
-            placeholder="reason to turn approval off"
-            aria-label="Reason to turn approval off for {{ op.op_id }}"
-            data-control="approval_reason"
-            autocomplete="off"
-          />
-        {% endif %}
-        <button
-          type="submit"
-          class="btn btn-xs {{ 'btn-outline' if op.requires_approval else 'btn-ghost' }}"
-          data-control="requires_approval"
-          data-current="{{ 'true' if op.requires_approval else 'false' }}"
-          title="{{ approval_hint }}"
-        >
-          {{ "approval: on" if op.requires_approval else "approval: off" }}
-        </button>
-      </form>
-      {% endif %}
-
       {#- is_enabled toggle: enable loosens -> confirm; disable tightens
           -> direct. The hidden field submits the TARGET value. -#}
       <form
@@ -281,17 +203,6 @@
   {% else %}
     {#- ---- Read-only badges (operator soft-hide) ---- -#}
     <div class="flex flex-wrap items-center gap-2 text-xs" data-op-readonly>
-      {%- set safety = op.safety_level -%}
-      {% if safety == "dangerous" %}
-        {{ badge(safety, variant="error", size="xs") }}
-      {% elif safety == "caution" %}
-        {{ badge(safety, variant="warning", size="xs") }}
-      {% else %}
-        {{ badge(safety, variant="quiet", size="xs") }}
-      {% endif %}
-      {% if op.requires_approval %}
-        <span title="{{ approval_hint }}">{{ badge("approval", variant="outline", size="xs") }}</span>
-      {% endif %}
       <span class="badge badge-xs {{ 'badge-success' if op.is_enabled else 'badge-ghost' }}">
         {{ "enabled" if op.is_enabled else "disabled" }}
       </span>

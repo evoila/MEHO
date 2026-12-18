@@ -20,6 +20,7 @@ would have hit before the operator was stripped from the lookup name.
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from meho_backplane.operations._branches import _RFC6570_RESERVED_SAFE, _substitute_path
@@ -109,6 +110,9 @@ def test_reserved_expansion_encodes_query_and_fragment_delimiters() -> None:
         "a/..",  # trailing
         "../../etc/passwd",  # multi-level
         "%2e%2e/x",  # already percent-encoded
+        ".",  # a single dot: the HTTP client drops it, so the path loses a part
+        "a/./b",  # a single dot inside
+        "%2e",  # a single dot, percent-encoded
     ],
 )
 def test_dot_segment_value_is_rejected_before_substitution(value: str) -> None:
@@ -123,6 +127,19 @@ def test_dot_segment_value_is_rejected_before_substitution(value: str) -> None:
         _substitute_path("/v1/{+p}", {"p": value})
     with pytest.raises(ValueError, match="traversal"):
         _substitute_path("/v1/{p}", {"p": value})
+
+
+def test_single_dot_value_never_drops_a_path_part_on_the_wire() -> None:
+    """``id="."`` must not turn ``/users/{id}/sessions`` into ``/users/sessions``.
+
+    httpx removes dot segments when it builds the URL, so without the check
+    the request would reach a different endpoint than the policy check, the
+    approval and the audit row named.
+    """
+    with pytest.raises(ValueError, match="'\\.'"):
+        _substitute_path("/api/v1/users/{id}/sessions", {"id": "."})
+    path = _substitute_path("/api/v1/users/{id}/sessions", {"id": "v1.2"})
+    assert httpx.URL("https://api.example.test" + path).path == "/api/v1/users/v1.2/sessions"
 
 
 def test_dot_in_a_larger_segment_is_data_not_a_dot_segment() -> None:

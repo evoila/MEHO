@@ -511,7 +511,7 @@ target-failure mode returns a 4xx.
 
 The shared resolver `resolve_ingested_request` deliberately *raises* on a
 path-template fault — `KeyError` for an unsubstituted path var, `ValueError`
-for a path value carrying a `..` traversal dot-segment (#S04), `RuntimeError`
+for a path value carrying a `.` or `..` dot-segment (#S04), `RuntimeError`
 for a descriptor missing its method/path — because the **execute** path relies
 on the dispatcher's generic `except` to convert them to a structured
 `connector_error`. The preview path has no such wrapper, so
@@ -527,7 +527,7 @@ The `ValueError` arm closes an in-path escape: reserved expansion (`{+var}` /
 carry extra segments or a `..` dot-segment and address a different resource
 than the op the governance/audit gate authorised (the gate keys on
 `descriptor.op_id`, never the resolved wire path). `_substitute_path` rejects a
-`..` dot-segment before encoding and the reserved safe set no longer carries
+`.` or `..` dot-segment before encoding and the reserved safe set no longer carries
 `?` / `#`, so a value can never open a query string or fragment either.
 
 ## Redaction

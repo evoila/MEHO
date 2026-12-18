@@ -64,6 +64,7 @@ collision; T1 produces what the spec literally says.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import ipaddress
@@ -79,12 +80,10 @@ import httpx
 import yaml
 from jsonschema.exceptions import ValidationError as _JsonSchemaValidationError
 from jsonschema.exceptions import best_match as _best_schema_error
-from openapi_spec_validator.schemas import (
-    openapi_v30_schema_validator as _oas30_schema_validator,
-)
-from openapi_spec_validator.schemas import (
-    openapi_v31_schema_validator as _oas31_schema_validator,
-)
+from jsonschema.protocols import Validator as _JsonSchemaValidator
+from jsonschema.validators import validator_for as _validator_for
+from openapi_spec_validator.schemas import schema_v30 as _oas30_schema
+from openapi_spec_validator.schemas import schema_v31 as _oas31_schema
 
 from meho_backplane.connectors._shared.pinned_transport import build_pinned_sync_transport
 from meho_backplane.delete_names import (
@@ -590,8 +589,23 @@ def _project_spec_bytes_to_protos(
     :func:`parse_openapi_with_provenance`: everything after the raw
     bytes are in hand (so the sha256 can be taken over those same bytes
     before this runs).
+
+    Raises:
+        InvalidSpecError: Also when the file is nested too deep to read
+            (Python's ``RecursionError`` in the decoder or a later step).
     """
-    spec = _decode_spec(spec_bytes)
+    try:
+        return _project_decoded_spec(_decode_spec(spec_bytes), spec_source=spec_source)
+    except RecursionError as exc:
+        raise InvalidSpecError("OpenAPI document is nested too deep to read") from exc
+
+
+def _project_decoded_spec(
+    spec: dict[str, Any],
+    *,
+    spec_source: str | None,
+) -> list[EndpointDescriptorProto]:
+    """Validate + project a decoded spec into descriptor protos."""
     _validate_openapi_version(spec)
     _validate_openapi_structure(spec)
 
@@ -1019,12 +1033,21 @@ def _decode_spec(content: bytes) -> dict[str, Any]:
     when available; JSON parsing uses stdlib.
 
     Raises:
-        InvalidSpecError: Root document isn't a mapping.
+        InvalidSpecError: Root document isn't a mapping, the document is
+            nested too deep to read (``RecursionError``), or a value cannot
+            be read (a number with more digits than Python reads).
         yaml.YAMLError: Malformed YAML.
         json.JSONDecodeError: Malformed JSON.
     """
     fmt = detect_spec_format(content)
-    parsed: Any = json.loads(content) if fmt == "json" else _load_yaml_spec(content)
+    try:
+        parsed: Any = json.loads(content) if fmt == "json" else _load_yaml_spec(content)
+    except RecursionError as exc:
+        raise InvalidSpecError("OpenAPI document is nested too deep to read") from exc
+    except (json.JSONDecodeError, InvalidSpecError):
+        raise
+    except ValueError as exc:
+        raise InvalidSpecError(f"OpenAPI document has a value that cannot be read: {exc}") from exc
     if not isinstance(parsed, dict):
         raise InvalidSpecError(
             f"OpenAPI document must parse to a mapping, got {type(parsed).__name__}"
@@ -1135,6 +1158,18 @@ def _validate_openapi_version(spec: dict[str, Any]) -> None:
         )
 
 
+@functools.cache
+def _metaschema_validator(version: str) -> _JsonSchemaValidator:
+    """The ``jsonschema`` validator of the OpenAPI *version* metaschema.
+
+    Built here, not taken from ``openapi_spec_validator``: that package
+    switches to ``jsonschema-rs`` when it is installed, and its errors have
+    another shape (no ``json_path``, a ``ValueError`` on a number key).
+    """
+    schema = _oas31_schema if version == "3.1" else _oas30_schema
+    return _validator_for(schema)(schema)
+
+
 def _validate_openapi_structure(spec: dict[str, Any]) -> None:
     """Refuse a 3.x document that violates the official OpenAPI metaschema.
 
@@ -1167,12 +1202,16 @@ def _validate_openapi_structure(spec: dict[str, Any]) -> None:
     violations (``paths`` as a list, a non-object ``responses``, a missing
     required field) are refused here.
     """
-    validator = (
-        _oas31_schema_validator
-        if spec.get("openapi", "").startswith("3.1")
-        else _oas30_schema_validator
-    )
-    error: _JsonSchemaValidationError | None = _best_schema_error(validator.iter_errors(spec))
+    validator = _metaschema_validator("3.1" if spec.get("openapi", "").startswith("3.1") else "3.0")
+    try:
+        error: _JsonSchemaValidationError | None = _best_schema_error(validator.iter_errors(spec))
+    except TypeError as exc:
+        # jsonschema matches key patterns with ``re.search``, which raises on
+        # a key that is not text: YAML reads an unquoted ``200:`` as a number.
+        raise InvalidSpecError(
+            "OpenAPI document has a key that is not text, for example an unquoted "
+            "response code like `200:`. Put the key in quotes (`'200':`) and import again."
+        ) from exc
     if error is None:
         return
     raise InvalidSpecError(

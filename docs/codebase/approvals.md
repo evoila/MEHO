@@ -4394,7 +4394,18 @@ The per-op preview is opt-in via a builder registry in
   `meho_approvals_get` and `meho_approvals_list` read the stored request
   through `proposed_effect_for_agent`: with the switch off, an op behind
   a builder switch shows the generic params echo of its stored params,
-  and an op with person-only keys shows its preview without them.
+  and an op with person-only keys shows its preview without them. The
+  top-level copy of the card's `blast_radius` block (what else the call
+  touches) goes too: always for an op behind a builder switch, and for an
+  op with person-only keys when `blast_radius` is one of them. That holds
+  for a card with no full preview next to the block, too. The REST reads
+  (`GET /api/v1/approvals`, `GET /api/v1/approvals/{id}` and
+  `POST /api/v1/approvals/{id}/withdraw`) give an agent, service or
+  runner login the card without its `blast_radius` block, at the top and
+  in the preview, while `blast_radius_hidden_for_agent` is true; the
+  single read also leaves `reviewer_context.blast_radius` empty. With the
+  switch on, the agent session reads the whole card. A person reads the
+  whole card in every case.
   `register_agent_preview_filter(op_id, filter)` gives a caller the
   stored preview as the filter returns it, for fields deeper than the
   top-level keys; it runs after the person-only keys are gone, so an op
@@ -4804,6 +4815,28 @@ is empty today. Two credential writes have no builder and are not in the
 sweep: `vmware.composite.vm.guest.env.read` and
 `vmware.composite.vm.guest.process.list`. They are `safe`, so no call of
 theirs waits for approval by default.
+
+**Credential reads and writes: own approval and a preview.**
+`tests/cross/test_credential_ops_own_approval.py` takes each built-in
+`credential_read` and `credential_write` operation whose call waits. A read
+that returns no secret value runs at once and is not in the sweep. Two
+checks:
+
+- The check that grant create and run approval create use
+  (`cover_refusal_by_level`) must refuse every cover, so a person approves
+  each call. Since release 0.50 a cover may run a fully declared credential
+  call up to `dangerous`. The operations that use this today are listed in
+  `_COVERED_BY_LEVEL`, each with its reason: `vault.kv.read`,
+  `pfsense.config.show`, `pfsense.config.history`, `rke2.node.config.get`,
+  `k8s.secret.create` and `keycloak.user.check_login`. A new one fails CI
+  until its connector marks it with `declare_per_call_approval` or someone
+  lists it with a reason. A listed operation that is refused now fails too,
+  so the list stays short.
+- It must have a preview builder. The five credential reads that wait
+  (`vault.kv.read`, `k8s.secret.read_to_ref`, `pfsense.config.show`,
+  `pfsense.config.history`, `rke2.node.config.get`) show a text
+  (`register_effect_sentence`) that names the secret, Secret, section,
+  revision or file the call reads, never a value.
 
 ## Operator overrides and the fresh sign-in check (#4711)
 

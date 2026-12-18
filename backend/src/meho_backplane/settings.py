@@ -2539,8 +2539,10 @@ class Settings(BaseModel):
     # ``GET /ready`` (:mod:`meho_backplane.health`). Both are served on the
     # shared ingress and, unauthenticated, leak operational metrics and the
     # effective four-eyes / feature-gate posture to anyone who can reach it.
-    # Empty ("", the default) leaves both endpoints **open** — behaviour is
-    # unchanged. Set it to a shared secret to require
+    # Empty ("", the default) closes both: ``/metrics`` answers 401 and
+    # ``/ready`` leaves out ``features`` for every caller, unless
+    # ``metrics_allow_unauthenticated`` is on. Set it to a shared secret to
+    # require
     # ``Authorization: Bearer <token>`` on ``/metrics`` (constant-time
     # compared in :mod:`meho_backplane.metrics_access`); a deployment that
     # turns it on must then hand the same token to the scraper (Prometheus
@@ -2556,6 +2558,10 @@ class Settings(BaseModel):
     # spoofable ``X-Forwarded-For``. ``repr=False`` keeps the token out of
     # ``Settings`` reprs / structured logs.
     metrics_auth_token: str = Field(default="", repr=False)
+    # With no ``metrics_auth_token``, open ``/metrics`` and the ``features``
+    # block of ``/ready`` to every caller. Off by default. The chart sets it
+    # only for ``metricsAuth.enabled: false``. Ignored when a token is set.
+    metrics_allow_unauthenticated: bool = Field(default=False)
     # G11.3-T2 #823 / G0.19-T2 #1478 — autonomous-agent credential
     # sourcing for the scheduler. ``run_scheduled`` (G11.2-T2 #1096)
     # wants ``(client_id, client_secret)``; the scheduler resolves
@@ -3858,6 +3864,9 @@ def get_settings() -> Settings:
         mail_from=os.environ.get("MAIL_FROM", "").strip(),
         mail_recipient_allowlist=os.environ.get("MAIL_RECIPIENT_ALLOWLIST", ""),
         metrics_auth_token=os.environ.get("METRICS_AUTH_TOKEN", "").strip(),
+        metrics_allow_unauthenticated=parse_bool_env(
+            os.environ.get("METRICS_ALLOW_UNAUTHENTICATED", "false"),
+        ),
         scheduler_agent_secret_env_pattern=os.environ.get(
             "SCHEDULER_AGENT_SECRET_ENV_PATTERN",
             "MEHO_AGENT_SECRET_{tenant_id}_{client_id}",

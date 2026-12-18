@@ -642,11 +642,16 @@ How users get the new version is in the
   ledger, and at a GA tag no row may still be undecided:
 
   ```bash
-  grep -cE "^### Security" CHANGELOG.md                                              # headings
-  grep -cE '^\| [0-9]+ \|' docs/security/advisory-ledger.md                          # ledger rows — must be equal
-  grep -cE '^\| [0-9]+ \|.*Owed — decision pending' docs/security/advisory-ledger.md # must be 0 at a GA tag
-  gh api /repos/evoila/meho/security-advisories --jq 'length'                        # published GHSAs — record in the ledger snapshot
+  python3 scripts/release/check_advisory_ledger.py --tag vX.Y.Z   # headings == rows; at a GA tag, zero Owed rows
+  gh api /repos/evoila/meho/security-advisories --jq 'length'     # published GHSAs — record in the ledger snapshot
   ```
+
+  The script fails when a `### Security` heading has no ledger row, when
+  a row is malformed, or when a GA tag (v1.0.0 and later, no `-rc`) still
+  has an "Owed — decision pending" row. CI runs it on every pull request
+  that changes the CHANGELOG or the ledger (`advisory-ledger-check.yml`),
+  and on every `v*` tag push, where `image.yml` runs it before the build,
+  so a GA tag with an Owed row publishes no image.
 
   A heading without a row means a security fix shipped with no
   disclosure decision: add the row (class + disposition) in the

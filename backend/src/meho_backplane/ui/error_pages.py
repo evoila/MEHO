@@ -286,11 +286,11 @@ def _wants_a_page(request: Request) -> bool:
     return is_document_navigation(request.scope)
 
 
-#: The statuses that get a page. Deliberately disjoint from the three
+#: The statuses that get a page. Deliberately disjoint from the ones
 #: the session handler claims (401 ``session_expired``, 400
-#: ``authorization_state_expired``, 409 ``tenant_removed``), so the two
-#: handlers never contend for the same error and the order between them
-#: cannot change behaviour.
+#: ``authorization_state_expired`` / ``authorization_failed``, 409
+#: ``tenant_removed``), so the two handlers never contend for the same
+#: error and the order between them cannot change behaviour.
 _PAGE_STATUSES: Final[tuple[int, ...]] = (
     status.HTTP_403_FORBIDDEN,
     status.HTTP_404_NOT_FOUND,

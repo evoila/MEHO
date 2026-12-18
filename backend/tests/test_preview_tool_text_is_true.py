@@ -299,7 +299,9 @@ async def test_an_operation_the_text_promises_a_preview_for_previews_its_valid_i
         assert answer["status"] == "ok", (row.op_id, answer.get("error"))
         assert answer.get("preview_hash"), row.op_id
         checked.append(row.op_id)
-    assert set(_EFFECT_CASES) <= set(checked)
+    # The text promises an agent preview of a credential operation only with the switch on.
+    credential = {row.op_id for row in rows if descriptor_op_class(row) in _SENSITIVE_CLASSES}
+    assert set(_EFFECT_CASES) - (set() if switch_on else credential) <= set(checked)
     # Two that name their target in a param: each previews a stored target.
     assert {TARGETS_MARK_HIGH_RISK_OP_ID, TARGETS_UNMARK_HIGH_RISK_OP_ID} <= set(checked)
     assert len(checked) >= 100

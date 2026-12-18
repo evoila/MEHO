@@ -255,6 +255,8 @@ _MARKED_TYPES = {
     "WitnessChangeRefusedError",
     # URL path check: a fixed sentence with a reason code; never the refused value.
     "UnsafePathSegmentError",
+    # connector kit TLS check: fixed sentences; no host, CA pin or other target value.
+    "InsecureTransportError",
 }
 
 

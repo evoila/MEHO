@@ -298,6 +298,160 @@ async def test_service_actions_build_cmdlet(handler: Any, cmdlet: str, action: s
     }
 
 
+_NAME_OPS: list[tuple[str, Any]] = [
+    ("winsrv.service.get", winsrv_service_get),
+    ("winsrv.service.start", winsrv_service_start),
+    ("winsrv.service.stop", winsrv_service_stop),
+    ("winsrv.service.restart", winsrv_service_restart),
+]
+
+#: Names every op that takes a service name refuses.
+_BAD_SERVICE_NAMES: list[Any] = [
+    # Wildcards: ``-Name`` is a pattern, so ``*`` would act on every service.
+    "*",
+    "Win*",
+    "W32Tim?",
+    "[a-z]*",
+    "SSH]",
+    # Empty and blank.
+    "",
+    " ",
+    "\t",
+    "\u3000",
+    # Control and line-break characters.
+    "W32Time\n",
+    "W32\rTime",
+    "W32\x00Time",
+    "W32\x1bTime",
+    "W32\x7fTime",
+    "W32\x85Time",
+    "W32\u2028Time",
+    "W32\u2029Time",
+    # Format characters: zero-width, direction marks, byte-order mark.
+    "W32\u200bTime",
+    "W32\u202eTime",
+    "\ufeffW32Time",
+    # Too long.
+    "a" * 257,
+]
+
+#: Names that are not strings at all; the schema and the handler refuse them.
+_WRONG_TYPE_NAMES: list[Any] = [None, 0, 1, True, ["W32Time"], {"name": "W32Time"}]
+
+
+@pytest.mark.parametrize(("op_id", "handler"), _NAME_OPS)
+@pytest.mark.parametrize("name", _BAD_SERVICE_NAMES + _WRONG_TYPE_NAMES)
+async def test_service_ops_refuse_a_bad_name(op_id: str, handler: Any, name: Any) -> None:
+    """Refused in the schema and again in the handler, before any command runs."""
+    op = next(op for op in WINSRV_OPS if op.op_id == op_id)
+    assert validate_params(op.parameter_schema, {"name": name}) != []
+    connector = WinsrvConnector()
+    run_mock = _run('{"ok":true,"name":"x","status":"Running","rows":[],"total":0}')
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(ValueError, match="wildcard characters"),
+    ):
+        await handler(connector, _TARGET, {"name": name})
+    run_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("op_id", "handler"), _NAME_OPS)
+@pytest.mark.parametrize("name", ["W32Time\U000e0041", "W32\u2063Time", "W32\U0001d173Time"])
+async def test_service_handlers_refuse_any_format_character(
+    op_id: str, handler: Any, name: str
+) -> None:
+    """The schema lists the common format characters; the handler refuses all by category."""
+    del op_id
+    connector = WinsrvConnector()
+    run_mock = _run("{}")
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(ValueError, match="format characters"),
+    ):
+        await handler(connector, _TARGET, {"name": name})
+    run_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("op_id", "handler"), _NAME_OPS)
+async def test_service_ops_refuse_a_missing_name(op_id: str, handler: Any) -> None:
+    op = next(op for op in WINSRV_OPS if op.op_id == op_id)
+    assert validate_params(op.parameter_schema, {}) != []
+    connector = WinsrvConnector()
+    run_mock = _run('{"rows":[],"total":0}')
+    with patch.object(connector, "_run_command", run_mock), pytest.raises(ValueError):
+        await handler(connector, _TARGET, {})
+    run_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("op_id", "handler"), _NAME_OPS)
+@pytest.mark.parametrize(
+    "name",
+    ["MSSQL$SQLEXPRESS", "W32Time", "o'db", "Some Service", "Dienst-ä_1.2", "a" * 256],
+)
+async def test_service_ops_accept_a_real_name(op_id: str, handler: Any, name: str) -> None:
+    """Real names pass, ``$`` and spaces included: the name sits in a single-quoted literal."""
+    op = next(op for op in WINSRV_OPS if op.op_id == op_id)
+    assert validate_params(op.parameter_schema, {"name": name}) == []
+    connector = WinsrvConnector()
+    run_mock = _run('{"ok":true,"name":"x","status":"Running","rows":[],"total":0}')
+    with patch.object(connector, "_run_command", run_mock):
+        result = await handler(connector, _TARGET, {"name": name})
+    assert f"-Name {ps_single_quote(name)}" in _script_from_call(run_mock)
+    assert result["name"] == name
+
+
+@pytest.mark.parametrize(("op_id", "handler"), _NAME_OPS)
+async def test_service_name_error_never_shows_the_name(
+    op_id: str, handler: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A refused name may carry a pasted secret: the error and the logs show only the rule."""
+    canary = "canary-Zx9q-not-a-real-secret"
+    connector = WinsrvConnector()
+    run_mock = _run("{}")
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(ValueError) as excinfo,
+    ):
+        await handler(connector, _TARGET, {"name": f"{canary}\n*"})
+    assert canary not in str(excinfo.value)
+    assert canary not in repr(excinfo.value)
+    assert canary not in caplog.text
+    run_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("op_id", "handler"), _NAME_OPS)
+async def test_service_name_check_is_the_same_for_a_second_tenant(op_id: str, handler: Any) -> None:
+    """A target in a second tenant, with a same-named target, gets the same refusal.
+
+    The check reads only the name, never the target or its tenant, so no
+    target is a way around it.
+    """
+    tenant_b_target = _StubTarget(
+        name=_TARGET.name,
+        host="win-b.test.invalid",
+        port=22,
+        secret_ref="meho/tenant-b/winsrv/winsrv-test",
+    )
+    for target in (_TARGET, tenant_b_target):
+        connector = WinsrvConnector()
+        run_mock = _run("{}")
+        with (
+            patch.object(connector, "_run_command", run_mock),
+            pytest.raises(ValueError, match="wildcard characters"),
+        ):
+            await handler(connector, target, {"name": "*"})
+        run_mock.assert_not_awaited()
+
+
+def test_service_name_hint_states_the_rule() -> None:
+    for op_id, _handler in _NAME_OPS:
+        op = next(op for op in WINSRV_OPS if op.op_id == op_id)
+        hint = op.llm_instructions["parameter_hints"]["name"]
+        assert "256" in hint
+        assert "* ? [ ]" in hint
+        assert op.parameter_schema["properties"]["name"]["maxLength"] == 256
+
+
 # ---------------------------------------------------------------------------
 # features group
 # ---------------------------------------------------------------------------

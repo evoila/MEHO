@@ -24,6 +24,7 @@ Copyright (c) 2026 evoila Group
 | [`green-counter.md`](./green-counter.md) | 4 + 5 — 5-consecutive-merged-PR green-smoke counter + a `targets.yaml` entry for the lab's MEHO |
 | [`custom-policy-check.md`](./custom-policy-check.md) | The policy checks that need a person, on a test install (`scripts/acceptance/custom-policy-check.sh`) |
 | [`policy-plan-e2e.md`](./policy-plan-e2e.md) | The policy plan's tables, run as test cases on a test install (`scripts/acceptance/policy_plan_e2e.py`) |
+| [`live-security-check.md`](./live-security-check.md) | Probes a release candidate's install from the network: ports, TLS, headers, cookies, CSRF, locked routes, forwarded headers and roles (`scripts/acceptance/live_security_check.py`) |
 
 The `green-counter.md` contract is the producer-side spec; the
 counter implementation and the `targets.yaml` entry land on the

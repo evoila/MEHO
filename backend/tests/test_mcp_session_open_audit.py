@@ -30,6 +30,7 @@ from meho_backplane.main import app
 from meho_backplane.mcp.audit import SESSION_OPEN_OP_ID
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.schemas import INTERNAL_ERROR, PROTOCOL_VERSION
+from meho_backplane.mcp.session_binding import issue_session_id
 from meho_backplane.settings import get_settings
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
@@ -359,11 +360,11 @@ async def test_notification_writes_no_row(
 async def test_resumed_session_writes_no_row(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
 ) -> None:
-    client, _op = client_with_operator
+    client, op = client_with_operator
     response = post_mcp(
         client,
         _initialize({"name": "claude-code", "version": "2.1.0"}),
-        headers={"Mcp-Session-Id": "11111111-2222-3333-4444-555555555555"},
+        headers={"Mcp-Session-Id": str(issue_session_id(op))},
     )
 
     assert response.status_code == 200

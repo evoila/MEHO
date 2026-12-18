@@ -38,7 +38,7 @@
           "health"
         ],
         "summary": "Ready",
-        "description": "Readiness probe with deploy-time feature-gate visibility.\n\nThe verdict comes from :func:`readiness_snapshot` with the default\nwindow (:data:`DEFAULT_READINESS_TTL_S`): the probes run at most once\nper window, and every call inside it reads the cached verdict. The\nprobes do live network calls, and ``/ready`` needs no login, so a\ncaller must not be able to make them run on every call.\n``features`` is added per call, never cached.\n\nThe body depends on the opt-in ``METRICS_AUTH_TOKEN`` guard (#3499,\n#3594). When the token is unset, every caller gets the full body. When\nit is set, only a caller with the matching bearer token gets the\n``features`` block; every other caller (for example a kubelet\nreadiness probe, which cannot send a header from a Secret) gets just\n``status`` + ``checks`` with the same 200 / 503 status code. ``/ready``\nnever answers 401. See\n:func:`~meho_backplane.metrics_access.has_metrics_access`.\n\nReturns 200 with\n``{\"status\": \"ready\", \"checks\": [...], \"features\": {...}}`` when\nat least one probe is registered and every probe reports ``ok``.\nReturns 503 with\n``{\"status\": \"not_ready\", \"checks\": [...], \"features\": {...}}``\notherwise \u2014 including the fail-closed empty-registry case at the\nchassis stage. The empty case is handled explicitly because\n``all([])`` is vacuously ``True`` in Python, which would otherwise\nflip the chassis to \"ready\" with zero evidence.\n\nThe ``features`` block (G0.14-T7 #1148) enumerates the four gated\nfeatures and their configured-vs-missing-env state. It is emitted\non **both** branches \u2014 the operator's \"is this deploy correctly\nwired?\" question is independent of the probe-registry verdict.\nSee :func:`meho_backplane.features.build_features_block` for the\nblock's shape and the audit table in\n``docs/codebase/error-message-shape.md`` for why this surface\nexists (signals 16, 17).\n\nOnce the pod got its stop signal (#5024), ``/ready`` answers 503 with\n``{\"status\": \"draining\", \"checks\": []}`` and runs no probe, so no new\ntraffic is sent to a pod that is stopping.",
+        "description": "Readiness probe with deploy-time feature-gate visibility.\n\nThe verdict comes from :func:`readiness_snapshot` with the default\nwindow (:data:`DEFAULT_READINESS_TTL_S`): the probes run at most once\nper window, and every call inside it reads the cached verdict. The\nprobes do live network calls, and ``/ready`` needs no login, so a\ncaller must not be able to make them run on every call.\n``features`` is added per call, never cached.\n\nThe body depends on the ``METRICS_AUTH_TOKEN`` guard.\nWhen the token is unset, no caller gets the ``features`` block unless\n``METRICS_ALLOW_UNAUTHENTICATED`` is on. When it is set, only a caller\nwith the matching bearer token gets the ``features`` block; every other\ncaller (for example a kubelet\nreadiness probe, which cannot send a header from a Secret) gets just\n``status`` + ``checks`` with the same 200 / 503 status code. ``/ready``\nnever answers 401. See\n:func:`~meho_backplane.metrics_access.has_metrics_access`.\n\nReturns 200 with\n``{\"status\": \"ready\", \"checks\": [...], \"features\": {...}}`` when\nat least one probe is registered and every probe reports ``ok``.\nReturns 503 with\n``{\"status\": \"not_ready\", \"checks\": [...], \"features\": {...}}``\notherwise \u2014 including the fail-closed empty-registry case at the\nchassis stage. The empty case is handled explicitly because\n``all([])`` is vacuously ``True`` in Python, which would otherwise\nflip the chassis to \"ready\" with zero evidence.\n\nThe ``features`` block (G0.14-T7 #1148) enumerates the four gated\nfeatures and their configured-vs-missing-env state. It is emitted\non **both** branches \u2014 the operator's \"is this deploy correctly\nwired?\" question is independent of the probe-registry verdict.\nSee :func:`meho_backplane.features.build_features_block` for the\nblock's shape and the audit table in\n``docs/codebase/error-message-shape.md`` for why this surface\nexists (signals 16, 17).\n\nOnce the pod got its stop signal (#5024), ``/ready`` answers 503 with\n``{\"status\": \"draining\", \"checks\": []}`` and runs no probe, so no new\ntraffic is sent to a pod that is stopping.",
         "operationId": "ready_ready_get",
         "responses": {
           "200": {
@@ -11189,7 +11189,7 @@
           "runner-principals"
         ],
         "summary": "Grant Runner Write Capability",
-        "description": "Grant one ``remote-write`` capability to a runner (#3190).\n\nThe **separate human step** a write capability requires after enrollment:\n``tenant_admin`` only, and never reachable by a runner's own read-only,\nroute-caged token \u2014 so a runner cannot widen its own allowlist (threat T7,\ndecision recommendation 2). Programmatic enrollment grants no write\ncapability at birth; this route is the only path that adds one. The grant\nis bound at issuance (``created_by_sub`` records the operator) and\nidempotent on ``(op_pattern, target_scope)``. 404 when the runner is\nunknown or revoked.",
+        "description": "Grant one ``remote-write`` capability to a runner (#3190).\n\nThe **separate human step** a write capability requires after enrollment:\na person with ``tenant_admin`` only (a service or agent login gets 403\n``human_principal_required``), and never reachable by a runner's own read-only,\nroute-caged token \u2014 so a runner cannot widen its own allowlist (threat T7,\ndecision recommendation 2). Programmatic enrollment grants no write\ncapability at birth; this route is the only path that adds one. The grant\nis bound at issuance (``created_by_sub`` records the operator) and\nidempotent on ``(op_pattern, target_scope)``. 404 when the runner is\nunknown or revoked.",
         "operationId": "grant_runner_write_capability_api_v1_runner_principals__name__write_allowlist_post",
         "parameters": [
           {
@@ -16057,11 +16057,31 @@
         "tags": [
           "ui-auth"
         ],
-        "summary": "Ui Auth Logout",
-        "description": "Revoke the session row, clear the cookie, 302 to the end-session URL.",
-        "operationId": "ui_auth_logout_ui_auth_logout_get",
+        "summary": "Ui Auth Logout Page",
+        "description": "Show the \"Sign out\" page. Revokes nothing and clears no cookie.\n\nA ``GET`` can come from a link or an image on another site, so it\nmust not end the session. The page's button sends the\n``POST`` with the CSRF token; the page also sets the matching\n``meho_csrf`` cookie, as every console page does. With no session\ncookie there is nothing to sign out: 302 to the login page.",
+        "operationId": "ui_auth_logout_page_ui_auth_logout_get",
         "responses": {
-          "302": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ui-auth"
+        ],
+        "summary": "Ui Auth Logout",
+        "description": "Revoke the session row, clear the cookie, 303 to the end-session URL.\n\nOnly ``POST``: the CSRF middleware has checked the token before this\nruns. Also clears the ``meho_csrf`` cookie: its token is bound to the\nsession that just ended.",
+        "operationId": "ui_auth_logout_ui_auth_logout_post",
+        "responses": {
+          "303": {
             "description": "Successful Response"
           }
         }
@@ -28887,7 +28907,7 @@
     "/metrics": {
       "get": {
         "summary": "Metrics",
-        "description": "Prometheus exposition endpoint.\n\nReturns the default registry contents (process / GC collectors +\nthe ``http_requests_total`` counter the middleware increments) in\nthe legacy ``text/plain; version=0.0.4`` format that every\nPrometheus scraper understands.\n\nGuarded by :func:`~meho_backplane.metrics_access.verify_metrics_access`\n(#3499): open by default, but when ``METRICS_AUTH_TOKEN`` is set the\ncaller must present a matching bearer token or the request is refused\n401 before any registry content is rendered.",
+        "description": "Prometheus exposition endpoint.\n\nReturns the default registry contents (process / GC collectors +\nthe ``http_requests_total`` counter the middleware increments) in\nthe legacy ``text/plain; version=0.0.4`` format that every\nPrometheus scraper understands.\n\nGuarded by :func:`~meho_backplane.metrics_access.verify_metrics_access`:\nthe caller must present the ``METRICS_AUTH_TOKEN`` bearer\ntoken or the request is refused 401 before any registry content is\nrendered. With no token set it is refused too, unless\n``METRICS_ALLOW_UNAUTHENTICATED`` is on.",
         "operationId": "metrics_metrics_get",
         "responses": {
           "200": {

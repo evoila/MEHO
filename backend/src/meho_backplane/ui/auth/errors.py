@@ -35,32 +35,35 @@ htmx requests and for requests whose ``Accept`` header names
   ``reason=session_ended``, so the person sees "Your session ended.
   Please sign in again." before the login.
 
-* **Expired callback state** (G0.29 #2089, Leg 1) -- status ``400``
-  **and** detail
+* **Sign-in or touch link that cannot finish** (G0.29 #2089) --
+  status ``400`` **and** detail
   :data:`~meho_backplane.ui.auth.routes.AUTHORIZATION_STATE_EXPIRED_DETAIL`
-  **and** path ``/ui/auth/callback``. The operator let the login
-  window lapse (``STATE_TTL``), so the ``state`` / PKCE verifier
-  expired. Answered with a ``303`` to ``/ui/auth/login`` to restart the
-  flow on one click. No cookie is touched -- the callback runs
-  pre-session. No ``return_to`` is carried: it was stashed with the
-  now-expired verifier and cannot be recovered.
+  or ``authorization_failed`` **and** path under ``/ui/``. The person
+  let the sign-in or passkey-touch window lapse, so the ``state``
+  expired, or the login server said no. The login callback, the
+  approval sign-in callback and the "finish" step of every passkey
+  touch raise these codes. A browser that opened the address as a page
+  gets :data:`CALLBACK_FAILED_TEMPLATE`: one plain line that says
+  nothing was approved, a **Sign in again** button and a **Back to
+  Approvals** button. It is a page, not a redirect, because the
+  installed console app has no address bar: a raw JSON body left the
+  person with no way back, and a silent restart hid that the touch
+  did not count. No cookie is touched.
 
-Non-HTML callers on either shape get the regular structured JSON body
+Callers that are not a page load get the regular structured JSON body
 (the ``session_expired`` case also drops the dead cookie).
 **Everything else** -- other detail codes, other statuses, other
-paths, the callback's genuine IdP ``authorization_failed`` and its
-token-endpoint ``502`` -- delegates verbatim to
+paths, the callback's token-endpoint ``502`` -- delegates verbatim to
 :func:`fastapi.exception_handlers.http_exception_handler`, so the
 chassis-wide error contract (including ``/api/*``'s structured 401
 codes) is bit-for-bit unchanged.
 
 Scoping each interception to a specific detail code -- ``session_expired``
 minted only by :mod:`meho_backplane.ui.auth.refresh`,
-``authorization_state_expired`` minted only by the recoverable branch
-of :mod:`meho_backplane.ui.auth.routes` -- rather than to "any 401/400
-with an HTML Accept" is deliberate: blanket-redirecting would swallow
-real diagnostics (``signature_verification_failed``, an IdP-declined
-``authorization_failed``) behind a login bounce loop.
+``authorization_state_expired`` / ``authorization_failed`` minted only
+by the sign-in and touch flows -- rather than to "any 401/400 with an
+HTML Accept" is deliberate: a blanket rule would swallow real
+diagnostics (``signature_verification_failed``) behind a generic page.
 
 References
 ----------
@@ -80,7 +83,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from meho_backplane.ui.auth.refresh import SESSION_EXPIRED_DETAIL
 from meho_backplane.ui.auth.routes import (
     AUTHORIZATION_STATE_EXPIRED_DETAIL,
-    LOGIN_PATH,
     clear_session_cookie,
     login_location,
     page_from_htmx_current_url,
@@ -90,18 +92,30 @@ from meho_backplane.ui.auth.tenant import (
     TENANT_REMOVED_DETAIL,
     TENANT_REMOVED_NOTICE,
 )
+from meho_backplane.ui.fragment_guard import is_document_navigation
+from meho_backplane.ui.security_headers import FRAME_ANCESTORS_CSP, X_FRAME_OPTIONS
+from meho_backplane.ui.templating import get_templates
 
-__all__ = ["ui_session_expired_exception_handler"]
+__all__ = ["CALLBACK_FAILED_TEMPLATE", "ui_session_expired_exception_handler"]
 
 
 _UI_PREFIX = "/ui/"
 
-#: Exact path of the OAuth callback handler. The recoverable
-#: callback-state interception below is scoped to this one route so a
-#: ``400 authorization_state_expired`` raised from anywhere else (there
-#: is nowhere else today, but the scoping is defence-in-depth) is left
-#: to FastAPI's stock JSON handler.
-_CALLBACK_PATH = "/ui/auth/callback"
+#: The recovery page for a sign-in or touch link that cannot finish.
+CALLBACK_FAILED_TEMPLATE = "auth/callback_failed.html"
+
+#: The words of the recovery page, by detail code. Fixed here and never
+#: taken from the request, so the address cannot put text on the page.
+_CALLBACK_FAILED_PAGES: dict[str, tuple[str, str]] = {
+    AUTHORIZATION_STATE_EXPIRED_DETAIL: (
+        "Link expired",
+        "This sign-in or touch link expired. Nothing was approved.",
+    ),
+    "authorization_failed": (
+        "Sign-in did not finish",
+        "The login server did not finish this sign-in. Nothing was approved.",
+    ),
+}
 
 
 def _is_session_expired_ui_request(request: Request, exc: StarletteHTTPException) -> bool:
@@ -113,21 +127,20 @@ def _is_session_expired_ui_request(request: Request, exc: StarletteHTTPException
     )
 
 
-def _is_expired_callback_state_request(request: Request, exc: StarletteHTTPException) -> bool:
-    """True when *exc* is the recoverable expired-callback-state 400.
+def _is_callback_failed_request(request: Request, exc: StarletteHTTPException) -> bool:
+    """True when *exc* is a sign-in or touch link that cannot finish, on a ``/ui/*`` path.
 
-    Matches the ``400 authorization_state_expired`` raised by
-    :func:`meho_backplane.ui.auth.routes._exchange_or_translate` on
-    ``GET /ui/auth/callback`` when the ``state`` / verifier expired or
-    mismatched (G0.29 #2089, Leg 1). Scoped to the callback path and
-    that exact detail code so the genuine IdP ``?error=`` path (which
-    raises ``authorization_failed``) and the token-endpoint-unreachable
-    502 are never swept into the login-restart affordance.
+    Matches the ``400`` with detail ``authorization_state_expired`` (the
+    ``state`` expired, was used already, or belongs to another browser)
+    or ``authorization_failed`` (the login server said no). The login
+    callback, the approval sign-in callback and the touch "finish" steps
+    raise them. The token-endpoint-unreachable 502 is not matched.
     """
     return (
         exc.status_code == status.HTTP_400_BAD_REQUEST
-        and exc.detail == AUTHORIZATION_STATE_EXPIRED_DETAIL
-        and request.url.path == _CALLBACK_PATH
+        and isinstance(exc.detail, str)
+        and exc.detail in _CALLBACK_FAILED_PAGES
+        and request.url.path.startswith(_UI_PREFIX)
     )
 
 
@@ -205,26 +218,6 @@ def _htmx_login_redirect(request: Request) -> Response:
     return response
 
 
-def _login_restart_redirect() -> RedirectResponse:
-    """303 to a fresh login flow after an expired callback state.
-
-    Unlike :func:`_login_redirect`, no ``return_to`` is carried: the
-    originally-requested path was stashed in the PKCE verifier store
-    keyed on the ``state`` that just expired, so it is unrecoverable by
-    the time this handler runs. A bare ``/ui/auth/login`` restarts the
-    flow and lands the operator on the ``/ui/`` default -- the same
-    outcome a manual "start over" produces, minus the hand-navigation.
-
-    ``303 See Other`` (not 302) is the correct status for "the recovery
-    is a *new GET* on the login route": it tells the browser to follow
-    with GET regardless of the original method, and side-steps the
-    302-method-preservation ambiguity older agents carry.
-    """
-    response = RedirectResponse(url=LOGIN_PATH, status_code=status.HTTP_303_SEE_OTHER)
-    response.headers["cache-control"] = "no-store"
-    return response
-
-
 async def _handle_session_expired(request: Request, exc: StarletteHTTPException) -> Response:
     """Map the refresh-failure 401 to a login bounce (htmx, HTML) or JSON body.
 
@@ -259,23 +252,41 @@ async def _handle_session_expired(request: Request, exc: StarletteHTTPException)
     return response
 
 
-async def _handle_expired_callback_state(request: Request, exc: StarletteHTTPException) -> Response:
-    """Map the recoverable expired-callback-state 400 to a login restart.
+def _render_callback_failed(request: Request, detail: str) -> Response:
+    """Render the recovery page for *detail*, with the request's ``400``.
 
-    HTML navigations (an operator who let the login window lapse) get a
-    ``303`` back to ``/ui/auth/login`` so the flow restarts on one click
-    instead of dead-ending on raw JSON (G0.29 #2089, Leg 1). No cookie
-    is touched -- the callback runs pre-session, so there is no
-    ``__Host-meho_session`` to clear. Non-HTML / scripted callers keep the
-    structured ``authorization_state_expired`` body.
+    The anti-framing headers are stamped here, as
+    :mod:`meho_backplane.ui.error_pages` does for its pages, so the page
+    never depends on which middleware ran.
     """
-    accept = request.headers.get("accept", "")
-    if "text/html" in accept:
+    heading, message = _CALLBACK_FAILED_PAGES[detail]
+    response: Response = get_templates().TemplateResponse(
+        request,
+        CALLBACK_FAILED_TEMPLATE,
+        {"heading": heading, "message": message, "detail": detail},
+        status_code=status.HTTP_400_BAD_REQUEST,
+    )
+    response.headers["cache-control"] = "no-store"
+    response.headers["Content-Security-Policy"] = FRAME_ANCESTORS_CSP
+    response.headers["X-Frame-Options"] = X_FRAME_OPTIONS
+    return response
+
+
+async def _handle_callback_failed(request: Request, exc: StarletteHTTPException) -> Response:
+    """Show the recovery page to a browser; keep the JSON body for everyone else.
+
+    A page load (:func:`~meho_backplane.ui.fragment_guard.is_document_navigation`:
+    ``Sec-Fetch-Dest: document``, or an ``Accept`` that asks for HTML)
+    gets the page. An htmx request, ``fetch`` or a script that asks for
+    ``application/json`` keeps the structured ``detail``.
+    """
+    if is_document_navigation(request.scope):
         structlog.get_logger(__name__).info(
-            "ui_auth_callback_state_expired_restart",
+            "ui_auth_callback_failed_page",
             path=request.url.path,
+            detail=exc.detail,
         )
-        return _login_restart_redirect()
+        return _render_callback_failed(request, str(exc.detail))
     return await http_exception_handler(request, exc)
 
 
@@ -294,27 +305,28 @@ async def ui_session_expired_exception_handler(
     signature; the isinstance narrow below is the registration
     contract made explicit.
 
-    Two recoverable shapes are intercepted, both only for HTML
+    Three recoverable shapes are intercepted, only for HTML
     navigations (JSON / scripted callers keep the structured body):
 
     * ``401 session_expired`` on ``/ui/*`` (G0.25 #1694) -- refresh
       failed, bounce to login carrying ``return_to``.
-    * ``400 authorization_state_expired`` on ``/ui/auth/callback``
-      (G0.29 #2089) -- the login window lapsed, restart the flow.
+    * ``400 authorization_state_expired`` / ``authorization_failed`` on
+      ``/ui/*`` (G0.29 #2089) -- the sign-in or touch link cannot
+      finish, show the recovery page.
     * ``409 tenant_removed`` on ``/ui/*`` (#5240) -- the token no longer
       allows the session's tenant; go to the tenant picker.
 
     Everything else -- other detail codes, other statuses, other paths,
     including the ``/api/*`` structured 401 codes and the callback's
-    genuine IdP ``authorization_failed`` / token-endpoint ``502`` --
+    token-endpoint ``502`` --
     delegates verbatim to FastAPI's stock handler.
     """
     if not isinstance(exc, StarletteHTTPException):  # pragma: no cover - registration contract
         raise exc
     if _is_session_expired_ui_request(request, exc):
         return await _handle_session_expired(request, exc)
-    if _is_expired_callback_state_request(request, exc):
-        return await _handle_expired_callback_state(request, exc)
+    if _is_callback_failed_request(request, exc):
+        return await _handle_callback_failed(request, exc)
     if _is_tenant_removed_ui_request(request, exc):
         return await _handle_tenant_removed(request, exc)
     return await http_exception_handler(request, exc)

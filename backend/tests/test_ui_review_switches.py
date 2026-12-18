@@ -1283,13 +1283,14 @@ def test_the_install_switch_of_a_grouped_op_id_with_a_question_mark_changes_only
     assert on.status_code == 200, on.text
     assert (_enabled(None, _QUERY_GROUPED), _enabled(None, _OP_ID)) == (True, False)
     assert [entry["op_id"] for entry in _audit(OP_EDIT_OP)] == [_QUERY_GROUPED]
-    # Every address of the row: four edit forms and three tenant switches. None
-    # holds the op id; each form sends it as the field ``op_id``.
+    # Every address of the row: two edit forms (enabled, description) and
+    # three tenant switches. None holds the op id; each form sends it as the
+    # field ``op_id``.
     urls = re.findall(r'hx-(?:patch|put|post)="([^"]+)"', row)
     assert sorted(urls) == sorted(
-        [f"{_EDIT}?prefer=builtin"] * 4 + [f"{_SETTING}?prefer=builtin"] * 3
+        [f"{_EDIT}?prefer=builtin"] * 2 + [f"{_SETTING}?prefer=builtin"] * 3
     )
-    assert row.count(f'name="op_id" value="{_QUERY_GROUPED}"') == 7
+    assert row.count(f'name="op_id" value="{_QUERY_GROUPED}"') == 5
 
 
 @pytest.mark.parametrize(
@@ -1973,23 +1974,17 @@ def test_a_click_on_the_row_with_a_dot_part_changes_only_that_operation(
     try:
         row = _row(person.get(f"{_REVIEW}/groups/resources?prefer=builtin").text, _DOT_OP)
         switched = _click(person, row, 'data-control-form="is_enabled"')
-        approval = _click(person, switched.text, 'data-control-form="requires_approval"')
-        setting = _click(person, approval.text, 'name="enabled" value="off"')
+        setting = _click(person, switched.text, 'name="enabled" value="off"')
     finally:
         person.stop()
 
-    for answer in (switched, approval, setting):
+    for answer in (switched, setting):
         assert answer.status_code == 200, answer.text
         assert f'data-op-id="{_DOT_OP}"' in answer.text
-    # The row the approval click draws shows the approval on, and it names the
-    # level the click stored: ``destructive``.
-    control = approval.text[approval.text.index('data-control-form="requires_approval"') :]
-    assert 'data-current="true"' in control[: control.index("</form>")]
-    assert re.findall(r'<option value="(\w+)"\s*selected', approval.text) == ["destructive"]
     state = _install_state()
-    assert state[_DOT_OP] == (True, True, False)
+    assert state[_DOT_OP] == (True, False, False)
     assert state[_PLAIN_OP] == (False, False, None)
-    assert [entry["op_id"] for entry in _audit(OP_EDIT_OP)] == [_DOT_OP, _DOT_OP]
+    assert [entry["op_id"] for entry in _audit(OP_EDIT_OP)] == [_DOT_OP]
     assert [entry["op_id"] for entry in _audit(OP_TENANT_OPERATION_SETTING)] == [_DOT_OP]
 
 
@@ -2018,12 +2013,6 @@ def test_a_click_on_a_row_whose_op_id_has_a_path_sign_changes_only_that_operatio
             # Each click is on the row as the answer before it drew it.
             answers = [_click(person, row, install_switch)]
             row = find_row(answers[-1].text, html.escape(op_id))
-            if place != "none":
-                answers.append(_click(person, row, 'data-control-form="requires_approval"'))
-                row = answers[-1].text
-                # The row names the level the approval click stored.
-                shown_levels = re.findall(r'<option value="(\w+)"\s*selected', row)
-                assert shown_levels == ["destructive"], (op_id, shown_levels)
             answers.append(_click(person, row, tenant_off))
             assert [answer.status_code for answer in answers] == [200] * len(answers), op_id
             after = _install_state()
@@ -2034,7 +2023,7 @@ def test_a_click_on_a_row_whose_op_id_has_a_path_sign_changes_only_that_operatio
     # The API file kept every path as an operation of its own.
     assert len(set(_SIGN_OPS)) == len(_SIGN_OPS) == len(rows)
     # Each click changed its own operation, and no other one.
-    expected = (True, place != "none", False)
+    expected = (True, False, False)
     assert changed == {op_id: {op_id: expected} for op_id in _SIGN_OPS}
     # No address of a row holds a part of an op id: the op id travels in the form.
     assert addresses

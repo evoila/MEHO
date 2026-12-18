@@ -34,9 +34,9 @@ ingress:
     # k3s ships.
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
 networkPolicy:
-  # Only pods in kube-system may reach the backplane. k3s runs Traefik there.
-  # The rule names the namespace, not the Traefik pods, so every pod in
-  # kube-system can reach MEHO. The Traefik pod label below limits only the
+  # Only pods in kube-system may reach the backplane and the Keycloak login
+  # page. k3s runs Traefik there. The rule names the namespace, not the
+  # Traefik pods, so every pod in kube-system can reach them. The Traefik pod label below limits only the
   # calls that MEHO makes to its own address.
   ingressControllerNamespace: kube-system
   # MEHO reaches its own console address through Traefik. The first-start
@@ -72,20 +72,6 @@ corePostgres:
   persistence:
     # Empty = the cluster's default StorageClass (local-path on k3s).
     storageClass: ""
-coreKeycloak:
-  # Off by default. On: only the backplane, OpenBao, the setup Jobs and the
-  # pods in kube-system reach Keycloak. Traefik runs in kube-system and needs
-  # it for browser and CLI logins. The rule names the namespace, so every pod
-  # in kube-system can reach Keycloak. k3s enforces network rules.
-  networkPolicy:
-    enabled: true
-    extraFrom:
-      - namespaceSelector:
-          matchLabels:
-            kubernetes.io/metadata.name: kube-system
 coreVault:
   persistence:
     storageClass: ""
-  # Off by default. On: only the backplane and its setup Job reach OpenBao.
-  networkPolicy:
-    enabled: true

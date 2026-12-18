@@ -72,6 +72,9 @@ dependencies = [
     "markdown-it-py[linkify]>=4.2.0",
     "pygments>=2.18",
     "python-multipart>=0.0.32",
+    # Passkeys on the account page: checks WebAuthn sign-up and
+    # sign-in answers (signature, user verification, origin, rp id).
+    "webauthn>=3.0.1,<4",
     # G11.4-T3 (#1072) -- Tier-2 free-text NER redaction. Both pins are
     # the 2026-03-15 release (the most recent at task-file time); the
     # version is also called out in the issue body. Loaded **lazily**
@@ -184,6 +187,13 @@ dev = [
 docs = [
     "mkdocs-material>=9.7.7",
     "mike>=2.2.0",
+]
+# API fuzz test (tests/fuzz/api_fuzz.py, nightly only). Schemathesis brings
+# jsonschema-rs; the OpenAPI import builds its own jsonschema validator, so it
+# answers the same with or without it. The nightly workflow uses
+# `uv sync --locked --group fuzz`; a plain `uv sync` does not install it.
+fuzz = [
+    "schemathesis>=4.35",
 ]
 # Build backend, pinned into the lock so the image build fetches it through
 # uv's reliable locked-download path (direct wheel URLs) instead of a fresh
