@@ -98,6 +98,7 @@ from meho_backplane.broadcast.events import (
 from meho_backplane.connectors._shared.k8s_api_error import kubernetes_api_error_text
 from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES, card_reads_no_secret_ref
 from meho_backplane.operations.op_class_of import descriptor_op_class
+from meho_backplane.operations.pem_card import with_pem_certificates_summarized
 from meho_backplane.operations.secret_ref import (
     SECRET_REF_MARKER,
     call_sets_secret_ref,
@@ -408,14 +409,17 @@ def _generic_params_echo(ctx: PreviewContext, *, op_class: str) -> dict[str, Any
     tenant = str(ctx.operator.tenant_id) if ctx.operator.tenant_id is not None else None
     return {
         "op_class": op_class,
-        # The text step last: it hides a secret-named field inside a text
-        # param, on top of what the two passes hid.
-        "params_echo": hide_secret_text_leaves(
-            _redact_echoed_params(
-                ctx.params,
-                connector_id=ctx.connector_id,
-                tenant=tenant,
-                op_id=ctx.descriptor.op_id,
+        # The text step after the two passes: it hides a secret-named field
+        # inside a text param, on top of what they hid. Then a text that
+        # holds only PEM certificates becomes a summary a person can check.
+        "params_echo": with_pem_certificates_summarized(
+            hide_secret_text_leaves(
+                _redact_echoed_params(
+                    ctx.params,
+                    connector_id=ctx.connector_id,
+                    tenant=tenant,
+                    op_id=ctx.descriptor.op_id,
+                )
             )
         ),
     }
@@ -922,9 +926,11 @@ def proposed_effect_for_agent(
         shown.pop(BLAST_RADIUS_KEY, None)
         shown.pop("preview_reason", None)
         if params:
-            shown["params_echo"] = hide_secret_text_leaves(
-                _redact_echoed_params(
-                    dict(params), connector_id=connector_id, tenant=tenant, op_id=op_id
+            shown["params_echo"] = with_pem_certificates_summarized(
+                hide_secret_text_leaves(
+                    _redact_echoed_params(
+                        dict(params), connector_id=connector_id, tenant=tenant, op_id=op_id
+                    )
                 )
             )
         populated, reason = describe_preview_provenance(

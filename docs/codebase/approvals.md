@@ -4485,6 +4485,12 @@ Three invariants make the hook safe to wire on the park path:
    `safety_level` on top of whichever base it has (below), so the parked
    row always names its severity — the durable row is no longer
    byte-identical to the pre-#1855 identifier-only default.
+   A text param that holds only PEM certificates shows on the echo as a
+   summary (`operations/pem_card.py`): `count`, and for at most 8
+   certificates the subject, issuer, not-after date and SHA-256
+   fingerprint. A text MEHO cannot read as certificates shows only
+   `readable: false` and `text_length`. A text with anything else in it
+   stays as it is. The call still sends the full text.
 2. **Fail-soft, never silent.** A builder that raises (a dry-run that
    hits the API and errors, a preview listing read that can't execute)
    never blocks the park — the safety-relevant action always proceeds.
