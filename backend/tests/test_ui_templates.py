@@ -137,7 +137,7 @@ def test_base_template_renders_chart_version_label(
     same ``CHART_VERSION`` / ``GIT_SHA`` env vars ``GET /version``
     reads. On a tagged image the label is the ``v``-prefixed release,
     so the template no longer hardcodes a ``v`` of its own. A chart from
-    a git checkout (``0.2.0`` placeholder) does not change it (T-280).
+    a git checkout (``0.2.0`` placeholder) does not change it (#8359).
     """
     monkeypatch.setenv("MEHO_VERSION", "v0.14.0")
     monkeypatch.setenv("CHART_VERSION", "0.2.0")

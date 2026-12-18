@@ -116,10 +116,12 @@ def _chart_names_this_build(chart_version: str, git_sha: str) -> bool:
     (``chart.yml``). That value names this build only when its short hash
     is the start of the image's ``GIT_SHA``. A chart from a git checkout
     keeps the ``Chart.yaml`` placeholder (``0.2.0``), which names no
-    commit, so it is never shown as the running release (T-280).
+    commit, so it is never shown as the running release (#8359).
     """
-    _, _, short_sha = chart_version.rpartition("-")
-    return len(short_sha) >= _MIN_SHORT_SHA_LEN and git_sha.startswith(short_sha.lower())
+    _, sep, short_sha = chart_version.rpartition("-")
+    return (
+        bool(sep) and len(short_sha) >= _MIN_SHORT_SHA_LEN and git_sha.startswith(short_sha.lower())
+    )
 
 
 def deployed_version_label() -> str:
@@ -135,7 +137,7 @@ def deployed_version_label() -> str:
     Precedence: the running image first, then the chart only when it
     names the image's commit, because a chart installed from a git
     checkout or a GitOps repo carries the ``Chart.yaml`` placeholder
-    version, not the release (T-280):
+    version, not the release (#8359):
 
     * ``MEHO_VERSION`` — the release the image was built for (``v0.52.0``),
       stamped by ``image.yml`` on a ``v*`` tag build, so it is right
@@ -150,10 +152,10 @@ def deployed_version_label() -> str:
       locally built image); the same never-pretend posture
       ``GET /version`` takes.
     """
-    image_version = os.environ.get("MEHO_VERSION")
-    if image_version and image_version != _UNKNOWN:
+    image_version = (os.environ.get("MEHO_VERSION") or "").strip()
+    if image_version and image_version.lower() != _UNKNOWN:
         return _with_v(image_version)
-    git_sha = (os.environ.get("GIT_SHA") or "").lower()
+    git_sha = (os.environ.get("GIT_SHA") or "").strip().lower()
     if not git_sha or git_sha == _UNKNOWN:
         return _UNKNOWN
     chart_version = os.environ.get("CHART_VERSION")

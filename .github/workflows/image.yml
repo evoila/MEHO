@@ -324,7 +324,7 @@ jobs:
           # `created` annotation are the same single value — no second
           # `date -u` step that could drift between the two.
           # MEHO_VERSION is the release tag on a v* tag push and `unknown`
-          # otherwise; the UI version badge shows it (T-280).
+          # otherwise; the UI version badge shows it (#8359).
           build-args: |
             GIT_SHA=${{ github.sha }}
             BUILD_DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}

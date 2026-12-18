@@ -19,7 +19,7 @@ Coverage matrix (per Task #19 acceptance criteria):
   UI footer's source string) prefers the image's ``MEHO_VERSION``, then
   a ``CHART_VERSION`` that names the running commit (``v``-prefixed),
   then a 12-char ``GIT_SHA`` truncation, then the literal ``"unknown"``
-  (T-280: a git-checkout chart's ``0.2.0`` placeholder is never shown).
+  (#8359: a git-checkout chart's ``0.2.0`` placeholder is never shown).
 """
 
 from collections.abc import Iterator
@@ -252,7 +252,7 @@ def _no_build_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_label_prefers_the_image_release_version(monkeypatch: pytest.MonkeyPatch) -> None:
     """A tagged image shows its own release, whatever chart installed it.
 
-    T-280: a chart installed from a git checkout or a GitOps repo sets
+    #8359: a chart installed from a git checkout or a GitOps repo sets
     ``CHART_VERSION`` to the ``Chart.yaml`` placeholder ``0.2.0``. The
     image built for ``v0.52.0`` carries ``MEHO_VERSION=v0.52.0``, and the
     badge shows that.
@@ -305,6 +305,7 @@ def test_label_shows_the_main_calver_when_it_names_this_commit(
         "0.1.20261218-ffffff0",  # a main chart for another commit
         "0.1.20261218-2bb",  # a hash too short to name a commit
         "0.1.20261218-",  # no hash at all
+        "2bbea9ad0011",  # a bare hash with no calver in front of it
         "0.14.0",  # a tag chart on an image without its own version
         "v0.15.0-rc1",
     ],
@@ -369,6 +370,21 @@ def test_label_treats_dockerfile_default_sha_as_unknown(
     monkeypatch.setenv("CHART_VERSION", "")
     monkeypatch.setenv("MEHO_VERSION", "")
     assert deployed_version_label() == "unknown"
+
+
+@pytest.mark.usefixtures("_no_build_env")
+@pytest.mark.parametrize("blank", ["   ", "UNKNOWN", " Unknown\n"])
+def test_label_treats_blank_or_uppercase_unknown_as_unset(
+    monkeypatch: pytest.MonkeyPatch, blank: str
+) -> None:
+    """Spaces or any spelling of ``unknown`` are no version and no commit."""
+    monkeypatch.setenv("MEHO_VERSION", blank)
+    monkeypatch.setenv("CHART_VERSION", "0.2.0")
+    monkeypatch.setenv("GIT_SHA", blank)
+    assert deployed_version_label() == "unknown"
+
+    monkeypatch.setenv("GIT_SHA", f"  {_SHA}\n")
+    assert deployed_version_label() == "2bbea9ad0011"
 
 
 # ---------------------------------------------------------------------------

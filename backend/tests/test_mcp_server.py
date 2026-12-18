@@ -181,7 +181,7 @@ def test_initialize_serverinfo_version_reports_deployed_build(
     off it. It is now wired to
     :func:`~meho_backplane.version.deployed_version_label`, which renders
     the image's ``MEHO_VERSION`` (``v``-prefixed) exactly as the UI footer
-    does (#1698, T-280). Setting it and observing it on the wire proves
+    does (#1698, #8359). Setting it and observing it on the wire proves
     the handshake reports the deployed build rather than the dev stub.
     """
     monkeypatch.setenv("MEHO_VERSION", "0.27.0")

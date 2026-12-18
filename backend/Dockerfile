@@ -386,7 +386,7 @@ RUN python -m pip uninstall -y pip
 # to "unknown" so locally-built images don't crash on startup.
 # MEHO_VERSION is the release this image was built for (`v0.52.0`); CI
 # passes it only on a v* tag build. The UI version badge shows it, so the
-# badge is right also when the chart comes from a git checkout (T-280).
+# badge is right also when the chart comes from a git checkout (#8359).
 ARG GIT_SHA=unknown
 ARG BUILD_DATE=unknown
 ARG MEHO_VERSION=unknown
