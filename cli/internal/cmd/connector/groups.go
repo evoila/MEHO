@@ -151,7 +151,7 @@ func printGroupsTable(w io.Writer, r *api.ImportedGroupsResponse) {
 			by, at := confirmedCells(g)
 			fmt.Fprintf(w, "%-28s %-8s %-20s %-9s %-36s %-10s %5d %7d %11d %s\n",
 				truncate(g.ConnectorId, 28),
-				g.Scope,
+				output.SafeText(string(g.Scope)),
 				truncate(g.GroupKey, 20),
 				truncate(g.ReviewStatus, 9),
 				truncate(by, 36),
@@ -159,13 +159,13 @@ func printGroupsTable(w io.Writer, r *api.ImportedGroupsResponse) {
 				g.ImportedOpCount,
 				g.EnabledOpCount,
 				g.UndeclaredOpCount,
-				g.Product,
+				output.SafeText(g.Product),
 			)
 		}
 	}
 	for _, c := range r.Connectors {
 		fmt.Fprintf(w, "%s (%s, product %s): %d imported operation(s) in no group, %d with empty facts\n",
-			c.ConnectorId, c.Scope, c.Product, c.UngroupedImportedOpCount, c.UngroupedUndeclaredOpCount)
+			output.SafeText(c.ConnectorId), output.SafeText(string(c.Scope)), output.SafeText(c.Product), c.UngroupedImportedOpCount, c.UngroupedUndeclaredOpCount)
 	}
 }
 

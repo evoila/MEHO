@@ -11,10 +11,12 @@ import (
 	"github.com/evoila/meho/cli/internal/api"
 )
 
-// controlText holds an "erase line" sequence and a BEL. plainText holds
-// letters outside ASCII. Both are short, so no column cuts them.
+// controlText holds an "erase line" sequence, a BEL, the one-byte C1
+// form of ESC [ (U+009B) and a right-to-left override (U+202E).
+// plainText holds letters outside ASCII. Both are short, so no column
+// cuts them.
 const (
-	controlText = "a\x1b[2Kb\a"
+	controlText = "a\x1b[2Kb\a\u009b\u202e"
 	plainText   = "Čačak日本"
 )
 
@@ -45,10 +47,40 @@ var serverTextRenderers = map[string]func(s string) string{
 		})
 		return b.String()
 	},
+	"probe": func(s string) string {
+		var b bytes.Buffer
+		extras := map[string]interface{}{"note": s}
+		printFingerprint(&b, &api.FingerprintResult{
+			Vendor: s, Product: s, Version: &s, Build: &s, Edition: &s,
+			ProbeMethod: s, Extras: &extras,
+		})
+		return b.String()
+	},
+	"discover table": func(s string) string {
+		var b bytes.Buffer
+		printDiscoverTables(&b, &api.TargetsDiscoverResult{
+			Discovered: []api.CandidateHint{{Name: s, Host: s, Confidence: api.CandidateHintConfidence(s)}},
+			Skipped:    []api.SkippedConnector{{Name: s, Reason: s}},
+		})
+		return b.String()
+	},
+	"discover skipped line with --import-yaml": func(s string) string {
+		var out, errOut bytes.Buffer
+		_ = printImportYAML(&out, &errOut, "p", &api.TargetsDiscoverResult{
+			Skipped: []api.SkippedConnector{{Name: s, Reason: s}},
+		})
+		return errOut.String()
+	},
+	"list": func(s string) string {
+		var b bytes.Buffer
+		printTargetsTable(&b, []api.TargetSummary{{Name: s, Aliases: []string{s}, Product: s, Host: s}})
+		return b.String()
+	},
 }
 
 // TestRenderersShowServerControlCharactersAsEscapes — each renderer shows
-// ESC and BEL in server text as visible escapes and sends no raw byte.
+// ESC, BEL, C1 and bidi characters in server text as visible escapes and
+// sends none of them raw.
 func TestRenderersShowServerControlCharactersAsEscapes(t *testing.T) {
 	for name, render := range serverTextRenderers {
 		t.Run(name, func(t *testing.T) {
@@ -56,8 +88,8 @@ func TestRenderersShowServerControlCharactersAsEscapes(t *testing.T) {
 			if !strings.Contains(out, `\x1b`) {
 				t.Errorf("output has no visible \\x1b escape:\n%q", out)
 			}
-			if strings.ContainsAny(out, "\x1b\a") {
-				t.Errorf("output holds a raw ESC or BEL byte:\n%q", out)
+			if strings.ContainsAny(out, "\x1b\a\u009b\u202e") {
+				t.Errorf("output holds a raw ESC, BEL, C1 or bidi character:\n%q", out)
 			}
 		})
 	}
