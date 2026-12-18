@@ -893,8 +893,9 @@ script fields under `content*` names: `content`, `content_bytes`,
 run as for a script. A config file often holds `password: x` or
 `requirepass x`, which those passes keep, so a third pass runs first: on a
 line `name: value`, `name = value` or `name value` (the name may be quoted
-or follow `export`) whose name looks like a secret name, the value is
-hidden. `content` is person-only (`register_person_only_preview_keys`): the
+or follow `export` or a YAML list `- `) whose name looks like a secret
+name, the whole value is hidden, also when it holds the marker text. A
+body that is not valid UTF-8 shows `content_unavailable`. `content` is person-only (`register_person_only_preview_keys`): the
 agent's own `preview_operation` answer and every read of the stored request
 by an agent or a token keep the size, page count and hash, not the text.
 The card holds page 1 (64 KiB); a longer body is marked
@@ -929,11 +930,18 @@ Next to the script fields, `ops_write.py` (`_linux_script_run_preview`) adds:
 | `env` | Each `env` name with its value, sorted by name, each value as the handler exports it. An `env` value can change which code the script runs (for example `TAR_OPTIONS` or `GIT_SSH_COMMAND`), so the approver reads every one. Person-only (see below). |
 | `env_note` | One line: the approver sees every env value; put secrets in `secret_env`, not in `env`. Person-only (see below). |
 | `secret_env` | The `ENV → <vault-path>#<field>` references, never a value. |
-| `arguments` | The words the interpreter gets after the script path: `arguments` split at spaces, tabs and line breaks (the wrapper expands `$args` unquoted), each word quoted for the shell and joined by one space. A word of printable characters gets `shlex.quote`; a word with a control character or an invisible format character (a right-to-left mark) gets bash `$'...'` quoting with that character as an escape (`\x1b`, `\u202e`), so it cannot change how the card looks. Values that look like secrets are replaced by a marker (the script pass). |
+| `arguments` | The words the interpreter gets after the script path: `arguments` split at spaces, tabs and line breaks (the wrapper expands `$args` unquoted), each word quoted for the shell and joined by one space. A word of printable characters gets `shlex.quote`; a word with a control character or an invisible format character (a right-to-left mark) gets bash `$'...'` quoting with that character as an escape (`\x1b`, `\u202e`), so it cannot change how the card looks. `\xNN` is one byte in bash, so a character from 0x80 up is always a `\u` escape. Values that look like secrets are replaced by a marker (the script pass). |
 | `argument_bytes`, `argument_count` | The size of `arguments` in UTF-8 bytes and the number of words. |
 | `arguments_values_hidden` | `true` when a value in the words was replaced. |
 | `arguments_note` | One line when a word holds `*`, `?` or `[`: the host may replace it with matching file names. |
 | `arguments_unavailable` | Set, with no words, when the redaction pass fails. |
+
+The params check (`_check_script_size`) refuses `arguments` over 64 KiB
+(`ARGUMENTS_MAX_BYTES`) or with a lone surrogate (no UTF-8 form), before
+the call can wait, so the card always holds every word. `arguments` with a
+NUL byte are refused before the wait (`_refuse_nul_byte`) and by the run:
+bash drops a NUL byte, so `--pass\x00word` would run as `--password` and
+pass the secret check.
 
 A call whose `arguments` hold a value that looks like a secret is refused
 before it waits for approval (`_refuse_secret_in_arguments`, the same rules

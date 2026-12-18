@@ -64,6 +64,7 @@ from meho_backplane.redaction.secret_fields import scrub_secret_fields_in_text
 
 __all__ = [
     "ARGUMENTS_GLOB_NOTE",
+    "ARGUMENTS_MAX_BYTES",
     "SCRIPT_CHECK_MATCHES",
     "SCRIPT_CHECK_MISMATCH",
     "SCRIPT_MAX_BYTES",
@@ -90,6 +91,10 @@ SCRIPT_SHOWN_MAX_BYTES: Final[int] = 65_536
 #: The longest script, in UTF-8 bytes, that ``linux.script.run`` accepts: 16 pages.
 SCRIPT_MAX_BYTES: Final[int] = 1_048_576
 
+#: The longest ``arguments`` of ``linux.script.run``, in UTF-8 bytes. The card
+#: shows every word, so the arguments fit on one page.
+ARGUMENTS_MAX_BYTES: Final[int] = SCRIPT_SHOWN_MAX_BYTES
+
 SCRIPT_CHECK_MATCHES: Final[str] = "matches"
 SCRIPT_CHECK_MISMATCH: Final[str] = "does not match"
 
@@ -112,11 +117,12 @@ ARGUMENTS_GLOB_NOTE: Final[str] = (
 _IFS: Final[re.Pattern[str]] = re.compile(r"[ \t\n]+")
 
 #: A config line ``name: value``, ``name = value`` or ``name value``. The name
-#: may be quoted and may follow ``export``. The value runs to the end of the
-#: line. The value part is greedy and anchored at a line start, so a long line
-#: takes linear time.
+#: may be quoted and may follow ``export`` or a YAML list ``-``. The value runs
+#: to the end of the line. The value part is greedy and anchored at a line
+#: start, so a long line takes linear time.
 _CONFIG_LINE: Final[re.Pattern[str]] = re.compile(
-    r"^(?P<head>[ \t]*(?:export[ \t]+)?[\"']?(?P<name>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?"
+    r"^(?P<head>[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?"
+    r"[\"']?(?P<name>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?"
     r"(?:[ \t]*[:=][ \t]*|[ \t]+))(?P<value>[^ \t\r\n][^\r\n]*)",
     re.MULTILINE,
 )
@@ -154,7 +160,7 @@ def _hide_config_values(text: str) -> str:
     """*text* with the value on each line whose name looks like a secret name hidden."""
 
     def _hide(match: re.Match[str]) -> str:
-        if not is_secret_shaped_name(match["name"]) or "REDACTED" in match["value"]:
+        if not is_secret_shaped_name(match["name"]):
             return match[0]
         return f"{match['head']}{HIDDEN}"
 
@@ -234,19 +240,21 @@ def shown_script(script: str, *, config: bool = False) -> ShownScript:
     were hidden. With *config* the text is a file body: the value on a line
     whose name looks like a secret name is hidden first.
     """
-    size = len(script.encode("utf-8"))
+    # A lone surrogate has no UTF-8 form; count it as its 3 bytes.
+    size = len(script.encode("utf-8", "surrogatepass"))
     try:
         shown, hidden = _hide_secret_values(_hide_config_values(script) if config else script)
         hidden = hidden or shown != script
+        return ShownScript(
+            script_bytes=size,
+            pages=tuple(_pages(shown, SCRIPT_SHOWN_MAX_BYTES)),
+            values_hidden=hidden,
+            sha256=None if hidden else script_sha256(script),
+        )
     except Exception:
-        # Fail closed: without the redaction pass, show no text and no hash.
+        # Fail closed: without the redaction pass, or for a text that is not
+        # valid UTF-8, show no text and no hash.
         return ShownScript(script_bytes=size, pages=None, values_hidden=False, sha256=None)
-    return ShownScript(
-        script_bytes=size,
-        pages=tuple(_pages(shown, SCRIPT_SHOWN_MAX_BYTES)),
-        values_hidden=hidden,
-        sha256=None if hidden else script_sha256(script),
-    )
 
 
 def shown_script_page_fields(shown: ShownScript, page: int = 1) -> dict[str, Any]:
@@ -328,7 +336,8 @@ def quote_word(word: str) -> str:
     control character, a line break or an invisible format character (such
     as a right-to-left mark) gets bash ``$'...'`` quoting, with each such
     character written as an escape (``\\x1b``, ``\\u202e``), so it cannot
-    change how the rest of the card looks.
+    change how the rest of the card looks. ``\\xNN`` is one byte in bash, so
+    it is used only below 0x80; any other character is a ``\\u`` escape.
     """
     if word.isprintable():
         return shlex.quote(word)
@@ -338,7 +347,7 @@ def quote_word(word: str) -> str:
             out.append("\\" + ch)
         elif ch.isprintable():
             out.append(ch)
-        elif ord(ch) < 0x100:
+        elif ord(ch) < 0x80:
             out.append(f"\\x{ord(ch):02x}")
         elif ord(ch) < 0x10000:
             out.append(f"\\u{ord(ch):04x}")
@@ -358,14 +367,18 @@ def argument_preview_fields(arguments: str) -> dict[str, Any]:
     * ``arguments_note`` -- :data:`ARGUMENTS_GLOB_NOTE`, when a word holds
       ``*``, ``?`` or ``[``.
     * ``arguments_unavailable`` -- set, and no words shown, when the
-      redaction pass fails.
+      redaction pass fails or the text is not valid UTF-8.
+
+    The params check of ``linux.script.run`` refuses arguments over
+    :data:`ARGUMENTS_MAX_BYTES` or with a lone surrogate before this runs.
     """
     words = argument_words(arguments)
     fields: dict[str, Any] = {
-        "argument_bytes": len(arguments.encode("utf-8")),
+        "argument_bytes": len(arguments.encode("utf-8", "surrogatepass")),
         "argument_count": len(words),
     }
     try:
+        arguments.encode("utf-8")
         shown, hidden = _hide_secret_values(arguments)
     except Exception:
         # Fail closed: without the redaction pass, show no words.

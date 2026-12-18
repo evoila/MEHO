@@ -93,6 +93,7 @@ from meho_backplane.connectors.linux.ops_host import (
     validate_unit_name,
 )
 from meho_backplane.connectors.linux.script_preview import (
+    ARGUMENTS_MAX_BYTES,
     SCRIPT_MAX_BYTES,
     argument_preview_fields,
     content_preview_fields,
@@ -1304,6 +1305,8 @@ async def linux_script_run(
     arguments = params.get("arguments")
     if arguments is not None and not isinstance(arguments, str):
         raise LinuxWriteSafetyError("arguments, when set, must be a string")
+    if arguments is not None and "\x00" in arguments:
+        raise LinuxWriteSafetyError(_nul_byte_message("arguments"))
     working_directory = params.get("working_directory")
     if working_directory is not None:
         working_directory = _validate_abspath(working_directory, "working_directory")
@@ -1652,12 +1655,17 @@ _SEND_IN_SECRET_ENV: Final[str] = (
 
 
 def _refuse_nul_byte(params: dict[str, Any]) -> str | None:
-    """Refuse an ``env`` value or a ``secret_env`` reference with a NUL byte.
+    """Refuse ``arguments``, an ``env`` value or a ``secret_env`` reference with a NUL byte.
 
-    A value passed to a script cannot hold a NUL byte: bash would cut it.
-    A ``secret_env`` value is read from Vault only when the approved run
-    starts, so :func:`_resolve_secret_env` checks it then.
+    A value passed to a script cannot hold a NUL byte: bash would drop it,
+    so the script would get other words than the approver read
+    (``--pass\\x00word`` runs as ``--password``). A ``secret_env`` value is
+    read from Vault only when the approved run starts, so
+    :func:`_resolve_secret_env` checks it then.
     """
+    arguments = params.get("arguments")
+    if isinstance(arguments, str) and "\x00" in arguments:
+        return _nul_byte_message("arguments")
     for key in ("env", "secret_env"):
         mapping = params.get(key)
         if not isinstance(mapping, dict):
@@ -1721,7 +1729,7 @@ def _person_only_keys_shown_to_agents() -> bool:
 
 
 def _check_script_size(params: dict[str, Any]) -> dict[str, Any] | None:
-    """Params check of ``linux.script.run``: refuse a script over the size limit.
+    """Params check of ``linux.script.run``: refuse a script or arguments over the size limit.
 
     A script that is not valid UTF-8 (it holds a lone surrogate) is refused
     too, with a plain sentence, since it has no size in bytes and cannot run.
@@ -1731,11 +1739,14 @@ def _check_script_size(params: dict[str, Any]) -> dict[str, Any] | None:
     When ``maxLength`` fails too, this plain sentence replaces its error
     (``params_errors``).
     """
+    from meho_backplane.operations._validate import params_problem
+
+    arguments_problem = _check_arguments_size(params.get("arguments"))
+    if arguments_problem is not None:
+        return arguments_problem
     script = params.get("script")
     if not isinstance(script, str):
         return None
-    from meho_backplane.operations._validate import params_problem
-
     try:
         size = len(script.encode("utf-8"))
     except UnicodeEncodeError:
@@ -1751,6 +1762,35 @@ def _check_script_size(params: dict[str, Any]) -> dict[str, Any] | None:
         "script",
         f"a script of at most {SCRIPT_MAX_BYTES:,} bytes",
         script_too_large_message(size),
+    )
+
+
+def _check_arguments_size(arguments: Any) -> dict[str, Any] | None:
+    """Refuse ``arguments`` that are not valid UTF-8 or over :data:`ARGUMENTS_MAX_BYTES`.
+
+    The approval card shows every argument word, so the arguments must fit
+    on one page and have a UTF-8 form.
+    """
+    if not isinstance(arguments, str):
+        return None
+    from meho_backplane.operations._validate import params_problem
+
+    try:
+        size = len(arguments.encode("utf-8"))
+    except UnicodeEncodeError:
+        return params_problem(
+            "arguments",
+            "arguments that are valid UTF-8 text",
+            "The arguments are not valid UTF-8 text. Send them as UTF-8 text.",
+        )
+    if size <= ARGUMENTS_MAX_BYTES:
+        return None
+    return params_problem(
+        "arguments",
+        f"arguments of at most {ARGUMENTS_MAX_BYTES:,} bytes",
+        f"The arguments are {size:,} bytes. MEHO accepts at most "
+        f"{ARGUMENTS_MAX_BYTES:,} bytes, so the approver can read every word. "
+        "Put long input in the script or in a file on the host.",
     )
 
 

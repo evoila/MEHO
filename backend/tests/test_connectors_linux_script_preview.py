@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import time
@@ -43,6 +44,7 @@ import pytest
 import meho_backplane.connectors.linux  # noqa: F401 -- import for registry side-effects
 from meho_backplane.connectors.linux.ops_write import (
     LinuxWriteSafetyError,
+    _check_script_size,
     _linux_file_write_preview,
     _linux_script_run_preview,
     _refuse_before_wait,
@@ -50,6 +52,7 @@ from meho_backplane.connectors.linux.ops_write import (
 )
 from meho_backplane.connectors.linux.script_preview import (
     ARGUMENTS_GLOB_NOTE,
+    ARGUMENTS_MAX_BYTES,
     SCRIPT_CHECK_MATCHES,
     SCRIPT_CHECK_MISMATCH,
     SCRIPT_SHOWN_MAX_BYTES,
@@ -372,7 +375,8 @@ def test_argument_words_split_like_bash(arguments: str, words: list[str]) -> Non
         ("\x1b[31mred", "$'\\x1b[31mred'"),
         ("ok\rFAKE", "$'ok\\x0dFAKE'"),
         ("a\u202eb", "$'a\\u202eb'"),
-        ("a\xa0b", "$'a\\xa0b'"),
+        ("a\xa0b", "$'a\\u00a0b'"),
+        ("a\x85b", "$'a\\u0085b'"),
         ("back\\slash\x07", "$'back\\\\slash\\x07'"),
         ("q'\x00", "$'q\\'\\x00'"),
     ],
@@ -383,13 +387,26 @@ def test_quote_word_shows_every_character(word: str, quoted: str) -> None:
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 @pytest.mark.parametrize(
-    "word", ["--mode", "$(id)", "it's", "\x1b[31mred", "ok\rFAKE", "a\u202eb", "back\\slash\x07"]
+    "word",
+    [
+        "--mode",
+        "$(id)",
+        "it's",
+        "\x1b[31mred",
+        "ok\rFAKE",
+        "a\u202eb",
+        "back\\slash\x07",
+        "a\xa0b",
+        "a\x85b",
+    ],
 )
 def test_bash_reads_the_quoted_word_back_as_the_same_word(word: str) -> None:
     out = subprocess.run(
         ["bash", "-c", f"printf %s {quote_word(word)}"],
         capture_output=True,
         check=True,
+        # bash writes a ``\u`` escape in the locale's encoding.
+        env={"LC_ALL": "C.UTF-8", "PATH": os.environ.get("PATH", "")},
     ).stdout
     assert out == word.encode("utf-8")
 
@@ -433,6 +450,76 @@ async def test_a_secret_in_the_arguments_is_refused_before_the_call_waits(argume
     assert refused is not None
     assert "secret_env" in refused
     assert _FAKE_VALUE not in refused
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments", [f"--pass\x00word {_FAKE_VALUE}", "\x00", f"--mode fast\x00{_FAKE_VALUE}"]
+)
+async def test_a_nul_byte_in_the_arguments_is_refused_before_the_call_waits(
+    arguments: str,
+) -> None:
+    # bash drops a NUL byte, so ``--pass\x00word`` would run as ``--password``
+    # after it passed the secret check.
+    refused = await _refuse_before_wait(_ctx({"script": _SCRIPT, "arguments": arguments}))
+    assert refused is not None
+    assert "NUL byte" in refused
+    assert _FAKE_VALUE not in refused
+
+
+@pytest.mark.asyncio
+async def test_handler_refuses_a_nul_byte_in_the_arguments() -> None:
+    connector = _connector_with_secret()
+    sudo = AsyncMock(return_value=_proc(stdout="ok\n"))
+    with (
+        patch("meho_backplane.connectors.linux.ops_write.run_remote_bash_with_sudo", sudo),
+        pytest.raises(LinuxWriteSafetyError, match="NUL byte") as refused,
+    ):
+        await linux_script_run(
+            connector,
+            _TARGET,
+            {"script": _SCRIPT, "use_sudo": True, "arguments": f"--pass\x00word {_FAKE_VALUE}"},
+        )
+    assert _FAKE_VALUE not in str(refused.value)
+    sudo.assert_not_awaited()
+
+
+def test_arguments_up_to_the_limit_pass_the_params_check() -> None:
+    arguments = "a " * (ARGUMENTS_MAX_BYTES // 2)
+    assert _check_script_size({"script": _SCRIPT, "arguments": arguments}) is None
+    fields = argument_preview_fields(arguments)
+    assert fields["argument_count"] == ARGUMENTS_MAX_BYTES // 2
+
+
+@pytest.mark.parametrize(
+    "arguments,expected",
+    [
+        ("a" * (ARGUMENTS_MAX_BYTES + 1), "at most"),
+        ("\u00e9" * (ARGUMENTS_MAX_BYTES // 2 + 1), "at most"),
+        (f"--mode \ud800 {_FAKE_VALUE}", "UTF-8"),
+    ],
+    ids=["one-byte-over", "two-byte-chars-over", "lone-surrogate"],
+)
+def test_too_long_or_not_utf8_arguments_are_refused_by_the_params_check(
+    arguments: str, expected: str
+) -> None:
+    problem = _check_script_size({"script": _SCRIPT, "arguments": arguments})
+    assert problem is not None
+    assert problem["path"] == "arguments"
+    assert expected in problem["remediation"]
+    assert _FAKE_VALUE not in repr(problem)
+
+
+@pytest.mark.parametrize("arguments", [None, 5, ""])
+def test_the_params_check_ignores_absent_or_wrong_type_arguments(arguments: Any) -> None:
+    assert _check_script_size({"script": _SCRIPT, "arguments": arguments}) is None
+
+
+def test_arguments_that_are_not_utf8_show_no_words() -> None:
+    fields = argument_preview_fields(f"--mode \ud800 {_FAKE_VALUE}")
+    assert "arguments" not in fields
+    assert fields["arguments_unavailable"]
+    assert _FAKE_VALUE not in repr(fields)
 
 
 @pytest.mark.asyncio
@@ -491,6 +578,36 @@ def test_a_long_config_line_is_checked_within_the_time_bound(line: str) -> None:
     shown = _hide_config_values(line)
     assert time.perf_counter() - started < wallclock_limit(1.0)
     assert shown.startswith("password ***REDACTED***") == line.startswith("password x")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"requirepass {_FAKE_VALUE} # REDACTED\n",
+        f"password: {_FAKE_VALUE} ***REDACTED***\n",
+        f"  - db_password: {_FAKE_VALUE}\n",
+        f"- export API_TOKEN={_FAKE_VALUE}\n",
+    ],
+    ids=["marker-in-comment", "marker-after-value", "yaml-list-item", "yaml-list-export"],
+)
+def test_a_secret_config_value_is_hidden_whatever_else_the_line_holds(line: str) -> None:
+    fields = content_preview_fields(f"port: 5432\n{line}")
+    assert _FAKE_VALUE not in repr(fields)
+    assert fields["content_values_hidden"] is True
+    assert "content_sha256" not in fields
+
+
+def test_a_config_line_that_holds_only_the_marker_is_kept() -> None:
+    body = "requirepass ***REDACTED***\n"
+    assert _hide_config_values(body) == body
+
+
+def test_content_that_is_not_utf8_shows_no_text_and_no_hash() -> None:
+    fields = content_preview_fields(f"password: {_FAKE_VALUE}\n\ud800\n")
+    assert "content" not in fields
+    assert "content_sha256" not in fields
+    assert fields["content_unavailable"]
+    assert _FAKE_VALUE not in repr(fields)
 
 
 def test_content_without_secrets_is_shown_as_it_is_with_its_hash() -> None:
