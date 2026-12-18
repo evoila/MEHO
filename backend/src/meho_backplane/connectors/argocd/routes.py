@@ -84,6 +84,12 @@ CLUSTER_LIST_ROUTE = "GET:/api/v1/clusters"
 #: any non-brace run.
 _PLACEHOLDER_RE = re.compile(r"\{[^{}]+\}")
 
+#: Characters no Kubernetes object name can hold (a name is lowercase
+#: letters, digits, ``-`` and ``.``), but that can steer a URL path: a
+#: slash or backslash splits a segment, and ``%`` lets a proxy that
+#: decodes twice turn ``%2F`` / ``%2e`` into a slash or a dot.
+_UNSAFE_NAME_CHARS = frozenset("/\\%")
+
 
 def route_method(route: str) -> str:
     """The HTTP verb a route constant declares (``"POST:/x"`` → ``"POST"``)."""
@@ -101,13 +107,23 @@ def route_path(route: str, *, name: str | None = None) -> str:
     one) raises :exc:`ValueError`: every call site states exactly the
     shape its route carries, so a route edit that changes the template
     arity fails loudly at dispatch instead of issuing a wrong path.
+
+    A *name* that is empty, ``.`` or ``..``, or that holds a slash, a
+    backslash or a ``%``, raises :exc:`ValueError` too. No Application
+    or AppProject can carry such a name, and each one can walk the
+    request to another path (``..`` is a parent segment to every URL
+    parser and proxy, even when encoded), so the call stops before any
+    request is sent.
     """
     template = route.partition(":")[2]
     if name is None:
         if _PLACEHOLDER_RE.search(template):
             raise ValueError(f"route {route!r} has a placeholder but no name was given")
         return template
-    filled, substitutions = _PLACEHOLDER_RE.subn(quote(str(name), safe=""), template)
+    name = str(name)
+    if name in ("", ".", "..") or not _UNSAFE_NAME_CHARS.isdisjoint(name):
+        raise ValueError(f"{name!r} is not a valid Argo CD resource name for a URL path")
+    filled, substitutions = _PLACEHOLDER_RE.subn(quote(name, safe=""), template)
     if substitutions != 1:
         raise ValueError(
             f"route {route!r} has {substitutions} placeholders; route_path(name=...) "
