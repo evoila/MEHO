@@ -1640,7 +1640,17 @@ effect is recorded too, for example approval when a raise to
 `approval_ended_for_tenants` (the tenants whose own copy of a built-in
 operation lost its approval requirement through an install-wide change)
 and `reason`, next to the existing `fields_updated` and
-`is_enabled_set_to`.
+`is_enabled_set_to`. An edit of `is_enabled` also records
+`row_tenant_id`: the tenant of the edited row, or `null` for a built-in
+row. When a group or connector is switched on, the operations a person
+switched off stay off, and MEHO reads those choices only from the audit
+rows of the same copy: the same tenant, or the built-in copy. One
+tenant's switch-on or switch-off of an `op_id` never changes another
+tenant's copy or the built-in copy. Older rows without `row_tenant_id`
+are matched by the tenant that wrote them and by `scope`. A row that
+names neither may come from another tenant, so it can keep an operation
+off but never turn it back on. When two edits have the same time, the
+switch-off wins.
 
 **Report.** `GET /api/v1/connectors/operation-overrides`
 (`?reduced_approval=true` for the operations running with reduced

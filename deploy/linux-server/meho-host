@@ -31,6 +31,10 @@
 #   reset-second-factor <user>
 #                     remove the one-time code and the recovery codes of a
 #                     local account, and write an audit row (#4746)
+#   keycloak-console on|off
+#                     route the Keycloak admin console on the MEHO address,
+#                     and copy the login of the console admin to a file for
+#                     root only; or close the console and delete the file
 #
 # keyholder and unseal read the unseal key from a hidden prompt, or from
 # standard input when it is not a terminal. The key is never an argument of
@@ -56,7 +60,7 @@
 #   1  check: a line is red. Otherwise: the command failed, and the [FAIL]
 #      line says what to fix; or the admin answered a question with no
 #   2  wrong usage: an unknown command or option; or reset-second-factor
-#      does not run as root
+#      or keycloak-console does not run as root
 #
 # The tests in tests/ run this script against a fake machine. See
 # docs/codebase/linux-server-meho-host.md.
@@ -277,12 +281,48 @@ readonly LOG_SERVER_NOTE='        # The log server, set with meho-host log-serve
 readonly LOG_SERVER_RULE_RE='^        ip daddr \{ ([0-9., ]+) \} tcp dport ([0-9]+) accept$'
 readonly OUTPUT_COUNTER_NOTE='        # Counts the packets that reach the policy.'
 readonly HOSTNAME_RE='^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$'
+# keycloak-console. The chart routes the Keycloak admin console on the MEHO
+# address only with coreKeycloak.ingress.exposeAdmin: true. It then adds two
+# paths to the first rule of the Ingress meho, both to the Service and the
+# port of the realm path /auth/realms/meho
+# (meho.coreKeycloakIngressPaths in
+# deploy/charts/meho/templates/_core-keycloak.tpl). Keycloak's guide says to
+# expose these two paths only internally, so check warns while they are
+# routed.
+readonly MEHO_INGRESS=meho
+readonly KEYCLOAK_REALM_PATH=/auth/realms/meho
+readonly KEYCLOAK_CONSOLE_PATHS=(/auth/admin /auth/realms/master)
+readonly KEYCLOAK_CONSOLE_ADDRESS_PATH='/auth/admin/master/console/#/meho'
+readonly KEYCLOAK_CONSOLE_ON="sudo meho-host keycloak-console on"
+readonly KEYCLOAK_CONSOLE_OFF="sudo meho-host keycloak-console off"
+# One line per path of the first rule of the Ingress: the path, its Service
+# and its port, with "|" between them.
+readonly INGRESS_PATHS_TEMPLATE='{range .spec.rules[0].http.paths[*]}{.path}{"|"}{.backend.service.name}{"|"}{.backend.service.port.number}{"\n"}{end}'
+readonly KUBERNETES_NAME_RE='^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+readonly SERVICE_PORT_RE='^[1-9][0-9]{0,4}$'
+# The console admin is a user of realm master who administers realm meho
+# (docs/codebase/core-bootstrap.md, "The console admin"). The bootstrap Job
+# of the core keeps its user name and its temporary password in this
+# Secret. keycloak-console on copies both to the file, for root only. With
+# --ignore-not-found, kubectl prints nothing when the Secret does not exist.
+readonly CONSOLE_ADMIN_SECRET=meho-core-console-admin
+readonly CONSOLE_ADMIN_FILE=/var/lib/meho/console-admin-password
+readonly CONSOLE_ADMIN_TEMPLATE='{{with index .data "username"}}username={{base64decode .}}{{"\n"}}{{end}}{{with index .data "password"}}password={{base64decode .}}{{"\n"}}{{end}}'
+readonly CONSOLE_ADMIN_HELP='https://evoila.github.io/meho/latest/install/keycloak-realm/#console-admin-on-an-older-install'
 
 COMMAND=""
 BUNDLE_WORK=""
 BUNDLE_SECRETS=""
 BUNDLE_SCRIPT=""
 LOG_SERVER_TEMPS=()
+# keycloak-console: the new files, removed at the exit unless they moved
+# into place.
+CONSOLE_TEMPS=()
+CONSOLE_NEW_RECORD=""
+CONSOLE_NEW_VALUES=""
+# check_node sets it when RKE2 does not answer, so check_keycloak_console
+# makes no kubectl call that would only wait.
+RKE2_DOWN=0
 CHECK_NAMES=()
 CHECK_STATUSES=()
 CHECK_DETAILS=()
@@ -310,14 +350,16 @@ Run it as root:
   sudo meho-host keyholder on
   sudo meho-host unseal
   sudo meho-host reset-second-factor admin
+  sudo meho-host keycloak-console on
 
 Commands:
   check [--json]    Check the built-in Kubernetes (RKE2) and the hardening
                     of this machine, and print a red/green list: the node,
                     the pods, the disk, RKE2's certificates, the MEHO
-                    firewall, RKE2's CIS profile and the certificate of the
-                    console, and on the appliance the log server. Every
-                    line that is not ok says what to do.
+                    firewall, RKE2's CIS profile, the certificate of the
+                    console and whether the Keycloak admin console is open,
+                    and on the appliance the log server. Every line that is
+                    not ok says what to do.
                     --json prints the list as JSON, for meho doctor.
   support-bundle    Write one file for evoila support to
                     /var/lib/meho/support/, for root only, and print its
@@ -403,6 +445,18 @@ Commands:
                     emergency: it writes an audit row with your Linux
                     user, this host, the user and the time. An unknown
                     user changes nothing.
+  keycloak-console on
+  keycloak-console off
+                    Open or close the Keycloak admin console, where you
+                    add people to MEHO, connect your AD or LDAP directory
+                    and put people in their groups. on opens it at once,
+                    at https://<host>/auth/admin/master/console/#/meho,
+                    and an update keeps it open. It writes the user name
+                    and the temporary password of the console admin to
+                    /var/lib/meho/console-admin-password, for root only.
+                    off closes the console, and an update keeps it
+                    closed. It deletes that file. Keep the console open
+                    only while you need it: check warns while it is open.
   -h, --help        Show this help and stop.
 
 The unseal key: keyholder and unseal ask for it with a hidden prompt. When
@@ -415,7 +469,7 @@ Exit codes:
   1  check: a line is red. Otherwise: the command failed, and the [FAIL]
      line says what to fix; or you answered a question with no
   2  wrong usage: an unknown command or option; or reset-second-factor
-     does not run as root
+     or keycloak-console does not run as root
 HELP
 }
 
@@ -485,7 +539,7 @@ check_root() {
 # of take_host_lock in lib/common.sh, which install.sh takes for its whole
 # run. Every command that changes the machine takes it right after its root
 # check: admin-network, target-networks, log-server, uninstall, certificate,
-# keyholder and reset-second-factor. So an update that waits for its backup
+# keyholder, reset-second-factor and keycloak-console. So an update that waits for its backup
 # answer cannot write an old list of target networks back after
 # target-networks changed it, and certificate and the update never both
 # write the CA file. check and support-bundle only read, and unseal must
@@ -572,6 +626,7 @@ check_node() {
     local statuses
     if ! statuses=$(rke2_kubectl get nodes \
         -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null); then
+        RKE2_DOWN=1
         result node fail "RKE2 does not answer." \
             "check that RKE2 runs: systemctl status rke2-server; see RKE2's log: $RKE2_LOG_COMMAND"
     elif [[ $statuses =~ ^True( True)*$ ]]; then
@@ -939,6 +994,7 @@ run_checks() {
     check_cis_profile
     check_console_certificate
     check_connector_packages
+    check_keycloak_console
     check_log_server
 }
 
@@ -1523,6 +1579,329 @@ command_target_networks() {
         ok "MEHO restarts and then accepts a target on a private address only inside: $TARGET_NETWORKS. The console is away for about a minute."
     else
         ok "MEHO restarts and then accepts no target on a private address. The console is away for about a minute."
+    fi
+}
+
+# ingress_paths: one line per path of the first rule of the Ingress meho
+# (INGRESS_PATHS_TEMPLATE). False when RKE2 does not answer or the Ingress
+# does not exist.
+ingress_paths() {
+    rke2_kubectl -n "$MEHO_NAMESPACE" get ingress "$MEHO_INGRESS" \
+        -o jsonpath="$INGRESS_PATHS_TEMPLATE" 2>/dev/null
+}
+
+# routes_path <lines of ingress_paths> <path>: true when the Ingress routes
+# the path.
+routes_path() {
+    awk -F'|' -v path="$2" '$1 == path { found = 1 } END { exit !found }' <<<"$1"
+}
+
+# console_routes <lines of ingress_paths>: the paths of
+# KEYCLOAK_CONSOLE_PATHS that the Ingress routes, one per line, each once.
+console_routes() {
+    local path
+    for path in "${KEYCLOAK_CONSOLE_PATHS[@]}"; do
+        if routes_path "$1" "$path"; then
+            printf '%s\n' "$path"
+        fi
+    done
+}
+
+# keycloak_console_setting: the value of keycloak_console in the install
+# record, true or false, or nothing when the record has no such key.
+keycloak_console_setting() {
+    awk '/^    "keycloak_console": / { value = $2; sub(/,$/, "", value); print value; exit }' \
+        "${HOST_ROOT}${MEHO_INSTALL_RECORD}" 2>/dev/null
+}
+
+# check_keycloak_console: whether the MEHO address routes the Keycloak admin
+# console (keycloak-console). An open console is a warning: Keycloak's guide
+# says to expose its admin paths only internally, so the console should be
+# open only while an admin needs it. A record that says open while the
+# Ingress routes nothing is a warning too: the next update opens the
+# console. A failed read of the Ingress is a warning, because the node and
+# pods lines are red then already. When the node line found that RKE2 does
+# not answer, no kubectl call is made: each may wait 10 seconds, and meho
+# doctor gives the whole check 60 seconds.
+check_keycloak_console() {
+    local paths routed=()
+    if ((RKE2_DOWN)) || ! paths=$(ingress_paths); then
+        result keycloak-console warn "the Ingress $MEHO_INGRESS of MEHO cannot be read, so meho-host cannot tell whether the Keycloak admin console is open." \
+            "check the node and pods lines first. Then run the check again."
+        return 0
+    fi
+    mapfile -t routed < <(console_routes "$paths")
+    if ((${#routed[@]} > 0)); then
+        result keycloak-console warn "open: the MEHO address routes $(join_by ' and ' "${routed[@]}") to Keycloak, so the Keycloak admin console answers there. Keep it open only while an admin needs it." \
+            "close it when you are done: $KEYCLOAK_CONSOLE_OFF"
+    elif [[ $(keycloak_console_setting) == true ]]; then
+        result keycloak-console warn "closed now, but $MEHO_INSTALL_RECORD says open, so the next update opens the Keycloak admin console." \
+            "run $KEYCLOAK_CONSOLE_ON or $KEYCLOAK_CONSOLE_OFF again."
+    else
+        result keycloak-console ok "closed: the MEHO address does not route the Keycloak admin console. To add people, open it with: $KEYCLOAK_CONSOLE_ON"
+    fi
+}
+
+# record_with_keycloak_console <install record> <true|false>: print the
+# install record with the value in its key keycloak_console. A record of an
+# older install.sh has no such key: the line goes in front of from_disk,
+# the last key that install.sh writes. Every other line stays as it is.
+record_with_keycloak_console() {
+    awk -v line="    \"keycloak_console\": $2," '
+        /^    "keycloak_console": / { if (!done) print line; done = 1; next }
+        /^    "from_disk": / && !done { print line; done = 1 }
+        { print }
+    ' "$1"
+}
+
+# values_with_keycloak_console <values file> <true|false>: print the Helm
+# values of this place with coreKeycloak.ingress.exposeAdmin set to the
+# value, as the last part of the block coreKeycloak, where
+# render_place_values in lib/core.sh writes it. The old two lines go away.
+# Exit code 3 when the file is not in the form that install.sh writes: as
+# for values_with_target_networks, no indented line comes before the first
+# heading and every top-level line is a comment or a plain heading; the file
+# has exactly one block coreKeycloak; every line of that block is a key
+# indented by two spaces or a line indented by four or more, with no empty
+# line and no comment; and a key ingress in it holds only the line
+# exposeAdmin with true or false. A file of an older install.sh, with no key
+# ingress in the block, gets the two lines.
+values_with_keycloak_console() {
+    awk -v value="$2" '
+        function end_block() {
+            if (in_block) {
+                print "  ingress:"
+                print "    exposeAdmin: " value
+            }
+            in_block = 0
+        }
+        expect == "value" {
+            expect = ""
+            if ($0 ~ /^    exposeAdmin: (true|false)$/) { expect = "end"; next }
+            foreign = 1
+        }
+        expect == "end" {
+            expect = ""
+            if ($0 ~ /^    /) foreign = 1
+        }
+        /^[^[:space:]#]/ {
+            end_block()
+            if ($0 !~ /^[A-Za-z][A-Za-z0-9]*:$/) foreign = 1
+            heading = 1
+            if ($0 == "coreKeycloak:") { in_block = 1; blocks++ }
+            print
+            next
+        }
+        /^[[:space:]]/ && !heading { foreign = 1 }
+        in_block && $0 == "  ingress:" {
+            if (ingress++) foreign = 1
+            expect = "value"
+            next
+        }
+        in_block && $0 !~ /^  [A-Za-z][A-Za-z0-9]*:( .*)?$/ && $0 !~ /^    / { foreign = 1 }
+        { print }
+        END {
+            if (expect == "value") foreign = 1
+            end_block()
+            if (foreign || blocks != 1) exit 3
+        }
+    ' "$1"
+}
+
+# keycloak_console_files <true|false>: write the new install record and the
+# new values file next to the old ones, into CONSOLE_NEW_RECORD and
+# CONSOLE_NEW_VALUES (mode 0600, removed at the exit unless they moved into
+# place). Stop with one [FAIL] line, and change nothing, when a file does
+# not exist or is not in the form install.sh writes. The new record must
+# hold the new line once and no other line of the key.
+keycloak_console_files() {
+    local record="${HOST_ROOT}${MEHO_INSTALL_RECORD}" values="${HOST_ROOT}${MEHO_PLACE_VALUES}" status=0 file
+    for file in "$MEHO_INSTALL_RECORD" "$MEHO_PLACE_VALUES"; do
+        [[ -f ${HOST_ROOT}$file ]] ||
+            fail "$file does not exist, so meho-host cannot change it. Nothing was changed." "$SUPPORT_HINT"
+    done
+    CONSOLE_NEW_RECORD=$(mktemp "${record}.XXXXXX")
+    CONSOLE_TEMPS+=("$CONSOLE_NEW_RECORD")
+    CONSOLE_NEW_VALUES=$(mktemp "${values}.XXXXXX")
+    CONSOLE_TEMPS+=("$CONSOLE_NEW_VALUES")
+    record_with_keycloak_console "$record" "$1" >"$CONSOLE_NEW_RECORD"
+    if [[ $(grep -cxF "    \"keycloak_console\": $1," "$CONSOLE_NEW_RECORD") != 1 ||
+        $(grep -c '"keycloak_console"' "$CONSOLE_NEW_RECORD") != 1 ]]; then
+        fail "$MEHO_INSTALL_RECORD is not in the form install.sh writes, so meho-host cannot change it. Nothing was changed." \
+            "$SUPPORT_HINT"
+    fi
+    values_with_keycloak_console "$values" "$1" >"$CONSOLE_NEW_VALUES" || status=$?
+    ((status == 0)) ||
+        fail "$MEHO_PLACE_VALUES is not in the form install.sh writes, so meho-host cannot change it. Nothing was changed." \
+            "$SUPPORT_HINT"
+    chmod 0600 "$CONSOLE_NEW_RECORD" "$CONSOLE_NEW_VALUES"
+}
+
+# move_keycloak_console_files <true|false>: the two new files take the old
+# ones' place.
+move_keycloak_console_files() {
+    mv -f "$CONSOLE_NEW_RECORD" "${HOST_ROOT}${MEHO_INSTALL_RECORD}"
+    mv -f "$CONSOLE_NEW_VALUES" "${HOST_ROOT}${MEHO_PLACE_VALUES}"
+    if [[ $1 == true ]]; then
+        ok "wrote the open console to $MEHO_INSTALL_RECORD and $MEHO_PLACE_VALUES, so an update keeps it open"
+    else
+        ok "wrote the closed console to $MEHO_INSTALL_RECORD and $MEHO_PLACE_VALUES, so an update keeps it closed"
+    fi
+}
+
+# patch_ingress <JSON patch>: change the Ingress meho with a JSON patch
+# (RFC 6902) on standard input. kubectl's messages are not shown: the
+# customer never sees Kubernetes.
+patch_ingress() {
+    printf '%s\n' "$1" |
+        rke2_kubectl -n "$MEHO_NAMESPACE" patch ingress "$MEHO_INGRESS" \
+            --type=json --patch-file=/dev/stdin >/dev/null 2>&1
+}
+
+# console_route_patch <lines of ingress_paths>: print the
+# JSON patch that adds the paths of KEYCLOAK_CONSOLE_PATHS that are not
+# routed yet to the first rule of the Ingress, as the chart renders them
+# (meho.coreKeycloakIngressPaths): pathType Prefix, and the Service and the
+# port of the realm path /auth/realms/meho. Its first operation tests that
+# the realm path is still where it was read, so the patch changes nothing
+# when the Ingress changed in between. Exit code 3 when the Ingress has no
+# realm path, or its Service or port is not in the form the chart renders.
+console_route_patch() {
+    local realm="" index service port path patch
+    realm=$(awk -F'|' -v path="$KEYCLOAK_REALM_PATH" '$1 == path { print NR - 1 "|" $2 "|" $3; exit }' <<<"$1")
+    IFS='|' read -r index service port <<<"$realm"
+    [[ -n $realm && $service =~ $KUBERNETES_NAME_RE && $port =~ $SERVICE_PORT_RE ]] || return 3
+    patch="[{\"op\":\"test\",\"path\":\"/spec/rules/0/http/paths/$index/path\",\"value\":\"$KEYCLOAK_REALM_PATH\"}"
+    for path in "${KEYCLOAK_CONSOLE_PATHS[@]}"; do
+        routes_path "$1" "$path" && continue
+        patch+=",{\"op\":\"add\",\"path\":\"/spec/rules/0/http/paths/-\",\"value\":"
+        patch+="{\"path\":\"$path\",\"pathType\":\"Prefix\",\"backend\":{\"service\":{\"name\":\"$service\",\"port\":{\"number\":$port}}}}}"
+    done
+    printf '%s]\n' "$patch"
+}
+
+# console_unroute_patch <lines of ingress_paths>: print the JSON patch that
+# removes every path of KEYCLOAK_CONSOLE_PATHS from the first rule of the
+# Ingress, also a path that is there twice: from the last to the first, so
+# each index still points to its path, and each after a test of the path,
+# so the patch changes nothing when the Ingress changed in between.
+console_unroute_patch() {
+    local index path patch="" separator=""
+    while IFS='|' read -r index path; do
+        [[ -n $index ]] || continue
+        patch+="$separator{\"op\":\"test\",\"path\":\"/spec/rules/0/http/paths/$index/path\",\"value\":\"$path\"}"
+        patch+=",{\"op\":\"remove\",\"path\":\"/spec/rules/0/http/paths/$index\"}"
+        separator=,
+    done < <(awk -F'|' -v wanted="${KEYCLOAK_CONSOLE_PATHS[*]}" '
+        BEGIN { split(wanted, list, " "); for (i in list) console[list[i]] = 1 }
+        $1 in console { print NR - 1 "|" $1 }
+    ' <<<"$1" | sort -t '|' -k 1,1nr)
+    printf '[%s]\n' "$patch"
+}
+
+# copy_console_admin <temporary file>: the user name and the temporary
+# password of the console admin go from kubectl straight into the file, for
+# root only, as copy_first_login in lib/core.sh writes the first login. They
+# never pass through a variable, the output or a command line. Exit code 3
+# when the Secret does not exist or does not hold both: an install made
+# before MEHO 0.44.0 has no console admin. False when RKE2 does not answer.
+copy_console_admin() {
+    rke2_kubectl -n "$MEHO_NAMESPACE" get secret "$CONSOLE_ADMIN_SECRET" --ignore-not-found \
+        -o go-template="$CONSOLE_ADMIN_TEMPLATE" >"$1" 2>/dev/null || return 1
+    grep -q '^username=.' "$1" && grep -q '^password=.' "$1" || return 3
+}
+
+# keycloak_console_on: open the console. The Ingress and the Secret are read
+# first, so nothing changes when RKE2 does not answer. Then the two files,
+# the Ingress, and last the file of the console admin, so a failed patch
+# leaves no new password file behind.
+keycloak_console_on() {
+    local host paths routed=() patch admin_file status=0 have_admin=1
+    keycloak_console_files true
+    host=$(install_hostname) || host=""
+    [[ -n $host ]] ||
+        fail "$MEHO_INSTALL_RECORD names no host name, so meho-host cannot name the address of the console. Nothing was changed." \
+            "$SUPPORT_HINT"
+    paths=$(ingress_paths) ||
+        fail "the Ingress $MEHO_INGRESS of MEHO cannot be read, so the console cannot be opened. Nothing was changed." \
+            "check the node and pods lines: sudo meho-host check. Then run the command again."
+    mapfile -t routed < <(console_routes "$paths")
+    patch=$(console_route_patch "$paths") || status=$?
+    ((status == 0)) ||
+        fail "the Ingress $MEHO_INGRESS of MEHO has no path $KEYCLOAK_REALM_PATH in the form the chart writes, so meho-host cannot add the console next to it. Nothing was changed." \
+            "$SUPPORT_HINT"
+    admin_file=$(mktemp "${HOST_ROOT}${CONSOLE_ADMIN_FILE}.XXXXXX")
+    CONSOLE_TEMPS+=("$admin_file")
+    copy_console_admin "$admin_file" || status=$?
+    case $status in
+        0) ;;
+        3) have_admin=0 ;;
+        *)
+            fail "the Secret $CONSOLE_ADMIN_SECRET with the login of the console admin cannot be read. Nothing was changed." \
+                "check the node and pods lines: sudo meho-host check. Then run the command again."
+            ;;
+    esac
+    move_keycloak_console_files true
+    if ((${#routed[@]} < ${#KEYCLOAK_CONSOLE_PATHS[@]})); then
+        patch_ingress "$patch" ||
+            fail "the paths of the console could not be added to the Ingress $MEHO_INGRESS. The two files say open, so the next update opens the console." \
+                "run the command again, or close the console with: $KEYCLOAK_CONSOLE_OFF"
+    fi
+    ok "the Keycloak admin console is open: https://$host$KEYCLOAK_CONSOLE_ADDRESS_PATH"
+    if ((have_admin)); then
+        chmod 0600 "$admin_file"
+        mv -f "$admin_file" "${HOST_ROOT}${CONSOLE_ADMIN_FILE}"
+        ok "wrote the user name and the temporary password of the console admin to $CONSOLE_ADMIN_FILE, for root only. Read it with: sudo cat $CONSOLE_ADMIN_FILE"
+        note "the temporary password works only until the first login of the console admin, which sets a new password and an authenticator code. Close the console when you are done: $KEYCLOAK_CONSOLE_OFF"
+    else
+        rm -f "${HOST_ROOT}${CONSOLE_ADMIN_FILE}"
+        warn "this install has no console admin: the Secret $CONSOLE_ADMIN_SECRET does not exist or does not hold a user name and a password, because MEHO was installed before version 0.44.0. Make a console admin by hand: $CONSOLE_ADMIN_HELP. Close the console when you are done: $KEYCLOAK_CONSOLE_OFF"
+    fi
+}
+
+# keycloak_console_off: close the console. The Ingress is read first, so
+# nothing changes when RKE2 does not answer. Then the two files, the file of
+# the console admin, and the Ingress.
+keycloak_console_off() {
+    local paths routed admin="${HOST_ROOT}${CONSOLE_ADMIN_FILE}"
+    keycloak_console_files false
+    paths=$(ingress_paths) ||
+        fail "the Ingress $MEHO_INGRESS of MEHO cannot be read, so the console cannot be closed. Nothing was changed." \
+            "check the node and pods lines: sudo meho-host check. Then run the command again."
+    routed=$(console_routes "$paths")
+    move_keycloak_console_files false
+    if [[ -e $admin ]]; then
+        rm -f "$admin"
+        ok "deleted $CONSOLE_ADMIN_FILE"
+    fi
+    if [[ -n $routed ]]; then
+        patch_ingress "$(console_unroute_patch "$paths")" ||
+            fail "the paths of the console could not be removed from the Ingress $MEHO_INGRESS, so the console is still open. The two files say closed, so the next update closes it." \
+                "run the command again."
+    fi
+    ok "the Keycloak admin console is closed: the MEHO address no longer routes $(join_by ' and ' "${KEYCLOAK_CONSOLE_PATHS[@]}")"
+}
+
+# command_keycloak_console <on|off>: open or close the Keycloak admin
+# console on the MEHO address, where an admin adds people, connects a
+# directory and gives people their groups. The install record keeps the
+# state and the values file shows it, so an update renders the same paths;
+# a JSON patch of the Ingress puts it in force now, with no Helm and no
+# chart on the machine. Only root may run it: run as another user it changes
+# nothing and exits 2, as reset-second-factor does.
+command_keycloak_console() {
+    (($# == 1)) && [[ $1 == on || $1 == off ]] ||
+        usage_error "keycloak-console takes one value: on or off."
+    if [[ $(id -u) != 0 ]]; then
+        printf '[FAIL] meho-host does not run as root. Nothing was changed. Fix: run it with sudo: sudo meho-host keycloak-console %s\n' "$1" >&2
+        exit 2
+    fi
+    take_host_lock
+    trap 'rm -f "${CONSOLE_TEMPS[@]}"' EXIT
+    if [[ $1 == on ]]; then
+        keycloak_console_on
+    else
+        keycloak_console_off
     fi
 }
 
@@ -2417,6 +2796,7 @@ main() {
         keyholder) command_keyholder "$@" ;;
         unseal) command_unseal "$@" ;;
         reset-second-factor) command_reset_second_factor "$@" ;;
+        keycloak-console) command_keycloak_console "$@" ;;
         *) usage_error "unknown command: $COMMAND" ;;
     esac
 }

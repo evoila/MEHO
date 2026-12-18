@@ -97,6 +97,10 @@ OK_LINES = [
     ),
     "[ok]   console-certificate: valid for meho.example.com until 2027-10-23 (365 days left)",
     "[ok]   connector-packages: none",
+    (
+        "[ok]   keycloak-console: closed: the MEHO address does not route the Keycloak admin "
+        "console. To add people, open it with: sudo meho-host keycloak-console on"
+    ),
 ]
 CHECK_NAMES = [
     "node",
@@ -107,6 +111,7 @@ CHECK_NAMES = [
     "cis-profile",
     "console-certificate",
     "connector-packages",
+    "keycloak-console",
 ]
 FIREWALL_FIX = (
     "Fix: load the MEHO firewall and keep it on at every start: systemctl enable "
@@ -280,7 +285,7 @@ class CheckTests(CheckTestCase):
 
         self.assertEqual(1, result.returncode)
         lines = result.stdout.splitlines()
-        self.assertEqual(8, len(lines), result.stdout)
+        self.assertEqual(9, len(lines), result.stdout)
         self.assertEqual(
             "[FAIL] node: RKE2 does not answer. Fix: check that RKE2 runs: "
             "systemctl status rke2-server; see RKE2's log: journalctl -u rke2-server -e",
@@ -293,6 +298,15 @@ class CheckTests(CheckTestCase):
             f"read. Fix: check the node and pods lines first. Then {SUPPORT_HINT}",
             lines[6],
         )
+        # The node line found that RKE2 does not answer, so the line of the
+        # Keycloak admin console asks it nothing more.
+        self.assertEqual(
+            "[WARN] keycloak-console: the Ingress meho of MEHO cannot be read, so meho-host "
+            "cannot tell whether the Keycloak admin console is open. Fix: check the node and "
+            "pods lines first. Then run the check again.",
+            lines[8],
+        )
+        self.assertNotIn("get ingress", self.host.calls())
 
     def test_a_pod_that_waits_or_is_not_ready_is_named(self) -> None:
         self.host.answer(

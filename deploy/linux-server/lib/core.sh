@@ -77,12 +77,17 @@ tenant_id() {
 }
 
 # render_place_values <hostname> <tenant id> <admin user>
-# <pod range> <service range> <target networks>
+# <pod range> <service range> <target networks> <keycloak console true|false>
 # <addresses of this machine, one per line>:
 # print the answers of this place as Helm values (form-2 design, section 6).
 # The update writes this file again from the install record, so it also
 # drops the two network-policy ranges older installs wrote here: the chart
 # reaches its built-in parts by pod label since #4047.
+# coreKeycloak.ingress.exposeAdmin routes the Keycloak admin console on the
+# MEHO address when it is true. meho-host keycloak-console changes it, and
+# the install record keeps it, so an update writes the same value. It is the
+# last part of the block coreKeycloak, where meho-host writes it again
+# (values_with_keycloak_console).
 render_place_values() {
     local hostname=$1 tenant_id=$2 admin_user=$3
     cat <<EOF
@@ -95,8 +100,10 @@ coreKeycloak:
   firstTenantId: "${tenant_id}"
   firstLogin:
     adminUsername: "${admin_user}"
+  ingress:
+    exposeAdmin: ${7}
 EOF
-    render_egress_values "$4" "$5" "$7"
+    render_egress_values "$4" "$5" "$8"
     # The target networks (#6828) and the two ranges the target guard
     # protects (#6869), in lib/targets.sh. It is the last block of the
     # file, so meho-host target-networks replaces it there
@@ -146,10 +153,11 @@ dhcp_addresses() {
 }
 
 # write_place_values <hostname> <tenant id> <admin user>
-# <pod range> <service range> <target networks>: render_place_values with
-# the addresses of this machine, into the file for root only. The rule
-# holds the addresses of now, so a DHCP address gets a warning: a new one
-# from DHCP would be open to MEHO until install.sh runs again.
+# <pod range> <service range> <target networks> <keycloak console true|false>:
+# render_place_values with the addresses of this machine, into the file for
+# root only. The rule holds the addresses of now, so a DHCP address gets a
+# warning: a new one from DHCP would be open to MEHO until install.sh runs
+# again.
 write_place_values() {
     local addresses dhcp
     addresses=$(machine_addresses) || addresses=""
@@ -257,15 +265,15 @@ print_first_start_list() {
 
 # render_install_record <date> <hostname> <public address> <tenant id>
 # <admin user> <pod range> <service range> <join address>
-# <target networks> <from disk 0|1>: print /etc/meho/install.json. A later
-# run of install.sh reads it to find the install and its answers (form-2
-# design, section 7), with read_install_record in lib/update.sh, which
-# reads one key per line.
+# <target networks> <keycloak console true|false> <from disk 0|1>: print
+# /etc/meho/install.json. A later run of install.sh reads it to find the
+# install and its answers (form-2 design, section 7), with
+# read_install_record in lib/update.sh, which reads one key per line.
 # No secret is in it. The values need no escaping: install.sh accepts only
 # letters, digits and a few signs in them.
 render_install_record() {
     local from_disk=false
-    if ((${10})); then
+    if ((${11})); then
         from_disk=true
     fi
     cat <<EOF
@@ -284,6 +292,7 @@ render_install_record() {
     "service_cidr": "$7",
     "join_address": "$8",
     "target_networks": "$9",
+    "keycloak_console": ${10},
     "from_disk": ${from_disk}
   }
 }

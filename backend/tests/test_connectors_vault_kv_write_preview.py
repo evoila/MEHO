@@ -302,9 +302,9 @@ async def test_dispatcher_stamps_redacted_reason_for_builderless_credential_op(
     monkeypatch.setattr(dispatcher, "_resolve_connector_instance", _no_connector)
     monkeypatch.setattr(dispatcher, "build_permission_preflight", _no_preflight)
 
-    # k8s.secret.read_to_ref is credential_read and has no builder (the
+    # k8s.secret.compare_to_ref is credential_read and has no builder (the
     # userpass writes got one in #4850).
-    op_id = "k8s.secret.read_to_ref"
+    op_id = "k8s.secret.compare_to_ref"
     effect = await dispatcher._build_proposed_effect(
         op_id=op_id,
         connector_id="k8s-1.x",
