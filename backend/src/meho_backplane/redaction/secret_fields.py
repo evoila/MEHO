@@ -56,7 +56,7 @@ number), as the normal answer does; the flight-recorder trace scrub uses it.
 A value that an earlier step already masked (``[REDACTED:...]``, a trace
 marker, ``***``) stays, so its label is kept.
 
-Used by the dispatch error path (``operations/_errors.py`` and
+Used by the dispatch error path (``operations/_errors/`` and
 ``operations/_vendor_text.py``) and by the flight-recorder trace scrub
 (``flight_recorder/_content.py``). The normal result path uses only the text
 step, through :mod:`.secret_text`: there ``operations/_secret_values.py``

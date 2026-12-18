@@ -635,7 +635,7 @@ def _build_audit_payload(
     error but the ledger did not. ``None`` (and ``{}``) on a success write;
     the row of a run that stopped because a step waits or was denied (#4275)
     carries that result's extras here too. The envelope
-    is already Tier-1-redacted + capped by the ``operations/_errors.py``
+    is already Tier-1-redacted + capped by the ``operations/_errors/``
     builders, so persisting it to the durable ledger adds no leak surface;
     it is threaded to the audit row only.
     """

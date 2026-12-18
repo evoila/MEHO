@@ -2394,7 +2394,7 @@ def _error_extras_for_audit(result: OperationResult) -> dict[str, Any] | None:
     A plain-dict copy of the built error result's ``extras`` -- the same
     envelope the caller receives (``error_code``, plus ``http_status`` +
     ``upstream_message`` on an upstream HTTP error, and every per-builder
-    diagnostic field). ``operations/_errors.py`` already Tier-1-redacts +
+    diagnostic field). ``operations/_errors/`` already Tier-1-redacts +
     caps every free-text leaf, so the copy is durable-ledger-safe as is.
     ``None`` when the result carries no extras (nothing to persist), which
     keeps ``payload["error"]`` absent rather than writing an empty dict.

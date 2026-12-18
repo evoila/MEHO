@@ -281,7 +281,7 @@ _ERROR_CODES = (
     "connector_auth_failed",
     "dispatch_error",
     # The other codes of a preview answer (``operations/_request_preview.py``
-    # and the builders in ``operations/_errors.py`` it uses).
+    # and the builders in ``operations/_errors/`` it uses).
     "invalid_op_schema",
     "ambiguous_connector",
     "ambiguous_target",

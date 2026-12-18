@@ -784,7 +784,7 @@ var restageDataArgRe = regexp.MustCompile(`(?m)^RESTAGE_KV_PUT_DATA_ARG: Final =
 // the hint uses this constant and no other --data form.
 func TestRestageHintDataArgIsReadByLoadJSONFlag(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "backend", "src",
-		"meho_backplane", "operations", "_errors.py"))
+		"meho_backplane", "operations", "_errors", "connector_auth.py"))
 	if err != nil {
 		t.Fatalf("read backend hint source: %v", err)
 	}

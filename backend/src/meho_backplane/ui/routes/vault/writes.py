@@ -82,7 +82,7 @@ land INSIDE it (``status="error"``), not as HTTP 4xx. Because every write op
 is ``requires_approval=True``, a human OPERATOR running one is routed to the
 approval queue (G11.7-T1 #1401), so the COMMON return is
 ``status="awaiting_approval"`` with ``extras["approval_request_id"]`` (the
-durable pending-row UUID, ``operations/_errors.py`` ``result_awaiting_approval``).
+durable pending-row UUID, ``operations/_errors/`` ``result_awaiting_approval``).
 The result fragment surfaces it as a banner + a deep-link into
 ``/ui/approvals/{approval_request_id}`` (the surface #1778 shipped) so the
 operator never thinks the write silently no-op'd.
