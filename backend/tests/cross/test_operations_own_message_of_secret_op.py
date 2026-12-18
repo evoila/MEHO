@@ -253,6 +253,8 @@ _MARKED_TYPES = {
     "VaultRedirectError",
     # wsfc.witness.set: a fixed sentence with a reason code; no cluster text.
     "WitnessChangeRefusedError",
+    # connector kit TLS check: fixed sentences; no host, CA pin or other target value.
+    "InsecureTransportError",
 }
 
 
