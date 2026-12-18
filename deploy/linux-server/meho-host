@@ -201,7 +201,7 @@ readonly MEHO_DEPLOYMENT=meho
 # The ConfigMap of the chart that the meho pod reads as environment
 # variables (envFrom), and its key with the target networks
 # (config.targetSsrfAllowlist in the chart's values; #6828).
-readonly MEHO_CONFIGMAP=meho-config
+readonly MEHO_CONFIGMAP=meho-settings
 readonly TARGET_ALLOWLIST_KEY=MEHO_TARGET_SSRF_ALLOWLIST
 # One kubectl call prints both keys, decoded, with the marker line between
 # them: each call may wait 10 seconds, and meho doctor gives the whole check

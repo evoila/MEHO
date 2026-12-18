@@ -24,14 +24,12 @@ Helm does these steps in this order:
 1. Helm runs the pre-upgrade setup Jobs of the chart. The old Pod keeps
    serving, with the settings it read when it started.
 2. **Only with your own PostgreSQL:** the Job `meho-migrate` runs the
-   database migrations. It reads the new settings from
-   `meho-migrate-config`, a copy that Helm writes just before the Job.
-   The old Pod keeps serving while it runs. When it fails, Helm stops
-   here.
-3. Helm changes the ConfigMap `meho-config` (the settings of MEHO), a
-   normal object of the release, also with `--no-hooks`, and then the
-   Deployment. The old Pod stops before the new Pod starts (update strategy
-   `Recreate`). Old and new code never share the database. The old Pod
+   database migrations. It reads the new settings from `meho-config`,
+   which Helm writes just before the Job. The old Pod keeps serving
+   while it runs. When it fails, Helm stops here.
+3. Helm changes the ConfigMap `meho-settings` (the settings the MEHO
+   Pod reads), also with `--no-hooks`, and then the Deployment. The old
+   Pod stops before the new Pod starts (update strategy `Recreate`). Old and new code never share the database. The old Pod
    keeps serving for 5 seconds, so no request runs into a closed Pod.
    Then it takes no new calls and lets running operations finish, for up
    to 60 seconds. An operation that still runs then is written to the

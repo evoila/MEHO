@@ -206,11 +206,11 @@ def test_init_container_is_the_same_container_as_the_hook_job() -> None:
 
     for field in _SAME_FIELDS:
         assert init.get(field) == job_container.get(field), field
-    # The Job reads the hook copy of the settings, the pod the ConfigMap
-    # itself; test_the_migration_job_reads_a_hook_copy_of_the_settings
-    # checks that both hold the same data.
-    assert job_container["envFrom"] == [{"configMapRef": {"name": "test-meho-migrate-config"}}]
-    assert init["envFrom"] == [{"configMapRef": {"name": "test-meho-config"}}]
+    # The Job reads the hook ConfigMap, the pod the release object;
+    # test_the_migration_job_reads_the_hook_configmap checks that both
+    # hold the same data.
+    assert job_container["envFrom"] == [{"configMapRef": {"name": "test-meho-config"}}]
+    assert init["envFrom"] == [{"configMapRef": {"name": "test-meho-settings"}}]
     assert init["image"] == "registry.example.test/mirror/evoila/meho@sha256:" + "a" * 64
     assert init["image"] == pod["containers"][0]["image"]
     assert {"name": "SSL_CERT_FILE", "value": "/etc/ssl/bundle/ca.crt"} in init["env"]
@@ -297,32 +297,64 @@ def _config_maps(docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {d["metadata"]["name"]: d for d in docs if d["kind"] == "ConfigMap"}
 
 
-@pytest.mark.parametrize("core_postgres", [False, True], ids=["own-postgres", "built-in-postgres"])
-def test_the_settings_configmap_is_a_normal_release_object(core_postgres: bool) -> None:
+def _hook(doc: dict[str, Any]) -> dict[str, str]:
+    annotations: dict[str, str] = doc["metadata"].get("annotations") or {}
+    return {k: v for k, v in annotations.items() if k.startswith("helm.sh/hook")}
+
+
+_POSTGRES = pytest.mark.parametrize(
+    "core_postgres", [False, True], ids=["own-postgres", "built-in-postgres"]
+)
+
+
+@_POSTGRES
+def test_the_pod_reads_a_settings_configmap_that_is_a_normal_release_object(
+    core_postgres: bool,
+) -> None:
     """Helm changes a release object on every upgrade, also with --no-hooks.
 
-    As a hook, meho-config was not changed by `helm upgrade --no-hooks`, so
-    new settings never reached the pod.
+    As a hook, the ConfigMap the pod read was not changed by
+    `helm upgrade --no-hooks`, so new settings never reached the pod.
     """
-    docs = _render(*(_CORE_ON if core_postgres else []))
+    docs = _render(*_EXTRAS, *(_CORE_ON if core_postgres else []))
 
-    config = _config_maps(docs)["test-meho-config"]
-    assert not any(
-        key.startswith("helm.sh/hook") for key in config["metadata"].get("annotations", {})
-    )
+    assert _hook(_config_maps(docs)["test-meho-settings"]) == {}
+    pod = _backplane_pod(docs)
+    for container in [*pod.get("initContainers", []), *pod["containers"]]:
+        if "envFrom" in container:
+            assert container["envFrom"] == [{"configMapRef": {"name": "test-meho-settings"}}]
 
 
-@pytest.mark.parametrize("core_postgres", [False, True], ids=["own-postgres", "built-in-postgres"])
+@_POSTGRES
+def test_the_old_name_stays_a_hook_so_a_plain_upgrade_takes_no_object_over(
+    core_postgres: bool,
+) -> None:
+    """An older chart made test-meho-config as a hook. Helm checks who owns
+    each new release object before it runs any hook, and refuses one it did
+    not make for the release (`invalid ownership metadata`). So the release
+    objects never use that name, and the hook keeps the marks it had."""
+    docs = _render(*_EXTRAS, *(_CORE_ON if core_postgres else []))
+
+    assert _hook(_config_maps(docs)["test-meho-config"]) == {
+        "helm.sh/hook": "pre-install,pre-upgrade",
+        "helm.sh/hook-weight": "-20",
+        "helm.sh/hook-delete-policy": "before-hook-creation",
+    }
+    release_names = {(d["kind"], d["metadata"]["name"]) for d in docs if not _hook(d)}
+    assert ("ConfigMap", "test-meho-config") not in release_names
+
+
+@_POSTGRES
 def test_no_hooks_still_renders_the_settings_and_the_checksum(core_postgres: bool) -> None:
     extra = [*(_CORE_ON if core_postgres else []), "--no-hooks"]
     docs = _render(*extra)
     changed = _render(*extra, "--set", "config.keycloakAudience=other-audience")
 
-    assert _config_maps(docs)["test-meho-config"]["data"]["KEYCLOAK_AUDIENCE"] == "meho-backplane"
+    assert _config_maps(docs)["test-meho-settings"]["data"]["KEYCLOAK_AUDIENCE"] == "meho-backplane"
     assert (
-        _config_maps(changed)["test-meho-config"]["data"]["KEYCLOAK_AUDIENCE"] == "other-audience"
+        _config_maps(changed)["test-meho-settings"]["data"]["KEYCLOAK_AUDIENCE"] == "other-audience"
     )
-    assert "test-meho-migrate-config" not in _config_maps(docs)
+    assert "test-meho-config" not in _config_maps(docs)
     assert _migrate_jobs(docs) == []
     # The pod restarts when the settings change, and only then.
     checksums = [
@@ -342,41 +374,63 @@ def _deployment_annotations(docs: list[dict[str, Any]]) -> dict[str, str]:
     return annotations
 
 
-def test_the_migration_job_reads_a_hook_copy_of_the_settings() -> None:
-    """The Job runs before Helm creates or changes meho-config, so it reads a
-    hook copy with the same data that Helm makes just before the Job."""
+def test_the_migration_job_reads_the_hook_configmap() -> None:
+    """The Job runs before Helm creates or changes test-meho-settings, so it
+    reads the hook test-meho-config, with the same data, made just before."""
     docs = _render(*_EXTRAS, "--set", "config.keycloakAudience=other-audience")
     maps = _config_maps(docs)
-    copy = maps["test-meho-migrate-config"]
     (job,) = _migrate_jobs(docs)
 
-    assert copy["data"] == maps["test-meho-config"]["data"]
-    assert copy["data"]["KEYCLOAK_AUDIENCE"] == "other-audience"
-    hook = copy["metadata"]["annotations"]
-    assert hook["helm.sh/hook"] == job["metadata"]["annotations"]["helm.sh/hook"]
-    assert hook["helm.sh/hook-delete-policy"] == "before-hook-creation"
-    assert int(hook["helm.sh/hook-weight"]) < int(
-        job["metadata"]["annotations"]["helm.sh/hook-weight"]
+    assert maps["test-meho-config"]["data"] == maps["test-meho-settings"]["data"]
+    assert maps["test-meho-config"]["data"]["KEYCLOAK_AUDIENCE"] == "other-audience"
+    assert job["spec"]["template"]["spec"]["containers"][0]["envFrom"] == [
+        {"configMapRef": {"name": "test-meho-config"}}
+    ]
+    assert int(_hook(maps["test-meho-config"])["helm.sh/hook-weight"]) < int(
+        _hook(job)["helm.sh/hook-weight"]
     )
-    # No other pre-install hook reads the settings before the copy exists.
+
+
+@_POSTGRES
+def test_no_hook_reads_settings_that_do_not_exist_yet(core_postgres: bool) -> None:
+    """On a first install no release object exists while hooks run, and the
+    hook test-meho-config exists only from weight -20 on."""
+    docs = _render(*_EXTRAS, *(_CORE_ON if core_postgres else []))
+
     for doc in docs:
-        weight = int(doc["metadata"].get("annotations", {}).get("helm.sh/hook-weight", "0"))
-        if doc["kind"] == "Job" and weight < int(hook["helm.sh/hook-weight"]):
-            assert "test-meho-config" not in yaml.safe_dump(doc), doc["metadata"]["name"]
+        hook = _hook(doc)
+        if doc["kind"] == "ConfigMap" or not {"pre-install", "pre-upgrade"} & set(
+            hook.get("helm.sh/hook", "").split(",")
+        ):
+            continue
+        text = yaml.safe_dump(doc)
+        name = doc["metadata"]["name"]
+        assert "test-meho-settings" not in text, name
+        if "test-meho-config" in text:
+            assert int(hook.get("helm.sh/hook-weight", "0")) > -20, name
 
 
-def test_the_built_in_postgres_renders_no_hook_copy() -> None:
-    assert "test-meho-migrate-config" not in _config_maps(_render(*_CORE_ON))
+def test_the_built_in_postgres_keeps_the_hook_configmap_up_to_date() -> None:
+    """An install from an older chart has test-meho-config. It gets the new
+    settings, so nothing that reads it sees old values."""
+    maps = _config_maps(_render(*_CORE_ON, "--set", "config.keycloakAudience=other-audience"))
+
+    assert maps["test-meho-config"]["data"] == maps["test-meho-settings"]["data"]
+    assert maps["test-meho-config"]["data"]["KEYCLOAK_AUDIENCE"] == "other-audience"
 
 
 def test_two_releases_in_one_namespace_get_their_own_settings() -> None:
     first = _config_maps(_render(release="first"))
-    second = _config_maps(_render(release="second"))
+    second_docs = _render(release="second")
+    second = _config_maps(second_docs)
 
-    assert {"first-meho-config", "first-meho-migrate-config"} <= first.keys()
-    assert {"second-meho-config", "second-meho-migrate-config"} <= second.keys()
+    assert {"first-meho-config", "first-meho-settings"} <= first.keys()
+    assert {"second-meho-config", "second-meho-settings"} <= second.keys()
     assert not first.keys() & second.keys()
-    (job,) = _migrate_jobs(_render(release="second"))
+    (job,) = _migrate_jobs(second_docs)
     assert job["spec"]["template"]["spec"]["containers"][0]["envFrom"] == [
-        {"configMapRef": {"name": "second-meho-migrate-config"}}
+        {"configMapRef": {"name": "second-meho-config"}}
+    ]
+    assert _backplane_pod(second_docs)["containers"][0]["envFrom"] == [
+        {"configMapRef": {"name": "second-meho-settings"}}
     ]

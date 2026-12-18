@@ -1,5 +1,5 @@
 ## Note
-The ConfigMap `<release>-config` (the settings of MEHO) is now a normal object of the Helm release, not a Helm hook. So `helm upgrade --no-hooks` now changes it too, and `helm uninstall` deletes it. With your own PostgreSQL, the migration Job reads a hook copy with the same data, `<release>-migrate-config`. Helm refuses to take over the ConfigMap that an older chart made, with the error `invalid ownership metadata`. Install form 2 (the Linux server) marks it by itself before Helm runs.
+The MEHO pod now reads its settings from the new ConfigMap `<release>-settings`, a normal object of the Helm release. So `helm upgrade --no-hooks` now changes the settings too, and `helm uninstall` deletes it. `<release>-config` stays as a Helm hook with the same data, for the migration Job.
 
 ## Action
-Before the first `helm upgrade` with this chart, mark the ConfigMap for your release once: `kubectl -n <namespace> annotate --overwrite configmap <release>-config meta.helm.sh/release-name=<release> meta.helm.sh/release-namespace=<namespace> helm.sh/hook- helm.sh/hook-weight- helm.sh/hook-delete-policy-` and `kubectl -n <namespace> label --overwrite configmap <release>-config app.kubernetes.io/managed-by=Helm`. Safe to run twice. A new install needs nothing. Install form 2 needs nothing.
+None. If your own scripts read or change `<release>-config` to change the settings of the running pod, change `<release>-settings` instead.

@@ -5,7 +5,7 @@
 install.sh: --target-networks goes to the install record and, as
 config.targetSsrfAllowlist, to values-place.yaml; the update writes the
 same list again; the chart puts it into MEHO_TARGET_SSRF_ALLOWLIST of the
-ConfigMap meho-config. The same block holds the pod range and the service
+ConfigMap meho-settings. The same block holds the pod range and the service
 range of the install as config.targetSsrfProtectedRanges, which the chart
 puts into MEHO_TARGET_SSRF_PROTECTED_RANGES (#6869). The rule of the list
 is lib/targets.sh, which meho-host uses too
@@ -552,7 +552,7 @@ class RecordReadTests(InstallTestCase):
 )
 class TargetNetworksChartRenderTests(InstallTestCase):
     def meho_config(self, *args: str) -> str:
-        """The ConfigMap meho-config, from helm template with the two values
+        """The ConfigMap meho-settings, from helm template with the two values
         files of install_core."""
         self.assert_succeeds(self.machine.run(*args))
         result = subprocess.run(
@@ -579,7 +579,7 @@ class TargetNetworksChartRenderTests(InstallTestCase):
         configmaps = [
             document
             for document in result.stdout.split("\n---\n")
-            if "kind: ConfigMap\n" in document and "\n  name: meho-config\n" in document
+            if "kind: ConfigMap\n" in document and "\n  name: meho-settings\n" in document
         ]
         self.assertEqual(1, len(configmaps), result.stdout)
         return configmaps[0]

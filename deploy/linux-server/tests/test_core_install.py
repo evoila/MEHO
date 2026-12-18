@@ -146,56 +146,6 @@ class CoreInstallTests(InstallTestCase):
             with self.subTest(path=path):
                 self.assertFalse(self.machine.host_path(path).exists())
 
-    def test_a_new_install_marks_no_configmap(self) -> None:
-        result = self.machine.run()
-
-        self.assert_succeeds(result)
-        calls = self.machine.calls()
-        self.assertIn("get configmap meho-config -o name", calls)
-        self.assertNotIn(" annotate ", calls)
-        self.assertNotIn(" label ", calls)
-
-    def test_an_update_marks_the_settings_configmap_for_helm_first(self) -> None:
-        # An older chart made meho-config as a Helm hook, without the marks
-        # of the release; Helm refuses to take it over without them.
-        self.machine.answer("kube_configmap_rc", "0")
-
-        result = self.machine.run()
-
-        self.assert_succeeds(result)
-        calls = self.machine.calls().splitlines()
-        annotate = next(i for i, c in enumerate(calls) if " annotate " in c)
-        label = next(i for i, c in enumerate(calls) if " label " in c)
-        self.assertTrue(
-            calls[annotate].endswith(
-                "-n meho annotate --overwrite configmap meho-config"
-                " meta.helm.sh/release-name=meho meta.helm.sh/release-namespace=meho"
-                " helm.sh/hook- helm.sh/hook-weight- helm.sh/hook-delete-policy-"
-            ),
-            calls[annotate],
-        )
-        self.assertTrue(
-            calls[label].endswith(
-                "-n meho label --overwrite configmap meho-config"
-                " app.kubernetes.io/managed-by=Helm"
-            ),
-            calls[label],
-        )
-        self.assertLess(annotate, calls.index(self.helm_call()))
-        self.assertLess(label, calls.index(self.helm_call()))
-
-    def test_a_configmap_that_cannot_be_marked_stops_before_helm(self) -> None:
-        self.machine.answer("kube_configmap_rc", "0")
-        self.machine.answer("kube_mark_rc", "1")
-
-        result = self.machine.run()
-
-        self.assert_fails_once(
-            result, "The ConfigMap meho-config could not be marked for Helm", "run the command again"
-        )
-        self.assertNotIn(self.helm_call(), self.machine.calls().splitlines())
-        self.assertFalse(self.machine.host_path(INSTALL_RECORD).exists())
-
     def test_place_values_hold_the_defaults_and_a_new_tenant_id(self) -> None:
         self.assert_succeeds(self.machine.run())
 

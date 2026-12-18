@@ -1,24 +1,20 @@
-{{- /*
-Bring-your-own PostgreSQL only, like the migration Job that reads it.
-*/}}
-{{- if not .Values.corePostgres.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "meho.fullname" . }}-migrate-config
+  name: {{ include "meho.fullname" . }}-config
   labels:
     {{- include "meho.labels" . | nindent 4 }}
-    app.kubernetes.io/component: migrate
-  # The migration Job (templates/migration-job.yaml) runs before Helm
-  # creates the release objects, so the ConfigMap <release>-config may not
-  # exist yet (first install) or may still hold the old settings (upgrade). This hook copy has the same data
-  # and comes first (weight -20 before the Job's -10). `helm uninstall`
-  # leaves it, as it leaves the failed Job; `kubectl delete cm
-  # <release>-migrate-config` removes it.
+  # The settings for the migration Job (templates/migration-job.yaml), the
+  # same data as <release>-settings, which the backplane pod reads. The Job
+  # runs before Helm creates or changes the release objects, so this copy
+  # is a hook and comes first (weight -20 before the Job's -10). Rendered
+  # with the built-in PostgreSQL too, so the copy an older chart made under
+  # this name never keeps old settings. Hook objects are not part of the
+  # release: `helm uninstall` leaves it, and
+  # `kubectl delete cm <release>-config` removes it.
   annotations:
     helm.sh/hook: pre-install,pre-upgrade
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
 data:
 {{- include "meho.configData" . }}
-{{- end }}

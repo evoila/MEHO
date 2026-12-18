@@ -123,12 +123,11 @@ spec:
           # cannot accidentally pin to an intermediate revision).
           command: ["python", "-m", "meho_backplane.db.migrate"]
           envFrom:
-            # The hook copy of the backplane's ConfigMap (same data,
-            # templates/migrate-configmap.yaml), so any Alembic-relevant env vars (pool sizes,
-            # timeouts) stay in lock-step. The runner ignores the
-            # FastAPI-only keys.
+            # Reuse the backplane's ConfigMap so any Alembic-relevant
+            # env vars (pool sizes, timeouts) stay in lock-step. The
+            # runner ignores the FastAPI-only keys.
             - configMapRef:
-                name: {{ include "meho.fullname" . }}-migrate-config
+                name: {{ include "meho.fullname" . }}-config
           env:
             - name: DATABASE_URL
               valueFrom:

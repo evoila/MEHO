@@ -104,7 +104,7 @@ spec:
           command: ["python", "-m", "meho_backplane.db.migrate"]
           envFrom:
             - configMapRef:
-                name: {{ include "meho.fullname" . }}-config
+                name: {{ include "meho.fullname" . }}-settings
           env:
             - name: DATABASE_URL
               valueFrom:
@@ -153,7 +153,7 @@ spec:
               protocol: TCP
           envFrom:
             - configMapRef:
-                name: {{ include "meho.fullname" . }}-config
+                name: {{ include "meho.fullname" . }}-settings
           env:
             # Surfaces the deployed chart's version to the backplane so
             # GET /version reports a real `chart_version` (#631). chart.yml

@@ -33,7 +33,7 @@ This version has eleven commands:
   guard accepts a target on a private address only inside them. The
   command checks the list with the rule of `lib/targets.sh`, writes it to
   `install.json` and `values-place.yaml`, puts it into the ConfigMap
-  `meho-config` and restarts the `meho` Deployment. A wrong entry changes
+  `meho-settings` and restarts the `meho` Deployment. A wrong entry changes
   nothing.
 - **`meho-host log-server <host>[:<port>] [--tls <ca.pem>]`** and
   **`meho-host log-server none`** (#5752) work only on the MEHO appliance
@@ -409,7 +409,7 @@ too. Output that is not this JSON gives one red doctor line. See
    Then the new files
    are removed and the command stops with a `[FAIL]` line. Otherwise both files move into
    place, mode 0600.
-5. Patch `MEHO_TARGET_SSRF_ALLOWLIST` in the ConfigMap `meho-config` with
+5. Patch `MEHO_TARGET_SSRF_ALLOWLIST` in the ConfigMap `meho-settings` with
    a JSON merge patch on standard input, so every other key stays. Helm
    owns the ConfigMap; the next update renders the same list from
    `install.json`, so the value stays.

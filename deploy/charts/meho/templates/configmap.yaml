@@ -1,14 +1,17 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "meho.fullname" . }}-config
+  name: {{ include "meho.fullname" . }}-settings
   labels:
     {{- include "meho.labels" . | nindent 4 }}
-  # A normal object of the release, not a Helm hook. Helm changes it on
-  # every upgrade, also with `--no-hooks`, and `helm uninstall` deletes it.
-  # The Deployment's `checksum/config` restarts the pod when the data
-  # changes. The migration Job runs before Helm creates release objects,
-  # so it reads the hook copy `<release>-migrate-config` with the same
-  # data (templates/migrate-configmap.yaml).
+  # The settings the backplane pod reads. A normal object of the release,
+  # not a Helm hook: Helm changes it on every upgrade, also with
+  # `--no-hooks`, and `helm uninstall` deletes it. The Deployment's
+  # `checksum/config` restarts the pod when the data changes. It has a new
+  # name because an older chart made <release>-config as a hook, and Helm
+  # refuses to take over an object it did not make for the release
+  # (`invalid ownership metadata`) before any hook can run. The hook
+  # <release>-config stays, with the same data, for the migration Job
+  # (templates/migrate-configmap.yaml).
 data:
 {{- include "meho.configData" . }}
