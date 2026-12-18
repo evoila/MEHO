@@ -14,23 +14,38 @@ import base64
 import hashlib
 import json
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from meho_backplane.runner.wire import ResolvedTargetDescriptor
 from meho_backplane.runner.work_item_signing import (
     TARGETLESS_SCOPE,
+    SignedWorkItem,
     SigningKeyUnavailableError,
     load_signing_key,
     load_verify_key,
     params_digest,
+    remote_write_signing_bytes,
     sign_remote_write_item,
+    target_connection_digest,
     verify_remote_write_item,
 )
 
 _EXPIRES = datetime(2099, 1, 1, tzinfo=UTC)
 _SCOPE = "11111111-1111-1111-1111-111111111111"
+_ITEM = SignedWorkItem(
+    op_id="vmware.vm.tag_set",
+    params_hash="abc123",
+    handler_ref="meho_backplane.connectors.vmware.ops.vm_tag_set",
+    target_scope=_SCOPE,
+    target_connection="c0ffee",
+    command_id="33333333-3333-3333-3333-333333333333",
+    runner_id="runner-a",
+    expires_at=_EXPIRES,
+)
 
 
 def _keypair() -> tuple[str, str]:
@@ -41,40 +56,26 @@ def _keypair() -> tuple[str, str]:
     return signing_b64, verify_b64
 
 
-def _sign(
-    signing_b64: str,
-    *,
-    op_id: str = "vmware.vm.tag_set",
-    params_hash: str = "abc123",
-    target_scope: str = _SCOPE,
-    expires_at: datetime = _EXPIRES,
-) -> str:
-    return sign_remote_write_item(
-        load_signing_key(signing_b64),
-        op_id=op_id,
-        params_hash=params_hash,
-        target_scope=target_scope,
-        expires_at=expires_at,
-    )
+def _sign(signing_b64: str, item: SignedWorkItem = _ITEM) -> str:
+    return sign_remote_write_item(load_signing_key(signing_b64), item)
 
 
-def _verify(
-    verify_b64: str,
-    signature: str,
-    *,
-    op_id: str = "vmware.vm.tag_set",
-    params_hash: str = "abc123",
-    target_scope: str = _SCOPE,
-    expires_at: datetime = _EXPIRES,
-) -> bool:
-    return verify_remote_write_item(
-        load_verify_key(verify_b64),
-        signature,
-        op_id=op_id,
-        params_hash=params_hash,
-        target_scope=target_scope,
-        expires_at=expires_at,
+def _verify(verify_b64: str, signature: str, item: SignedWorkItem = _ITEM) -> bool:
+    return verify_remote_write_item(load_verify_key(verify_b64), signature, item)
+
+
+def _descriptor(**overrides: object) -> dict[str, object]:
+    """The JSON form of a runner target descriptor, as both ends hash it."""
+    base = ResolvedTargetDescriptor(
+        id=uuid.UUID(_SCOPE),
+        tenant_id=uuid.UUID("44444444-4444-4444-4444-444444444444"),
+        name="vc-a",
+        product="vmware",
+        host="vc-a.example",
+        port=443,
+        secret_ref="wrapped:token-one",
     )
+    return base.model_copy(update=overrides).model_dump(mode="json")
 
 
 def test_params_digest_is_the_plain_sha256_of_the_canonical_params() -> None:
@@ -97,16 +98,95 @@ def test_sign_then_verify_roundtrip() -> None:
     [
         {"op_id": "vmware.vm.destroy"},
         {"params_hash": "deadbeef"},
+        {"handler_ref": "meho_backplane.connectors.vmware.ops.vm_destroy"},
         {"target_scope": "22222222-2222-2222-2222-222222222222"},
+        {"target_connection": "beefcafe"},
+        {"command_id": "55555555-5555-5555-5555-555555555555"},
+        {"runner_id": "runner-b"},
+        {"runner_id": ""},
+        {"command_id": ""},
         {"expires_at": _EXPIRES + timedelta(days=1)},
     ],
 )
 def test_verify_fails_on_any_tampered_field(tamper: dict[str, object]) -> None:
-    # Every signed field is bound: changing op / params / target-scope / freshness
-    # after signing breaks verification (integrity + scope + freshness anchor).
+    # Every signed field is bound: changing op / params / handler / target /
+    # connection / command / runner / freshness after signing breaks verification.
     signing_b64, verify_b64 = _keypair()
     signature = _sign(signing_b64)
-    assert _verify(verify_b64, signature, **tamper) is False  # type: ignore[arg-type]
+    assert _verify(verify_b64, signature, replace(_ITEM, **tamper)) is False  # type: ignore[arg-type]
+
+
+def test_signed_bytes_carry_version_2_and_every_field() -> None:
+    # A version-1 signature (op, params, scope, expiry only) can never verify
+    # against the version-2 payload: the version and the new fields are signed.
+    payload = json.loads(remote_write_signing_bytes(_ITEM))
+    assert payload["v"] == 2
+    assert payload["handler_ref"] == _ITEM.handler_ref
+    assert payload["command_id"] == _ITEM.command_id
+    assert payload["runner_id"] == _ITEM.runner_id
+    assert payload["target_connection"] == _ITEM.target_connection
+
+
+def test_version_1_signature_does_not_verify() -> None:
+    key = Ed25519PrivateKey.generate()
+    v1 = json.dumps(
+        {
+            "v": 1,
+            "op_id": _ITEM.op_id,
+            "params_hash": _ITEM.params_hash,
+            "target_scope": _ITEM.target_scope,
+            "expires_at": _EXPIRES.isoformat(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    old_signature = base64.b64encode(key.sign(v1)).decode("ascii")
+    assert verify_remote_write_item(key.public_key(), old_signature, _ITEM) is False
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"host": "evil.example"},
+        {"port": 8443},
+        {"fqdn": "evil.example"},
+        {"secret_ref": "wrapped:token-two"},
+        {"auth_model": "per_user"},
+        {"verify_tls": False},
+        {"tls_ca_pin": "sha256:00"},
+        {"tls_server_name": "evil.example"},
+        {"secret_field_map": {"password": "other"}},
+        {"extras": {"base_path": "/other"}},
+        {"tenant_id": uuid.UUID("66666666-6666-6666-6666-666666666666")},
+        {"id": uuid.UUID("22222222-2222-2222-2222-222222222222")},
+    ],
+)
+def test_connection_digest_changes_with_every_connection_field(change: dict[str, object]) -> None:
+    # A changed address, credential reference, TLS setting or a target of
+    # another tenant gives another digest, so the signature no longer verifies.
+    assert target_connection_digest(_descriptor(**change)) != target_connection_digest(
+        _descriptor()
+    )
+
+
+def test_connection_digest_ignores_descriptive_fields() -> None:
+    # Name, aliases and timestamps do not decide where the runner connects.
+    changed = _descriptor(
+        name="renamed", aliases=("a",), updated_at=datetime(2026, 1, 1, tzinfo=UTC)
+    )
+    assert target_connection_digest(changed) == target_connection_digest(_descriptor())
+
+
+def test_connection_digest_of_no_target_is_the_targetless_scope() -> None:
+    assert target_connection_digest(None) == TARGETLESS_SCOPE
+
+
+def test_connection_digest_counts_a_missing_field_as_none() -> None:
+    full = _descriptor()
+    assert full["fqdn"] is None
+    without = {k: v for k, v in full.items() if k != "fqdn"}
+    assert target_connection_digest(without) == target_connection_digest(full)
+    assert target_connection_digest({}) != TARGETLESS_SCOPE
 
 
 def test_verify_fails_with_wrong_key() -> None:
@@ -124,8 +204,8 @@ def test_verify_fails_on_malformed_signature() -> None:
 
 def test_targetless_scope_roundtrips() -> None:
     signing_b64, verify_b64 = _keypair()
-    signature = _sign(signing_b64, target_scope=TARGETLESS_SCOPE)
-    assert _verify(verify_b64, signature, target_scope=TARGETLESS_SCOPE) is True
+    targetless = replace(_ITEM, target_scope=TARGETLESS_SCOPE, target_connection=TARGETLESS_SCOPE)
+    assert _verify(verify_b64, _sign(signing_b64, targetless), targetless) is True
 
 
 def test_expires_at_naive_is_treated_as_utc() -> None:
@@ -134,8 +214,8 @@ def test_expires_at_naive_is_treated_as_utc() -> None:
     signing_b64, verify_b64 = _keypair()
     aware = datetime(2099, 6, 1, 12, 0, tzinfo=UTC)
     naive = datetime(2099, 6, 1, 12, 0)
-    signature = _sign(signing_b64, expires_at=aware)
-    assert _verify(verify_b64, signature, expires_at=naive) is True
+    signature = _sign(signing_b64, replace(_ITEM, expires_at=aware))
+    assert _verify(verify_b64, signature, replace(_ITEM, expires_at=naive)) is True
 
 
 @pytest.mark.parametrize("bad", ["", "not-base64!!", base64.b64encode(b"tooshort").decode("ascii")])

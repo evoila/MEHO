@@ -48,7 +48,7 @@ async def test_runner_refuses_duplicate_command_id(
     item = _item()
     calls = {"n": 0}
 
-    async def _fake_execute(work_item: RunnerWorkItem) -> RunnerResult:
+    async def _fake_execute(work_item: RunnerWorkItem, **_kwargs: object) -> RunnerResult:
         calls["n"] += 1
         return RunnerResult(
             result_uid=uuid.uuid4().hex,
@@ -87,7 +87,7 @@ async def test_recorded_without_result_returns_duplicate_delivery(
 
     calls = {"n": 0}
 
-    async def _fake_execute(work_item: RunnerWorkItem) -> RunnerResult:
+    async def _fake_execute(work_item: RunnerWorkItem, **_kwargs: object) -> RunnerResult:
         calls["n"] += 1
         raise AssertionError("handler must not run for a recorded command id")
 

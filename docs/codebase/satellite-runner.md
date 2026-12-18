@@ -267,8 +267,9 @@ work item, plus approval-bound minting.
   The refusals of other operations (unknown operation, an operation not
   allowed for a runner, a read refused by policy) write a log line only.
 - **Signed capability.** On a bound mint the centre signs the canonical
-  payload (`op_id` + `params_hash` + `target_scope` + `expires_at`) with its
-  Ed25519 **signing (private) key** and stamps the base64 signature on the
+  payload (`SignedWorkItem`, version 2: `op_id` + `params_hash` +
+  `handler_ref` + `target_scope` + `target_connection` + `command_id` +
+  `runner_id` + `expires_at`) with its Ed25519 **signing (private) key** and stamps the base64 signature on the
   `gateway_command` row (`signature` column, migration `0092`). This is the
   deliberate, **write-tier-only** reversal of #2500: for a `safe` read an
   edge-verifiable signature bought nothing, but for a write it is the offline
@@ -291,6 +292,24 @@ work item, plus approval-bound minting.
   refuses a stale item on the separate `expires_at` freshness check. An
   unsigned, tampered, out-of-scope, expired, or unverifiable-key item all fail
   closed **before** any handler import.
+- **What the signature binds.** `handler_ref` is the descriptor's
+  handler (empty when it has none; the runner refuses such an item anyway).
+  `target_connection` is `target_connection_digest`: a SHA-256 over the target
+  id, tenant, host, port, fqdn, `secret_ref`, `auth_model`, the TLS settings,
+  `secret_field_map` and `extras`. Both ends read the descriptor through
+  `ResolvedTargetDescriptor` first, so defaults and types agree; a descriptor
+  the runner cannot read is refused at mint time
+  (`REMOTE_WRITE_SIGNING_UNAVAILABLE`) before the approval is used.
+  `command_id` is the new `gateway_command` row id and `runner_id` the runner
+  name the command is minted for. At the edge both come from outside the item:
+  `execute_command_once(command_id, item, store, runner_id=...)` passes the id
+  the item was delivered under and the runner's own name. A remote-write item
+  without them (for example through the plain `execute_work_item(item)` path)
+  is refused. Replay: the same command id a second time is answered from the
+  record-before-run store and runs nothing; the same item under a new command
+  id, or on another runner, fails the signature. The long-poll envelope
+  (`GatewayCommandEnvelope`) does not carry `handler_ref` yet, because no
+  runner loop reads `/next` yet; the loop that does must ship it.
 
 ### Mechanism 2 — per-runner capability allowlist (#3190)
 

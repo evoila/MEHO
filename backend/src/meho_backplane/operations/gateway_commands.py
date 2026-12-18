@@ -61,6 +61,7 @@ from enum import StrEnum
 from typing import Any
 
 import structlog
+from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -110,12 +111,15 @@ from meho_backplane.runner.satellite_tier import (
     classify_satellite_tier,
     evaluate_remote_write_gate,
 )
+from meho_backplane.runner.wire import ResolvedTargetDescriptor
 from meho_backplane.runner.work_item_signing import (
     TARGETLESS_SCOPE,
+    SignedWorkItem,
     SigningKeyUnavailableError,
     load_signing_key,
     params_digest,
     sign_remote_write_item,
+    target_connection_digest,
 )
 
 __all__ = [
@@ -208,6 +212,21 @@ class MintRefusalCode(StrEnum):
     ASKER_BLOCK_UNREADABLE = "asker_block_unreadable"
     POLICY_DENIED = "policy_denied"
     NEEDS_APPROVAL = "needs_approval"
+
+
+@dataclass(frozen=True)
+class _WriteSigning:
+    """What the mint signs a remote-write capability with, besides the row fields.
+
+    ``handler_ref`` is the descriptor's handler (``""`` when it has none: the
+    runner refuses such an item anyway) and ``target_connection`` is the
+    :func:`~meho_backplane.runner.work_item_signing.target_connection_digest`
+    of the target descriptor the runner will receive.
+    """
+
+    key: Any
+    handler_ref: str
+    target_connection: str
 
 
 @dataclass(frozen=True)
@@ -643,6 +662,7 @@ async def mint_gateway_command(
             started=started,
             safety_level=descriptor.safety_level,
             approval_request_id=approval_request_id,
+            handler_ref=descriptor.handler_ref or "",
         )
 
     # --- Step 4: policy gate (only AUTO_EXECUTE mints the SAFE tier) ------
@@ -750,16 +770,19 @@ async def _screen_remote_write(
     runner_id: str,
     connector_id: str,
     approval_request_id: uuid.UUID | None,
-) -> tuple[Any, Any, MintResult | None]:
+    target_descriptor: dict[str, Any] | None,
+    handler_ref: str,
+) -> tuple[Any, _WriteSigning | None, MintResult | None]:
     """Run the four read-only remote-write checks; the first that fails refuses.
 
-    Returns ``(approval, signing_key, refusal)``. No check uses up the approval:
+    Returns ``(approval, signing, refusal)``. No check uses up the approval:
 
     1. The named approval of this asker matches op, target and params:
        ``REMOTE_WRITE_GATE_UNSATISFIED``.
     2. The asker is not blocked (``ASKER_BLOCKED``) and the block list can be read
        (``ASKER_BLOCK_UNREADABLE``).
-    3. The signing key is set up: ``REMOTE_WRITE_SIGNING_UNAVAILABLE``.
+    3. The signing key is set up and the target descriptor is one the runner
+       can read: ``REMOTE_WRITE_SIGNING_UNAVAILABLE``.
     4. The runner allowlist has the op class and target, by the matcher the
        runner runs too: ``REMOTE_WRITE_NOT_ALLOWLISTED``.
     """
@@ -815,6 +838,17 @@ async def _screen_remote_write(
                 f"remote-write op {op_id!r} refused: {exc}",
             ),
         )
+    target_connection = _target_connection(target_descriptor)
+    if target_connection is None:
+        return (
+            None,
+            None,
+            await refuse(
+                MintRefusalCode.REMOTE_WRITE_SIGNING_UNAVAILABLE,
+                f"remote-write op {op_id!r} refused: the target descriptor is not one "
+                "the runner can read, so its connection fields cannot be signed",
+            ),
+        )
 
     # Mechanism 2 (#3190): the per-runner capability allowlist, ANDed with the
     # approval binding above. The runner's rows are screened through the same
@@ -836,7 +870,24 @@ async def _screen_remote_write(
             ),
         )
 
-    return approval, signing_key, None
+    return approval, _WriteSigning(signing_key, handler_ref, target_connection), None
+
+
+def _target_connection(target_descriptor: dict[str, Any] | None) -> str | None:
+    """The connection digest the signature binds, or ``None`` when the runner cannot read it.
+
+    The descriptor is read through the runner's own
+    :class:`~meho_backplane.runner.wire.ResolvedTargetDescriptor` first, so the
+    digest the centre signs matches the one the runner computes from the
+    same row.
+    """
+    if target_descriptor is None:
+        return target_connection_digest(None)
+    try:
+        resolved = ResolvedTargetDescriptor.model_validate(target_descriptor)
+    except ValidationError:
+        return None
+    return target_connection_digest(resolved.model_dump(mode="json"))
 
 
 async def _sqlite_driver_without_writes(session: AsyncSession) -> Any | None:
@@ -870,6 +921,7 @@ async def _mint_remote_write(
     started: float,
     safety_level: str,
     approval_request_id: uuid.UUID | None,
+    handler_ref: str,
 ) -> MintResult:
     """Mint a signed, allowlisted remote-write capability (#3189 + #3190).
 
@@ -882,7 +934,7 @@ async def _mint_remote_write(
     is **signed** for offline edge verification, and the same allowlist matcher is
     re-run at the DB-free edge (``executor._screen_item``), defence in depth.
     """
-    approval, signing_key, refusal = await _screen_remote_write(
+    approval, signing, refusal = await _screen_remote_write(
         session,
         operator=operator,
         op_id=op_id,
@@ -891,6 +943,8 @@ async def _mint_remote_write(
         runner_id=runner_id,
         connector_id=connector_id,
         approval_request_id=approval_request_id,
+        target_descriptor=target_descriptor,
+        handler_ref=handler_ref,
     )
     if refusal is not None:
         return refusal
@@ -943,7 +997,7 @@ async def _mint_remote_write(
         expires_at=expires_at,
         started=started,
         safety_level=safety_level,
-        signing_key=signing_key,
+        signing=signing,
         approval_request_id=approval.id,
         asker_sub=approval.principal_sub,
     )
@@ -962,7 +1016,7 @@ async def _finalize_mint(
     expires_at: datetime | None,
     started: float,
     safety_level: str,
-    signing_key: Any | None = None,
+    signing: _WriteSigning | None = None,
     approval_request_id: uuid.UUID | None = None,
     asker_sub: str | None = None,
 ) -> MintResult:
@@ -970,11 +1024,12 @@ async def _finalize_mint(
 
     Shared tail of both mint paths (safe and remote-write). *safety_level* is
     stamped on the row (#3192) so the delivery-path revocation re-check can
-    tier-scope without a second descriptor lookup. When *signing_key* is
+    tier-scope without a second descriptor lookup. When *signing* is
     supplied (the remote-write tier), the capability is signed over its
-    canonical payload — computed against the row's *bounded* ``expires_at``,
-    so the signed freshness bound matches what the runner will verify — and
-    the signature is stamped on the command row (migration 0092). The mint
+    canonical payload — the new row's id, the runner it is bound to, the
+    handler, the target connection fields, and the row's *bounded*
+    ``expires_at``, so the signed freshness bound matches what the runner will
+    verify — and the signature is stamped on the command row (migration 0092). The mint
     audit payload records ``approval_request_id`` / ``signed`` for the
     remote-write lineage; the safe path leaves both unset (unchanged shape).
 
@@ -1001,13 +1056,19 @@ async def _finalize_mint(
         safety_level=safety_level,
     )
     signed = False
-    if signing_key is not None:
+    if signing is not None:
         command.signature = sign_remote_write_item(
-            signing_key,
-            op_id=op_id,
-            params_hash=command_digest,
-            target_scope=_target_scope(target),
-            expires_at=command.expires_at,
+            signing.key,
+            SignedWorkItem(
+                op_id=op_id,
+                params_hash=command_digest,
+                handler_ref=signing.handler_ref,
+                target_scope=_target_scope(target),
+                target_connection=signing.target_connection,
+                command_id=str(command.id),
+                runner_id=runner_id,
+                expires_at=command.expires_at,
+            ),
         )
         await session.flush()
         signed = True

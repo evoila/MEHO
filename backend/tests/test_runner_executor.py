@@ -28,7 +28,12 @@ from structlog.testing import capture_logs
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.checks.auth_park import AUTH_FAILED_ERROR_CODE
 from meho_backplane.runner import executor
-from meho_backplane.runner.executor import _verify_remote_write_signature, execute_work_item
+from meho_backplane.runner.executor import (
+    _verify_remote_write_signature,
+    execute_command_once,
+    execute_work_item,
+)
+from meho_backplane.runner.spool import ExecutedCommandStore
 from meho_backplane.runner.wire import (
     ResolvedTargetDescriptor,
     RunnerPrincipal,
@@ -36,8 +41,10 @@ from meho_backplane.runner.wire import (
 )
 from meho_backplane.runner.work_item_signing import (
     TARGETLESS_SCOPE,
+    SignedWorkItem,
     params_digest,
     sign_remote_write_item,
+    target_connection_digest,
 )
 from meho_backplane.settings import get_settings
 from tests.conftest import MehoLogs
@@ -170,13 +177,22 @@ def _provision_verify_key(monkeypatch: pytest.MonkeyPatch) -> Ed25519PrivateKey:
     return key
 
 
-def _target_descriptor(target_id: uuid.UUID) -> ResolvedTargetDescriptor:
+#: The command id and runner name a signed item is minted for in these tests.
+_COMMAND_ID = "77777777-7777-7777-7777-777777777777"
+_RUNNER_ID = "runner-a"
+_RW_HANDLER_REF = "meho_backplane.connectors.vmware.ops.vm_tag_set"
+
+
+def _target_descriptor(
+    target_id: uuid.UUID, tenant_id: uuid.UUID | None = None
+) -> ResolvedTargetDescriptor:
     return ResolvedTargetDescriptor(
         id=target_id,
-        tenant_id=uuid.uuid4(),
+        tenant_id=tenant_id if tenant_id is not None else uuid.uuid4(),
         name="vc-a",
         product="vmware",
         host="vc-a.example",
+        secret_ref="wrapped:token-one",
     )
 
 
@@ -187,15 +203,26 @@ def _signed_rw_item(
     target_descriptor: ResolvedTargetDescriptor | None = None,
     op_id: str = "vmware.vm.tag_set",
     params: dict[str, object] | None = None,
+    command_id: str = _COMMAND_ID,
+    runner_id: str = _RUNNER_ID,
 ) -> RunnerWorkItem:
     params = params if params is not None else {"tag": "prod"}
-    target_scope = str(target_descriptor.id) if target_descriptor is not None else TARGETLESS_SCOPE
     signature = sign_remote_write_item(
         signing_key,
-        op_id=op_id,
-        params_hash=params_digest(params),
-        target_scope=target_scope,
-        expires_at=expires_at,
+        SignedWorkItem(
+            op_id=op_id,
+            params_hash=params_digest(params),
+            handler_ref=_RW_HANDLER_REF,
+            target_scope=(
+                str(target_descriptor.id) if target_descriptor is not None else TARGETLESS_SCOPE
+            ),
+            target_connection=target_connection_digest(
+                target_descriptor.model_dump(mode="json") if target_descriptor else None
+            ),
+            command_id=command_id,
+            runner_id=runner_id,
+            expires_at=expires_at,
+        ),
     )
     return RunnerWorkItem(
         check_ref="chk-rw",
@@ -203,7 +230,7 @@ def _signed_rw_item(
         product="vmware",
         version="9.0",
         impl_id="rest",
-        handler_ref="meho_backplane.connectors.vmware.ops.vm_tag_set",
+        handler_ref=_RW_HANDLER_REF,
         params=params,
         safety_level="caution",
         principal=_principal(),
@@ -213,18 +240,32 @@ def _signed_rw_item(
     )
 
 
+def _verify(
+    item: RunnerWorkItem,
+    *,
+    command_id: str | None = _COMMAND_ID,
+    runner_id: str | None = _RUNNER_ID,
+) -> str | None:
+    """The edge signature check, as this runner under the command id it got."""
+    return _verify_remote_write_signature(item, command_id=command_id, runner_id=runner_id)
+
+
+def _fresh() -> datetime:
+    return datetime.now(UTC) + timedelta(minutes=5)
+
+
 def test_verify_passes_for_a_validly_signed_fresh_item(monkeypatch: pytest.MonkeyPatch) -> None:
     signing_key = _provision_verify_key(monkeypatch)
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) + timedelta(minutes=5))
     # The signature half passes; the remaining edge refusal (the still-fail-closed
     # allowlist gate, #3190) is a *different* mechanism, asserted separately below.
-    assert _verify_remote_write_signature(item) is None
+    assert _verify(item) is None
 
 
 def test_unsigned_remote_write_item_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     _provision_verify_key(monkeypatch)
     item = _tcp_check_item(host="127.0.0.1", port=9, safety_level="caution", check_ref="chk-rw")
-    refusal = _verify_remote_write_signature(item)
+    refusal = _verify(item)
     assert refusal is not None and "unsigned" in refusal and "remote-write" in refusal
 
 
@@ -232,7 +273,7 @@ def test_missing_freshness_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> 
     signing_key = _provision_verify_key(monkeypatch)
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) + timedelta(minutes=5))
     item = item.model_copy(update={"expires_at": None})
-    refusal = _verify_remote_write_signature(item)
+    refusal = _verify(item)
     assert refusal is not None and "expires_at" in refusal
 
 
@@ -240,7 +281,7 @@ def test_tampered_params_break_the_signature(monkeypatch: pytest.MonkeyPatch) ->
     signing_key = _provision_verify_key(monkeypatch)
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) + timedelta(minutes=5))
     item = item.model_copy(update={"params": {"tag": "attacker"}})
-    refusal = _verify_remote_write_signature(item)
+    refusal = _verify(item)
     assert refusal is not None and "signature verification failed" in refusal
 
 
@@ -254,7 +295,7 @@ def test_out_of_scope_target_is_refused(monkeypatch: pytest.MonkeyPatch) -> None
     )
     # Re-point the delivered item at a *different* target than the one signed.
     item = item.model_copy(update={"target_descriptor": _target_descriptor(uuid.uuid4())})
-    refusal = _verify_remote_write_signature(item)
+    refusal = _verify(item)
     assert refusal is not None and "signature verification failed" in refusal
 
 
@@ -263,7 +304,7 @@ def test_expired_but_validly_signed_item_is_refused(monkeypatch: pytest.MonkeyPa
     # A cryptographically valid signature over a past deadline — the separate
     # freshness check must still refuse it.
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) - timedelta(seconds=1))
-    refusal = _verify_remote_write_signature(item)
+    refusal = _verify(item)
     assert refusal is not None and "expired" in refusal
 
 
@@ -272,7 +313,7 @@ def test_refused_when_no_verify_key_provisioned(monkeypatch: pytest.MonkeyPatch)
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) + timedelta(minutes=5))
     monkeypatch.setenv("SATELLITE_WRITE_VERIFY_KEY", "")
     get_settings.cache_clear()
-    refusal = _verify_remote_write_signature(item)
+    refusal = _verify(item)
     assert refusal is not None and "remote-write" in refusal
 
 
@@ -283,11 +324,147 @@ async def test_tampered_signed_item_is_refused_end_to_end(monkeypatch: pytest.Mo
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) + timedelta(minutes=5))
     item = item.model_copy(update={"params": {"tag": "attacker"}})
 
-    result = await execute_work_item(item)
+    result = await execute_work_item(item, command_id=_COMMAND_ID, runner_id=_RUNNER_ID)
 
     assert result.status == "refused"
     assert result.result is None
     assert "remote-write" in (result.error or "")
+
+
+def test_changed_handler_ref_breaks_the_signature(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Swapping the handler the runner imports (still inside the connector tree)
+    # is refused: the handler is part of what the centre signed.
+    signing_key = _provision_verify_key(monkeypatch)
+    item = _signed_rw_item(signing_key, expires_at=_fresh())
+    item = item.model_copy(
+        update={"handler_ref": "meho_backplane.connectors.vmware.ops.vm_destroy"}
+    )
+    refusal = _verify(item)
+    assert refusal is not None and "signature verification failed" in refusal
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"host": "evil.example"},
+        {"port": 8443},
+        {"secret_ref": "wrapped:token-two"},
+        {"verify_tls": False},
+        {"tls_ca_pin": "sha256:00"},
+        {"tls_server_name": "evil.example"},
+        {"extras": {"base_path": "/other"}},
+    ],
+)
+def test_changed_target_connection_breaks_the_signature(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, object]
+) -> None:
+    # Same target id, but the address, credential reference or TLS setting is
+    # changed after signing: the runner refuses to connect anywhere else.
+    signing_key = _provision_verify_key(monkeypatch)
+    descriptor = _target_descriptor(uuid.uuid4())
+    item = _signed_rw_item(signing_key, expires_at=_fresh(), target_descriptor=descriptor)
+    assert _verify(item) is None
+    item = item.model_copy(update={"target_descriptor": descriptor.model_copy(update=change)})
+    refusal = _verify(item)
+    assert refusal is not None and "signature verification failed" in refusal
+
+
+def test_target_moved_to_a_second_tenant_breaks_the_signature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Same target id, same address, but the descriptor now names a second
+    # tenant: the signature binds the tenant of the target, so it is refused.
+    signing_key = _provision_verify_key(monkeypatch)
+    target_id = uuid.uuid4()
+    tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
+    item = _signed_rw_item(
+        signing_key,
+        expires_at=_fresh(),
+        target_descriptor=_target_descriptor(target_id, tenant_a),
+    )
+    assert _verify(item) is None
+    item = item.model_copy(update={"target_descriptor": _target_descriptor(target_id, tenant_b)})
+    refusal = _verify(item)
+    assert refusal is not None and "signature verification failed" in refusal
+
+
+def test_item_for_another_runner_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A capability minted for runner-a and handed to runner-b fails on runner-b.
+    signing_key = _provision_verify_key(monkeypatch)
+    item = _signed_rw_item(signing_key, expires_at=_fresh(), runner_id="runner-a")
+    refusal = _verify(item, runner_id="runner-b")
+    assert refusal is not None and "signature verification failed" in refusal
+
+
+def test_item_under_another_command_id_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The same signed item re-sent under a new command id (to get past the
+    # record-before-run store) fails the signature.
+    signing_key = _provision_verify_key(monkeypatch)
+    item = _signed_rw_item(signing_key, expires_at=_fresh())
+    refusal = _verify(item, command_id=str(uuid.uuid4()))
+    assert refusal is not None and "signature verification failed" in refusal
+
+
+@pytest.mark.parametrize(
+    ("command_id", "runner_id"),
+    [(None, _RUNNER_ID), ("", _RUNNER_ID), (_COMMAND_ID, None), (_COMMAND_ID, "")],
+)
+def test_signed_item_without_command_or_runner_id_is_refused(
+    monkeypatch: pytest.MonkeyPatch, command_id: str | None, runner_id: str | None
+) -> None:
+    # A remote-write item run without the id it was delivered under, or
+    # without this runner's own name, is refused before any key is read.
+    signing_key = _provision_verify_key(monkeypatch)
+    item = _signed_rw_item(signing_key, expires_at=_fresh())
+    refusal = _verify(item, command_id=command_id, runner_id=runner_id)
+    assert refusal is not None and "command id" in refusal and "remote-write" in refusal
+
+
+async def test_signed_item_through_execute_work_item_without_ids_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The plain execute_work_item(item) path (the safe assignment path) never
+    # runs a remote-write item: it has no command id or runner id.
+    signing_key = _provision_verify_key(monkeypatch)
+    item = _signed_rw_item(signing_key, expires_at=_fresh())
+
+    result = await execute_work_item(item)
+
+    assert result.status == "refused"
+    assert "command id" in (result.error or "")
+
+
+async def test_replayed_signed_item_runs_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    # The first delivery passes the signature check (it stops later, at the
+    # credential screen, because the test target has none) and is recorded.
+    # The same command id again returns the stored result and screens nothing
+    # again; a new command id fails the signature.
+    signing_key = _provision_verify_key(monkeypatch)
+    _set_edge_allowlist(monkeypatch, "vmware.vm.tag_set")
+    store = ExecutedCommandStore(tmp_path / "executed")
+    item = _signed_rw_item(signing_key, expires_at=_fresh())
+    screened: list[str | None] = []
+    real_screen = executor._screen_item
+
+    def _counting_screen(work_item: RunnerWorkItem, **kwargs: Any) -> str | None:
+        screened.append(kwargs.get("command_id"))
+        return real_screen(work_item, **kwargs)
+
+    monkeypatch.setattr(executor, "_screen_item", _counting_screen)
+
+    first = await execute_command_once(_COMMAND_ID, item, store, runner_id=_RUNNER_ID)
+    again = await execute_command_once(_COMMAND_ID, item, store, runner_id=_RUNNER_ID)
+    other_id = str(uuid.uuid4())
+    renamed = await execute_command_once(other_id, item, store, runner_id=_RUNNER_ID)
+
+    assert "signature" not in (first.error or "")
+    assert "wrapped credential" in (first.error or "")
+    assert again == first
+    assert screened == [_COMMAND_ID, other_id]
+    assert renamed.status == "refused"
+    assert "signature verification failed" in (renamed.error or "")
 
 
 # ---------------------------------------------------------------------------
@@ -311,7 +488,7 @@ async def test_edge_refuses_validly_signed_item_off_config_allowlist(
     _set_edge_allowlist(monkeypatch, "vmware.vm.some_other_op")  # not the signed op
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) + timedelta(minutes=5))
 
-    result = await execute_work_item(item)
+    result = await execute_work_item(item, command_id=_COMMAND_ID, runner_id=_RUNNER_ID)
 
     assert result.status == "refused"
     assert "not on this runner's remote-write allowlist" in (result.error or "")
@@ -326,7 +503,7 @@ async def test_edge_refuses_when_config_allowlist_unprovisioned(
     _set_edge_allowlist(monkeypatch, "")
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) + timedelta(minutes=5))
 
-    result = await execute_work_item(item)
+    result = await execute_work_item(item, command_id=_COMMAND_ID, runner_id=_RUNNER_ID)
 
     assert result.status == "refused"
     assert "remote-write" in (result.error or "")
@@ -343,7 +520,7 @@ async def test_edge_allowlist_gate_crossed_when_config_matches(
     _set_edge_allowlist(monkeypatch, "vmware.vm.tag_set")  # the signed op
     item = _signed_rw_item(signing_key, expires_at=datetime.now(UTC) + timedelta(minutes=5))
 
-    result = await execute_work_item(item)
+    result = await execute_work_item(item, command_id=_COMMAND_ID, runner_id=_RUNNER_ID)
 
     assert result.status == "refused"
     assert "allowlist" not in (result.error or "")
