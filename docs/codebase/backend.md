@@ -1522,13 +1522,17 @@ real in the product. Find the cause and fix it. If the cause cannot be
 found, delete the test and write down why: what was tried, how often it
 failed, and which other test covers the same behaviour.
 
-Two examples. "database is locked" in the console tests came from a
+Three examples. "database is locked" in the console tests came from a
 background readiness check that outlived its test (#1776); the fix was
 to reset it after every test. "database is locked" in
 `test_feed_stream_ends_with_login.py` came from the announcement stream
 cancelling a read in the middle of a statement; the fix was to run
 each archive read in its own task, so a cancel stops the wait but never
-the statement. Start by running the failing test file with
+the statement. "database is locked" in `test_auth_config.py` came from
+a background loop cancelled in a query when the app stopped: its cursor
+stayed open, so the closed connection kept its read lock until the
+garbage collector ran. Now every SQLite connection closes its open
+cursors when it closes (`db/engine.py`). Start by running the failing test file with
 the files of its CI shard, several times, with the CPU busy.
 
 ## Known issues

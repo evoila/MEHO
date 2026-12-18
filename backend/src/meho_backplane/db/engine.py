@@ -47,6 +47,8 @@ References
 from __future__ import annotations
 
 import os
+import sqlite3
+import weakref
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -91,10 +93,13 @@ def create_engine_for_url(url: str, *, pool_size: int, pool_timeout: float) -> A
     for both the production Postgres pool and the local-dev SQLite
     pool. The pruning is keyed on the SQLAlchemy dialect prefix, not
     on a feature-flag, because the asyncpg vs aiosqlite split is
-    deterministic from the URL.
+    deterministic from the URL. A SQLite connection closes its open
+    cursors when it closes (:class:`_CursorClosingConnection`).
     """
-    pool_kwargs: dict[str, int | float | bool] = {"pool_pre_ping": True}
-    if not url.startswith("sqlite"):
+    pool_kwargs: dict[str, Any] = {"pool_pre_ping": True}
+    if url.startswith("sqlite"):
+        pool_kwargs["connect_args"] = {"factory": _CursorClosingConnection}
+    else:
         pool_kwargs["pool_size"] = pool_size
         pool_kwargs["pool_timeout"] = pool_timeout
     engine = create_async_engine(url, future=True, **pool_kwargs)
@@ -141,6 +146,34 @@ def create_engine_for_url(url: str, *, pool_size: int, pool_timeout: float) -> A
                 cursor.close()
 
     return engine
+
+
+class _CursorClosingConnection(sqlite3.Connection):
+    """A SQLite connection that closes its open cursors when it closes.
+
+    A task cancelled during a query (for example a background loop at the
+    end of the app) leaves its cursor open: the cancel skips the fetch and
+    the close of the cursor. SQLAlchemy then closes the connection. But
+    while the cursor lives, the closed connection keeps its read lock on
+    the file, and every write of another connection fails with "database
+    is locked". The cancel's traceback can keep the cursor alive until the
+    garbage collector runs. Closing the cursors first frees the lock at
+    once.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._open_cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
+
+    def cursor(self, factory: Any = sqlite3.Cursor) -> Any:
+        made = super().cursor(factory)
+        self._open_cursors.add(made)
+        return made
+
+    def close(self) -> None:
+        for open_cursor in list(self._open_cursors):
+            open_cursor.close()
+        super().close()
 
 
 def _begin_real_sqlite_transactions(engine: AsyncEngine) -> None:
