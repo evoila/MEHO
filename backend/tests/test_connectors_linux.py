@@ -1037,7 +1037,7 @@ async def test_sysctl_read_busybox_unknown_key_returns_null_value() -> None:
         ("", 255),
         ("sh: 1: sysctl: not found\n", 127),
         ("sysctl: permission denied on key 'kernel.secret-planted-value'\n", 255),
-        ("sysctl: reading key \"net.ipv6.conf.all.stable_secret\": Input/output error\n", 255),
+        ('sysctl: reading key "net.ipv6.conf.all.stable_secret": Input/output error\n', 255),
     ],
 )
 async def test_sysctl_read_raises_when_sysctl_fails_for_another_reason(
