@@ -297,9 +297,11 @@ work item, plus approval-bound minting.
   `target_connection` is `target_connection_digest`: a SHA-256 over the target
   id, tenant, host, port, fqdn, `secret_ref`, `auth_model`, the TLS settings,
   `secret_field_map` and `extras`. Both ends read the descriptor through
-  `ResolvedTargetDescriptor` first, so defaults and types agree; a descriptor
-  the runner cannot read is refused at mint time
-  (`REMOTE_WRITE_SIGNING_UNAVAILABLE`) before the approval is used.
+  `ResolvedTargetDescriptor` first, so defaults and types agree. The mint
+  refuses (`REMOTE_WRITE_SIGNING_UNAVAILABLE`) before the approval is used
+  when the runner cannot read the descriptor, when its `id` is not the
+  approved target, when its `tenant_id` is not the asker's tenant, or when
+  only one of target and descriptor is given.
   `command_id` is the new `gateway_command` row id and `runner_id` the runner
   name the command is minted for. At the edge both come from outside the item:
   `execute_command_once(command_id, item, store, runner_id=...)` passes the id

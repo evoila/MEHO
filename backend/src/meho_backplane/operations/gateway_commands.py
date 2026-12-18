@@ -838,7 +838,9 @@ async def _screen_remote_write(
                 f"remote-write op {op_id!r} refused: {exc}",
             ),
         )
-    target_connection = _target_connection(target_descriptor)
+    target_connection = _target_connection(
+        target_descriptor, target_id=target_id, tenant_id=operator.tenant_id
+    )
     if target_connection is None:
         return (
             None,
@@ -846,7 +848,8 @@ async def _screen_remote_write(
             await refuse(
                 MintRefusalCode.REMOTE_WRITE_SIGNING_UNAVAILABLE,
                 f"remote-write op {op_id!r} refused: the target descriptor is not one "
-                "the runner can read, so its connection fields cannot be signed",
+                "the runner can read, or it is not this target in this tenant, so its "
+                "connection fields cannot be signed",
             ),
         )
 
@@ -873,19 +876,31 @@ async def _screen_remote_write(
     return approval, _WriteSigning(signing_key, handler_ref, target_connection), None
 
 
-def _target_connection(target_descriptor: dict[str, Any] | None) -> str | None:
-    """The connection digest the signature binds, or ``None`` when the runner cannot read it.
+def _target_connection(
+    target_descriptor: dict[str, Any] | None,
+    *,
+    target_id: uuid.UUID | None,
+    tenant_id: uuid.UUID | None,
+) -> str | None:
+    """The connection digest the signature binds, or ``None`` when it must not be signed.
 
     The descriptor is read through the runner's own
     :class:`~meho_backplane.runner.wire.ResolvedTargetDescriptor` first, so the
     digest the centre signs matches the one the runner computes from the
-    same row.
+    same row. It must describe the target the approval names, in the asker's
+    tenant: a descriptor with no target (or a target with no descriptor), a
+    descriptor for another target, or one from another tenant returns
+    ``None``, so the mint refuses before the approval is used.
     """
     if target_descriptor is None:
-        return target_connection_digest(None)
+        return target_connection_digest(None) if target_id is None else None
+    if target_id is None or tenant_id is None:
+        return None
     try:
         resolved = ResolvedTargetDescriptor.model_validate(target_descriptor)
     except ValidationError:
+        return None
+    if resolved.id != target_id or resolved.tenant_id != tenant_id:
         return None
     return target_connection_digest(resolved.model_dump(mode="json"))
 

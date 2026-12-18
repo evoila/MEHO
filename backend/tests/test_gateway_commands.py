@@ -643,6 +643,59 @@ async def test_mint_remote_write_refused_on_unreadable_target_descriptor(
     assert await _approval_resumed_at(approval_id) is None
 
 
+_OTHER_TENANT = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+
+
+@pytest.mark.parametrize(
+    ("case", "with_target"),
+    [
+        ("other_tenant", True),
+        ("other_target", True),
+        ("descriptor_without_target", False),
+        ("target_without_descriptor", True),
+    ],
+)
+async def test_mint_remote_write_refused_when_descriptor_is_not_this_target(
+    monkeypatch: pytest.MonkeyPatch, case: str, with_target: bool
+) -> None:
+    """The mint signs only a descriptor of the approved target in the asker's tenant.
+
+    A descriptor from a second tenant, one for another target, a descriptor
+    with no target, or a target with no descriptor is refused before the
+    approval is used, so no signature covers the wrong connection fields.
+    """
+    target_id = uuid.uuid4()
+    approval_id = await _seed_committed_approval(target_id=target_id if with_target else None)
+    await _seed_write_allowlist()
+    descriptor: dict[str, object] | None = {
+        "id": str(target_id),
+        "tenant_id": str(_TENANT),
+        "name": "host-a",
+        "product": "net",
+        "host": "10.0.0.1",
+    }
+    assert descriptor is not None
+    if case == "other_tenant":
+        descriptor["tenant_id"] = str(_OTHER_TENANT)
+    elif case == "other_target":
+        descriptor["id"] = str(uuid.uuid4())
+    elif case == "target_without_descriptor":
+        descriptor = None
+
+    result = await _mint_caution(
+        monkeypatch,
+        approval_id=approval_id,
+        target=SimpleNamespace(id=target_id) if with_target else None,
+        target_descriptor=descriptor,
+    )
+
+    assert not result.minted
+    assert result.refusal_code is MintRefusalCode.REMOTE_WRITE_SIGNING_UNAVAILABLE
+    assert "target descriptor" in (result.refusal_reason or "")
+    assert await _count(GatewayCommand) == 0
+    assert await _approval_resumed_at(approval_id) is None
+
+
 async def test_mint_remote_write_refused_on_params_swap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
