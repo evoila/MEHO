@@ -38,6 +38,7 @@ from typing import Any, Final
 from meho_backplane.redaction.engine import redact
 from meho_backplane.redaction.policy import RedactionPolicy
 from meho_backplane.redaction.secret_fields import scrub_secret_fields
+from meho_backplane.redaction.secret_text import hide_secret_text_leaves
 
 __all__ = ["CONTENT_POLICY_ID", "scrub_content"]
 
@@ -164,8 +165,12 @@ def scrub_content(payload: Any, *, op: str | None = None) -> tuple[Any, bool]:
     replaced (:func:`~meho_backplane.redaction.secret_fields.scrub_secret_fields`,
     #5031): a ``{"password": "..."}`` entry, or the same pair as JSON text in
     a string, has no label the patterns could find. A number under a secret
-    name is replaced too, as in the normal answer. *fired* is ``True`` for
-    that step too.
+    name is replaced too, as in the normal answer. Then each string is read
+    as a YAML, XML or ``key = value`` text
+    (:func:`~meho_backplane.redaction.secret_text.hide_secret_text_leaves`),
+    as the normal answer does: a ``password: ...`` line in a config file sent
+    as one string has no JSON quotes the step before could find. *fired* is
+    ``True`` for these steps too.
 
     *op* is the op id of the call, when known: an operation that says
     where the time of its log entries is
@@ -175,6 +180,6 @@ def scrub_content(payload: Any, *, op: str | None = None) -> tuple[Any, bool]:
     Never raises for input shape: non-str / non-container leaves pass
     through untouched (the engine's documented contract).
     """
-    fields_scrubbed = scrub_secret_fields(payload, hide_numbers=True)
+    fields_scrubbed = hide_secret_text_leaves(scrub_secret_fields(payload, hide_numbers=True))
     result = redact(fields_scrubbed, _CONTENT_POLICY, op=op)
     return result.redacted, bool(result.manifest) or fields_scrubbed != payload

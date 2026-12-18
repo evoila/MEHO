@@ -57,14 +57,13 @@ Fail-closed over-exclusion
 The secret-family pattern set is deliberately broad. Over-excluding an
 op (declining to record a benign body) only loses debugging exhaust; it
 never leaks. Under-excluding leaks a secret. So when in doubt, the
-family patterns match. The patterns are case-sensitive ``fnmatchcase``
-globs over the exact op id, spelled to hit both raw HTTP ops
-(``METHOD:/path``, method upper-cased) and dotted typed ops
-(``vault.sys.auth.enable``) without case folding -- the same convention
-the delete-shaped patterns use. A vendor path keeps the vendor's own
-spelling (``/License-Keys``, ``/LicenseManager``), so the words in
-:data:`SECRET_FAMILY_WORDS` are matched case-insensitively instead: an op
-id that contains such a word in any case never records a body.
+family patterns match. The patterns are ``fnmatchcase`` globs over the
+op id, spelled to hit both raw HTTP ops (``METHOD:/path``) and dotted
+typed ops (``vault.sys.auth.enable``). Op id and pattern are both
+lower-cased first: a vendor path keeps the vendor's own spelling
+(``/Sessions``, ``/SessionManager/Login``, ``/License-Keys``), and a
+case-sensitive glob would let ``POST:/api/Session`` record its body.
+The words in :data:`SECRET_FAMILY_WORDS` are matched in any case too.
 
 Unplaceable op ids
 ------------------
@@ -108,7 +107,7 @@ __all__ = [
 SECRET_OP_CLASSES: Final[frozenset[str]] = CREDENTIAL_OP_CLASSES
 
 
-#: Case-sensitive globs matching credential / session-mint / token /
+#: Globs, matched in any case, for credential / session-mint / token /
 #: secret / key-material op families across both op-id shapes. Broad by
 #: design (see module docstring): over-exclusion is the safe direction.
 SECRET_FAMILY_PATTERNS: Final[tuple[str, ...]] = (
@@ -165,8 +164,8 @@ SECRET_FAMILY_PATTERNS: Final[tuple[str, ...]] = (
 )
 
 #: Words that mark a secret-bearing op id in **any case**. Checked with
-#: ``word in op_id.lower()``, unlike the case-sensitive globs above,
-#: because a vendor path keeps the vendor's spelling (``/License-Keys``,
+#: ``word in op_id.lower()``, like the globs above, because a vendor path
+#: keeps the vendor's spelling (``/License-Keys``,
 #: ``/LicenseManager/{moId}/licenses``). ``licen`` is the stem of license,
 #: licenses, licensing and licence: a licence read names licences in its
 #: path or its op id (``GET:/v1/license-keys``, ``sddc.license.list``),
@@ -344,9 +343,10 @@ def classify_body_exclusion(
             ),
         )
 
-    # --- secret-bearing: broadening op-id pattern net ------------------
+    # --- secret-bearing: broadening op-id pattern net (any case) -------
+    lowered = op_id.lower()
     for pattern in secret_family_patterns:
-        if fnmatchcase(op_id, pattern):
+        if fnmatchcase(lowered, pattern.lower()):
             return BodyExclusion(
                 excluded=True,
                 family="secret-bearing",
@@ -357,7 +357,6 @@ def classify_body_exclusion(
             )
 
     # --- secret-bearing: case-insensitive word net ---------------------
-    lowered = op_id.lower()
     for word in secret_family_words:
         if word in lowered:
             return BodyExclusion(

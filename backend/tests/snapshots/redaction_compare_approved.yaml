@@ -46,3 +46,1307 @@ approved:
     path: scrub_content
     part: text
     reason: with an empty password the shell reads the next word as the sshpass -p value, so it is hidden as the password
+  - id: header.plain.api_key.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.api_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.api_key.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.api_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.api_key.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.api_key.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.api_key.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.api_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.api_key.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.api_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.client_secret.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.client_secret.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.client_secret.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.client_secret.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.client_secret.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.client_secret.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.client_secret.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.client_secret.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.client_secret.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.client_secret.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.passwd.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.passwd.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.passwd.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.passwd.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.passwd.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.passwd.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.passwd.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.passwd.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.passwd.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.passwd.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.password.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.password.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.password.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.password.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.password.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.password.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.password.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.password.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.password.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.password.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.secret_key.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.secret_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.secret_key.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.secret_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.secret_key.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.secret_key.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.secret_key.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.secret_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.secret_key.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.secret_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.token.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.token.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.token.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.token.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.token.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.token.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.token.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.token.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.plain.token.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.plain.token.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.api_key.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.api_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.api_key.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.api_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.api_key.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.api_key.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.api_key.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.api_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.api_key.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.api_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.client_secret.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.client_secret.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.client_secret.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.client_secret.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.client_secret.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.client_secret.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.client_secret.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.client_secret.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.client_secret.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.client_secret.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.passwd.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.passwd.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.passwd.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.passwd.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.passwd.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.passwd.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.passwd.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.passwd.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.passwd.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.passwd.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.password.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.password.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.password.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.password.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.password.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.password.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.password.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.password.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.password.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.password.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.secret_key.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.secret_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.secret_key.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.secret_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.secret_key.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.secret_key.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.secret_key.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.secret_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.secret_key.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.secret_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.token.bare
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.token.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.token.dict
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.token.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.token.json_field
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.token.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.token.list
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.token.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: header.space.token.nested
+    path: scrub_content
+    part: p0
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: header.space.token.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.api_key.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.api_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.api_key.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.api_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.api_key.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.api_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.api_key.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.api_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.client_secret.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.client_secret.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.client_secret.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.client_secret.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.client_secret.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.client_secret.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.client_secret.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.client_secret.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.passwd.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.passwd.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.passwd.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.passwd.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.passwd.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.passwd.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.passwd.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.passwd.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.password.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.password.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.password.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.password.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.password.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.password.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.password.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.password.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.secret_key.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.secret_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.secret_key.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.secret_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.secret_key.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.secret_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.secret_key.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.secret_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.token.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.token.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.token.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.token.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.token.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.token.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.double.token.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.double.token.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.api_key.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.api_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.api_key.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.api_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.api_key.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.api_key.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.api_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.api_key.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.api_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.client_secret.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.client_secret.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.client_secret.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.client_secret.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.client_secret.json_field
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.client_secret.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.client_secret.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.client_secret.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.client_secret.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.client_secret.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.passwd.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.passwd.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.passwd.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.passwd.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.passwd.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.passwd.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.passwd.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.passwd.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.passwd.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.password.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.password.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.password.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.password.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.password.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.password.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.password.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.password.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.password.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.secret_key.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.secret_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.secret_key.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.secret_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.secret_key.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.secret_key.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.secret_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.secret_key.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.secret_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.token.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.token.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.token.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.token.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.token.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.token.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.token.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.plain.token.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.plain.token.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.api_key.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.api_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.api_key.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.api_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.api_key.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.api_key.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.api_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.api_key.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.api_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.client_secret.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.client_secret.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.client_secret.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.client_secret.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.client_secret.json_field
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.client_secret.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.client_secret.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.client_secret.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.client_secret.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.client_secret.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.passwd.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.passwd.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.passwd.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.passwd.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.passwd.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.passwd.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.passwd.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.passwd.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.passwd.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.password.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.password.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.password.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.password.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.password.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.password.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.password.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.password.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.password.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.secret_key.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.secret_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.secret_key.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.secret_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.secret_key.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.secret_key.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.secret_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.secret_key.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.secret_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.token.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.token.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.token.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.token.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.token.json_field
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.token.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.token.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.single.token.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.single.token.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.api_key.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.api_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.api_key.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.api_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.api_key.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.api_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.api_key.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.api_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.client_secret.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.client_secret.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.client_secret.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.client_secret.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.client_secret.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.client_secret.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.client_secret.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.client_secret.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.passwd.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.passwd.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.passwd.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.passwd.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.passwd.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.passwd.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.passwd.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.passwd.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.password.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.password.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.password.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.password.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.password.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.password.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.password.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.password.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.secret_key.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.secret_key.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.secret_key.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.secret_key.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.secret_key.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.secret_key.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.secret_key.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.secret_key.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.token.bare
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.token.bare
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.token.dict
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.token.dict
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.token.list
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.token.list
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line
+  - id: yaml_line.space.token.nested
+    path: scrub_content
+    part: p1
+    reason: the trace now reads the text as YAML like the normal answer, so only the value is hidden and the secret-named key stays readable
+  - id: yaml_line.space.token.nested
+    path: scrub_content
+    part: text
+    reason: the trace now reads the text as YAML like the normal answer and puts the marker in place of the value on the same line

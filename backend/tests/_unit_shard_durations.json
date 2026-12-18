@@ -913,6 +913,7 @@
   "tests/test_flight_recorder_sdk_http.py": 0.93,
   "tests/test_flight_recorder_store.py": 0.22,
   "tests/test_flight_recorder_trace_scrub_matches_answer.py": 0.23,
+  "tests/test_flight_recorder_text_secrets.py": 3.0,
   "tests/test_flight_recorder_transport_fault_span.py": 0.75,
   "tests/test_flight_recorder_xml_digest.py": 0.42,
   "tests/test_gateway_commands.py": 3.59,
