@@ -473,10 +473,30 @@ def test_input_of_a_validation_error_on_a_secret_field_is_replaced() -> None:
         ('{"loc": [body, "password"], "input": "x"}', None),
         ("{'loc': [__import__('os'), 'password'], 'input': 'x'}", None),
         ('{"items": [{"loc": ["body", "password"]}], "input": "x"}', None),
+        # A loc that does not parse is no loc, and the scrub does not crash:
+        # unhashable members, lists nested past the parser's depth (plain,
+        # Python and escaped), and a list longer than the loc cap.
+        ('{"loc": [{[]}], "input": "x"}', None),
+        ('{"loc": [{{}: 1}], "input": "x"}', None),
+        ('{"loc": ' + "[" * 2000 + '"password"' + "]" * 2000 + ', "input": "x"}', None),
+        ("{'loc': " + "[" * 2000 + "'password'" + "]" * 2000 + ", 'input': 'x'}", None),
+        (
+            '{"m": "{\\"loc\\": ' + "[" * 2000 + "]" * 2000 + ', \\"input\\": \\"x\\"}"}',
+            None,
+        ),
+        ('{"loc": ["' + "a" * 5000 + '", "password"], "input": "x"}', None),
     ],
 )
 def test_input_of_a_validation_error_in_text(text: str, expected: str | None) -> None:
     assert scrub_secret_fields_in_text(text) == (text if expected is None else expected)
+
+
+def test_many_unclosed_loc_lists_are_scrubbed_quickly() -> None:
+    text = '{"loc": [' * 2000 + '"password"], "input": "hunter2"'
+    started = time.monotonic()
+    scrubbed = scrub_secret_fields_in_text(text)
+    assert time.monotonic() - started < wallclock_limit(2.0)
+    assert scrubbed.endswith(f'"password"], "input": "{SECRET_FIELD_MARKER}"')
 
 
 def test_many_input_members_before_the_loc_are_scrubbed_quickly() -> None:

@@ -108,6 +108,10 @@ _PAIR_START: Final[re.Pattern[str]] = re.compile(
 
 _BRACKETS: Final = "{["
 
+#: The most characters a validation error's ``loc`` list is read for
+#: (:func:`_loc_field`).
+_MAX_LOC_LEN: Final = 4096
+
 #: What can start a member key or a string: a quote, or the ``\\`` of
 #: escaped JSON's ``\\"``.
 _KEY_STARTS: Final = "\"'\\"
@@ -395,19 +399,34 @@ def _pair_value_field(
     return None if name is None else field._replace(name=name)
 
 
-def _secret_loc_name(text: str, match: re.Match[str], opener: str, *, escaped: bool) -> str | None:
-    """The first secret name in the ``loc`` list that opens at the end of *match*; else ``None``."""
+def _loc_field(
+    text: str, match: re.Match[str], opener: str, *, escaped: bool
+) -> QuotedSecretField | None:
+    """The ``loc`` list that opens at the end of *match*; else ``None``.
+
+    ``None`` too when the list does not close within :data:`_MAX_LOC_LEN`
+    characters: a real ``loc`` is a short path, and the cap keeps text full
+    of unclosed ``"loc": [`` from being read to its end once per ``loc``.
+    """
     if opener != "[":
         return None
-    raw = _field_of(text, match, "loc", opener, escaped=escaped).value
+    start = match.end() - 1
+    end = _bracket_value_end(text[: start + _MAX_LOC_LEN], start, escaped=escaped)
+    if end == -1:
+        return None
+    return QuotedSecretField("loc", text[start:end], start, end, True, escaped)
+
+
+def _secret_loc_name(raw: str, *, escaped: bool) -> str | None:
+    """The first secret name in the ``loc`` list *raw*; ``None`` when none or on a parse error."""
     try:
         parts = json.loads(json.loads(f'"{raw}"') if escaped else raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         if escaped:
             return None
         try:  # Python's form: ['body', 'password']
             parts = ast.literal_eval(raw)
-        except (ValueError, SyntaxError, MemoryError, RecursionError):
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
             return None
     if not isinstance(parts, list):
         return None
@@ -424,20 +443,25 @@ def _validation_input_field(
     :func:`_pair_value_field` does for a name/value pair. ``None`` when the
     object is not such an error.
     """
-    field = _field_of(text, match, key, opener, escaped=escaped)
-    after = _after_field(text, field)
     if key == "loc":
-        name = _secret_loc_name(text, match, opener, escaped=escaped)
-        if name is None:
+        loc = _loc_field(text, match, opener, escaped=escaped)
+        name = None if loc is None else _secret_loc_name(loc.value, escaped=escaped)
+        if loc is None or name is None:
             return None
-        member = _sibling_member(text, after, want="input", stop="loc", escaped=escaped)
+        member = _sibling_member(
+            text, _after_field(text, loc), want="input", stop="loc", escaped=escaped
+        )
         if member is None:
             return None
         return _field_of(text, member, name, member.group("open"), escaped=escaped)
-    member = _sibling_member(text, after, want="loc", stop="input", escaped=escaped)
+    field = _field_of(text, match, key, opener, escaped=escaped)
+    member = _sibling_member(
+        text, _after_field(text, field), want="loc", stop="input", escaped=escaped
+    )
     if member is None:
         return None
-    name = _secret_loc_name(text, member, member.group("open"), escaped=escaped)
+    loc = _loc_field(text, member, member.group("open"), escaped=escaped)
+    name = None if loc is None else _secret_loc_name(loc.value, escaped=escaped)
     return None if name is None else field._replace(name=name)
 
 
