@@ -54,6 +54,8 @@ from meho_backplane.db.models import GraphNode
 from meho_backplane.topology.identity_mode import NOT_LEGACY_SCOPE
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 __all__ = [
@@ -62,6 +64,7 @@ __all__ = [
     "node_identity_statement",
     "pick_unique_node",
     "resolve_node",
+    "resolve_nodes",
 ]
 
 
@@ -189,6 +192,42 @@ async def resolve_node(
     stmt = _candidates(select(GraphNode), tenant_id, name, kind)
     rows = list((await session.execute(stmt)).scalars().all())
     return pick_unique_node(rows, name, kind)
+
+
+async def resolve_nodes(
+    session: AsyncSession,
+    tenant_id: UUID,
+    refs: Iterable[tuple[str, str | None]],
+) -> dict[tuple[str, str | None], GraphNode | NodeNotFoundError | AmbiguousNodeError]:
+    """Resolve many ``(name, kind)`` refs in *tenant_id* with one query.
+
+    Each ref gets what :func:`resolve_node` would give it: the node, or
+    the :class:`NodeNotFoundError` / :class:`AmbiguousNodeError` it would
+    raise (returned, not raised, so a caller can report every bad ref at
+    once). One ``name IN (...)`` read covers every ref, so a batch of
+    many rows asks the database once instead of once per ref. The same
+    rule 1 filter applies: this tenant only, never ``legacy:`` rows.
+    """
+    keys = list(dict.fromkeys(refs))
+    if not keys:
+        return {}
+    names = {name for name, _ in keys}
+    stmt = select(GraphNode).where(
+        GraphNode.tenant_id == tenant_id,
+        GraphNode.name.in_(names),
+        NOT_LEGACY_SCOPE,
+    )
+    by_name: dict[str, list[GraphNode]] = {}
+    for node in (await session.execute(stmt)).scalars():
+        by_name.setdefault(node.name, []).append(node)
+    resolved: dict[tuple[str, str | None], GraphNode | NodeNotFoundError | AmbiguousNodeError] = {}
+    for name, kind in keys:
+        rows = [node for node in by_name.get(name, []) if kind is None or node.kind == kind]
+        try:
+            resolved[(name, kind)] = pick_unique_node(rows, name, kind)
+        except (NodeNotFoundError, AmbiguousNodeError) as exc:
+            resolved[(name, kind)] = exc
+    return resolved
 
 
 class _Candidate(Protocol):

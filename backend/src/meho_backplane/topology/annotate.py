@@ -104,6 +104,9 @@ from meho_backplane.topology.history import (
 from meho_backplane.topology.resolvers import resolve_node
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from meho_backplane.auth.operator import Operator
@@ -118,7 +121,10 @@ __all__ = [
     "annotate_edge",
     "annotate_edge_in_txn",
     "annotate_edge_with_plan",
+    "annotate_resolved_edge",
     "find_curated_edge",
+    "is_conflict_candidate",
+    "is_supersede_candidate",
     "resolve_annotate_endpoints",
     "unannotate_edge",
 ]
@@ -294,14 +300,67 @@ async def _find_existing_edge(
     return result.scalar_one_or_none()
 
 
-async def _mark_same_kind_different_endpoint_superseded(
-    session: AsyncSession,
-    *,
-    tenant_id: uuid.UUID,
-    curated_edge_id: uuid.UUID,
-    from_id: uuid.UUID,
-    to_id: uuid.UUID,
-    kind: str,
+def _supersede_candidates_stmt(
+    tenant_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID, kind: str
+) -> Select[tuple[GraphEdge]]:
+    """The edges a curated ``(from, kind, to)`` edge may supersede (§6 rule 1).
+
+    Same ``from`` + same ``kind`` + ``source='auto'`` + a different ``to``.
+    :func:`is_supersede_candidate` is the same rule for edges already in
+    memory; the two must stay in step.
+    """
+    return select(GraphEdge).where(
+        GraphEdge.tenant_id == tenant_id,
+        GraphEdge.from_node_id == from_id,
+        GraphEdge.kind == kind,
+        GraphEdge.source == "auto",
+        GraphEdge.to_node_id != to_id,
+    )
+
+
+def is_supersede_candidate(
+    edge: GraphEdge, tenant_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID, kind: str
+) -> bool:
+    """The :func:`_supersede_candidates_stmt` rule, checked on one edge in memory."""
+    return (
+        edge.tenant_id == tenant_id
+        and edge.from_node_id == from_id
+        and edge.kind == kind
+        and edge.source == "auto"
+        and edge.to_node_id != to_id
+    )
+
+
+def _conflict_candidates_stmt(
+    tenant_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID, kind: str
+) -> Select[tuple[GraphEdge]]:
+    """The edges a curated ``(from, kind, to)`` edge conflicts with (§6 rule 2).
+
+    Same endpoint pair, a different ``kind``. :func:`is_conflict_candidate`
+    is the same rule for edges already in memory; the two must stay in step.
+    """
+    return select(GraphEdge).where(
+        GraphEdge.tenant_id == tenant_id,
+        GraphEdge.from_node_id == from_id,
+        GraphEdge.to_node_id == to_id,
+        GraphEdge.kind != kind,
+    )
+
+
+def is_conflict_candidate(
+    edge: GraphEdge, tenant_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID, kind: str
+) -> bool:
+    """The :func:`_conflict_candidates_stmt` rule, checked on one edge in memory."""
+    return (
+        edge.tenant_id == tenant_id
+        and edge.from_node_id == from_id
+        and edge.to_node_id == to_id
+        and edge.kind != kind
+    )
+
+
+def _mark_same_kind_different_endpoint_superseded(
+    rows: Iterable[GraphEdge], curated_edge_id: uuid.UUID
 ) -> list[tuple[GraphEdge, dict[str, Any]]]:
     """Stamp ``superseded_by`` on auto edges that the curated row replaces.
 
@@ -320,15 +379,10 @@ async def _mark_same_kind_different_endpoint_superseded(
     broadcast payload's ``superseded`` array is built from
     ``edge.id`` of each returned pair so the visibility of the
     conflict is not buried in a side effect.
+
+    *rows* are the :func:`_supersede_candidates_stmt` edges; the function
+    reads nothing itself.
     """
-    stmt = select(GraphEdge).where(
-        GraphEdge.tenant_id == tenant_id,
-        GraphEdge.from_node_id == from_id,
-        GraphEdge.kind == kind,
-        GraphEdge.source == "auto",
-        GraphEdge.to_node_id != to_id,
-    )
-    rows = (await session.execute(stmt)).scalars().all()
     marked: list[tuple[GraphEdge, dict[str, Any]]] = []
     target_marker = str(curated_edge_id)
     for row in rows:
@@ -352,14 +406,8 @@ async def _mark_same_kind_different_endpoint_superseded(
     return marked
 
 
-async def _mark_incompatible_kinds_conflict(
-    session: AsyncSession,
-    *,
-    tenant_id: uuid.UUID,
-    curated_edge: GraphEdge,
-    from_id: uuid.UUID,
-    to_id: uuid.UUID,
-    kind: str,
+def _mark_incompatible_kinds_conflict(
+    rows: Iterable[GraphEdge], curated_edge: GraphEdge
 ) -> list[tuple[GraphEdge, dict[str, Any]]]:
     """Stamp bidirectional ``conflicts_with`` on edges of other kinds.
 
@@ -376,14 +424,10 @@ async def _mark_incompatible_kinds_conflict(
     captured separately by the calling :func:`annotate_edge_in_txn`
     so the curated row's history snapshot reflects the post-conflict
     state.
+
+    *rows* are the :func:`_conflict_candidates_stmt` edges; the function
+    reads nothing itself.
     """
-    stmt = select(GraphEdge).where(
-        GraphEdge.tenant_id == tenant_id,
-        GraphEdge.from_node_id == from_id,
-        GraphEdge.to_node_id == to_id,
-        GraphEdge.kind != kind,
-    )
-    rows = (await session.execute(stmt)).scalars().all()
     curated_marker = str(curated_edge.id)
     conflicting: list[tuple[GraphEdge, dict[str, Any]]] = []
     for row in rows:
@@ -763,7 +807,7 @@ class AnnotatePlan:
     was_created: bool
 
 
-async def _insert_curated_edge(
+def _insert_curated_edge(
     session: AsyncSession,
     *,
     operator: Operator,
@@ -773,11 +817,10 @@ async def _insert_curated_edge(
     properties: dict[str, Any],
     now: datetime,
 ) -> GraphEdge:
-    """Insert a fresh ``source='curated'`` :class:`GraphEdge` and flush.
+    """Add a fresh ``source='curated'`` :class:`GraphEdge` to the session.
 
-    Flushing inside the helper ensures the row has its server-side
-    state (``id`` is already Python-side) before the §6 conflict
-    scans run -- they may need to read the freshly-inserted row back.
+    Every column the history snapshot reads is set here in Python, so the
+    row needs no flush before the §6 marker writes or the history row.
     """
     edge = GraphEdge(
         id=uuid.uuid4(),
@@ -792,7 +835,6 @@ async def _insert_curated_edge(
         last_seen=now,
     )
     session.add(edge)
-    await session.flush()
     return edge
 
 
@@ -972,96 +1014,6 @@ def _emit_annotate_history(
         )
 
 
-async def _upsert_curated_edge(
-    session: AsyncSession,
-    *,
-    operator: Operator,
-    from_node: GraphNode,
-    to_node: GraphNode,
-    canonical_kind: str,
-    note: str | None,
-    evidence_url: str | None,
-    now: datetime,
-) -> tuple[GraphEdge, dict[str, Any] | None, bool]:
-    """Resolve / upsert the curated edge; return ``(edge, before, was_created)``.
-
-    Wraps the insert-or-merge branch so :func:`annotate_edge_in_txn`
-    stays linear. ``before`` is ``None`` for a fresh insert, the
-    pre-mutation snapshot for the merge branch.
-    """
-    properties = {
-        "note": note,
-        "evidence_url": evidence_url,
-        "annotated_by": operator.sub,
-        "annotated_at": now.isoformat(),
-    }
-    existing = await _find_existing_edge(
-        session,
-        tenant_id=operator.tenant_id,
-        from_id=from_node.id,
-        to_id=to_node.id,
-        kind=canonical_kind,
-    )
-    if existing is None:
-        edge = await _insert_curated_edge(
-            session,
-            operator=operator,
-            from_node=from_node,
-            to_node=to_node,
-            canonical_kind=canonical_kind,
-            properties=properties,
-            now=now,
-        )
-        # ``before`` is None for the curated row's history -- the row
-        # did not exist prior to this transaction. ``after`` is captured
-        # by :func:`_emit_annotate_history` after both conflict scans
-        # have stamped any ``conflicts_with`` markers on this row.
-        return edge, None, True
-    edge, edge_before = _merge_onto_existing_edge(
-        existing=existing,
-        operator=operator,
-        properties=properties,
-        now=now,
-    )
-    return edge, edge_before, False
-
-
-async def _run_conflict_scans(
-    session: AsyncSession,
-    *,
-    edge: GraphEdge,
-    operator: Operator,
-    from_node: GraphNode,
-    to_node: GraphNode,
-    canonical_kind: str,
-) -> tuple[
-    list[tuple[GraphEdge, dict[str, Any]]],
-    list[tuple[GraphEdge, dict[str, Any]]],
-]:
-    """Run the §6 same-kind-supersede and incompatible-kinds scans.
-
-    Returns ``(superseded_pairs, conflict_pairs)``. Each pair is
-    ``(mutated_edge, pre_mutation_snapshot)`` for the history hook.
-    """
-    superseded_pairs = await _mark_same_kind_different_endpoint_superseded(
-        session,
-        tenant_id=operator.tenant_id,
-        curated_edge_id=edge.id,
-        from_id=from_node.id,
-        to_id=to_node.id,
-        kind=canonical_kind,
-    )
-    conflict_pairs = await _mark_incompatible_kinds_conflict(
-        session,
-        tenant_id=operator.tenant_id,
-        curated_edge=edge,
-        from_id=from_node.id,
-        to_id=to_node.id,
-        kind=canonical_kind,
-    )
-    return superseded_pairs, conflict_pairs
-
-
 async def resolve_annotate_endpoints(
     session: AsyncSession, tenant_id: uuid.UUID, from_ref: NodeRef, kind: str, to_ref: NodeRef
 ) -> tuple[str, GraphNode, GraphNode]:
@@ -1093,18 +1045,16 @@ async def annotate_edge_in_txn(
     """In-transaction body of :func:`annotate_edge` — caller owns the txn.
 
     The single-edge wrapper :func:`annotate_edge` opens its own
-    ``session.begin()`` block around this call and then publishes the
-    broadcast event after commit. The bulk-import helper
-    :func:`bulk_import_edges` (G9.2-T8 #600) calls this function N times
-    inside one shared transaction so the batch is all-or-nothing per
-    the issue body's atomicity criterion, then publishes one broadcast
-    event per row after the batch commits.
+    ``session.begin()`` block around this call. The bulk-import helper
+    :func:`~meho_backplane.topology.bulk_import.bulk_import_edges` reads
+    every row's endpoints and edges up front instead and calls
+    :func:`annotate_resolved_edge` once per row, so a batch does not ask
+    the database once per row.
 
     The function performs the four side effects ``annotate_edge``
     documents (resolve endpoints, idempotent upsert, §6 conflict
-    detection, write the audit row) but **does not commit and does not
-    publish**. It returns an :class:`AnnotatePlan` so the caller can
-    drive the broadcast after its own commit.
+    detection, write the audit row) but **does not commit**. It returns
+    an :class:`AnnotatePlan` describing what it wrote.
 
     The function expects ``session`` to be inside an active
     transaction. Calling outside a transaction is an error — the
@@ -1117,27 +1067,105 @@ async def annotate_edge_in_txn(
     canonical_kind, from_node, to_node = await resolve_annotate_endpoints(
         session, operator.tenant_id, from_ref, kind, to_ref
     )
-    now = datetime.now(UTC)
-
-    edge, edge_before, was_created = await _upsert_curated_edge(
+    tenant_id = operator.tenant_id
+    existing = await _find_existing_edge(
+        session, tenant_id=tenant_id, from_id=from_node.id, to_id=to_node.id, kind=canonical_kind
+    )
+    # Neither scan can return the edge this call upserts: the supersede
+    # scan wants another ``to``, the conflict scan another ``kind``. So
+    # reading them before the upsert gives the same rows as after it.
+    supersede_rows = (
+        (
+            await session.execute(
+                _supersede_candidates_stmt(tenant_id, from_node.id, to_node.id, canonical_kind)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    conflict_rows = (
+        (
+            await session.execute(
+                _conflict_candidates_stmt(tenant_id, from_node.id, to_node.id, canonical_kind)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    plan = annotate_resolved_edge(
         session,
-        operator=operator,
+        operator,
+        canonical_kind=canonical_kind,
         from_node=from_node,
         to_node=to_node,
-        canonical_kind=canonical_kind,
+        existing=existing,
+        supersede_rows=supersede_rows,
+        conflict_rows=conflict_rows,
         note=note,
         evidence_url=evidence_url,
-        now=now,
     )
+    # Surface a unique-key race here, inside the call, as before.
+    await session.flush()
+    return plan
 
-    superseded_pairs, conflict_pairs = await _run_conflict_scans(
-        session,
-        edge=edge,
-        operator=operator,
-        from_node=from_node,
-        to_node=to_node,
-        canonical_kind=canonical_kind,
-    )
+
+def annotate_resolved_edge(
+    session: AsyncSession,
+    operator: Operator,
+    *,
+    canonical_kind: str,
+    from_node: GraphNode,
+    to_node: GraphNode,
+    existing: GraphEdge | None,
+    supersede_rows: Sequence[GraphEdge],
+    conflict_rows: Sequence[GraphEdge],
+    note: str | None = None,
+    evidence_url: str | None = None,
+) -> AnnotatePlan:
+    """Write one annotate whose endpoints and edges are already read.
+
+    The write half of :func:`annotate_edge_in_txn`: insert the curated
+    edge or merge onto *existing* (the ``(tenant, from, to, kind)`` row, or
+    ``None``), stamp the §6 markers on *supersede_rows* /
+    *conflict_rows* (the :func:`is_supersede_candidate` /
+    :func:`is_conflict_candidate` edges), and add the audit row and the
+    history rows to *session*. It reads nothing and does not flush, so a
+    caller can write many annotates and flush them together.
+    """
+    now = datetime.now(UTC)
+    properties = {
+        "note": note,
+        "evidence_url": evidence_url,
+        "annotated_by": operator.sub,
+        "annotated_at": now.isoformat(),
+    }
+    edge_before: dict[str, Any] | None
+    if existing is None:
+        edge = _insert_curated_edge(
+            session,
+            operator=operator,
+            from_node=from_node,
+            to_node=to_node,
+            canonical_kind=canonical_kind,
+            properties=properties,
+            now=now,
+        )
+        # ``before`` is None for the curated row's history -- the row
+        # did not exist prior to this transaction. ``after`` is captured
+        # by :func:`_emit_annotate_history` after both conflict scans
+        # have stamped any ``conflicts_with`` markers on this row.
+        edge_before, was_created = None, True
+    else:
+        edge, edge_before = _merge_onto_existing_edge(
+            existing=existing,
+            operator=operator,
+            properties=properties,
+            now=now,
+        )
+        was_created = False
+
+    superseded_pairs = _mark_same_kind_different_endpoint_superseded(supersede_rows, edge.id)
+    conflict_pairs = _mark_incompatible_kinds_conflict(conflict_rows, edge)
 
     audit_id = uuid.uuid4()
     payload = _audit_payload(

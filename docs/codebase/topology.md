@@ -1442,12 +1442,23 @@ reference it.
 
 ### Bulk import composition
 
-`bulk_import_edges` (G9.2-T8 #600) calls `annotate_edge_in_txn` once
-per row inside a shared `session.begin()` block — every per-row
-history emission lands inside the same batch transaction and rolls
-back atomically with the batch. No additional wiring was needed for
-G9.3-T2: the hook is on the call path the bulk importer already
-uses.
+`bulk_import_edges` (G9.2-T8 #600) writes every row inside one shared
+`session.begin()` block — every per-row history emission lands inside
+the same batch transaction and rolls back atomically with the batch.
+
+It does not call `annotate_edge_in_txn` per row. Each pass reads the
+whole batch with two queries: `resolve_nodes` resolves every endpoint
+with one `name IN (...)` read (same rules as `resolve_node`), and one
+more read loads every edge of the tenant that starts at a `from`
+endpoint. Each row is then planned (validation pass) or written with
+`annotate_resolved_edge` (apply pass) in memory, and the apply pass
+flushes once. `annotate_resolved_edge` is the write half that
+`annotate_edge_in_txn` also uses, and the scan rules are shared
+(`is_supersede_candidate` / `is_conflict_candidate` next to their SQL
+forms), so a batch ends with the same edges, markers, audit rows and
+history rows as one annotate per row. Edges a batch adds are visible to
+its later rows. The number of queries no longer grows with the number
+of rows (`tests/test_topology_bulk_import_batched_reads.py`).
 
 ## Timeline query (read half — G9.3-T5 #861)
 
@@ -1946,12 +1957,13 @@ shell loop.
   every row's endpoints + kind inside one `session.begin()` block;
   any row's failure aggregates into a single
   `BulkImportValidationError` carrying every row's diagnostic. Pass 2
-  (apply) opens a fresh `session.begin()` block and calls
-  `annotate_edge_in_txn` for each row inside it, so the whole batch
-  commits or rolls back atomically — no partial apply. Dry-run skips
-  pass 2 and returns the per-row plan only. Per-row audit rows are
-  written inside the apply transaction by `annotate_edge_in_txn`: one
-  audit row per edge. No Broadcast event is published.
+  (apply) opens a fresh `session.begin()` block and writes each row
+  with `annotate_resolved_edge` inside it, so the whole batch
+  commits or rolls back atomically — no partial apply. Each pass reads
+  the batch with two queries (see "Bulk import composition"). Dry-run
+  skips pass 2 and returns the per-row plan only. Per-row audit rows
+  are written inside the apply transaction: one audit row per edge. No
+  Broadcast event is published.
 
 **Atomicity contract.** The whole batch lives in one transaction.
 A validation failure on any row rolls back the entire transaction —
@@ -1974,8 +1986,9 @@ atomic-only in v0.2 because:
 **Refactor.** `annotate.py` was extracted into an in-transaction
 helper `annotate_edge_in_txn` that returns an `AnnotatePlan`; the
 single-edge `annotate_edge` is now a thin wrapper that opens
-`session.begin()` and calls the helper. `bulk_import_edges` calls the
-same helper N times inside one shared transaction. Backwards compat is
+`session.begin()` and calls the helper. The helper's write half,
+`annotate_resolved_edge`, is what `bulk_import_edges` calls once per row
+inside one shared transaction, after reading the whole batch up front. Backwards compat is
 preserved — every existing caller of `annotate_edge` sees the same
 shape and audit row.
 
