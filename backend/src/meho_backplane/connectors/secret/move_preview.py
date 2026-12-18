@@ -192,6 +192,7 @@ __all__ = [
     "check_secret_move_realms",
     "check_secret_move_sink",
     "has_keycloak_side",
+    "hide_target_cards",
 ]
 
 #: The reason when the target name of a ``keycloak:`` ref fits more than one target.
@@ -235,8 +236,8 @@ def _linux_card_on() -> bool:
     return get_settings().secret_move_linux_target_card
 
 
-def _hide_target_cards(preview: dict[str, Any]) -> dict[str, Any]:
-    """The stored preview as a caller reads it.
+def hide_target_cards(preview: dict[str, Any]) -> dict[str, Any]:
+    """The stored preview as a caller reads it (``secret.move`` and ``secret.handoff.export``).
 
     No ``keycloak:`` target fields, no ``linux:`` target fields with
     ``SECRET_MOVE_LINUX_TARGET_CARD`` off, and no ``grant`` block with
@@ -510,7 +511,7 @@ def _register_secret_move_preview_builder() -> None:
     register_permission_preflight("secret.move", vault_target_move_preflight)
     register_params_check("secret.move", check_secret_move_sink)
     register_park_check("secret.move", check_secret_move_before_approval)
-    register_agent_preview_filter("secret.move", _hide_target_cards)
+    register_agent_preview_filter("secret.move", hide_target_cards)
     register_rights_change_check("secret.move", has_keycloak_side)
     register_grant_op("secret.move", applies=has_keycloak_side)
     register_harmless_keys_rule("secret.move")
