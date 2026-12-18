@@ -279,8 +279,10 @@ the login is a person (`ensure_human_principal` in `auth/rbac.py`). So:
   answer 403 `read_scope_denied`. An agent needs a grant that lets it run
   `topology.refresh` on the target at once; else it gets 403
   `agent_no_grant` or `agent_grant_denied` (a `needs-approval` grant
-  refuses too: a refresh cannot wait for approval). `refresh_target_topology`
-  runs both checks first (`ensure_live_read_allowed` in
+  refuses too: a refresh cannot wait for approval). In a hosted agent run
+  that a person started, the run's agent needs that grant. A revoked agent
+  login, or a runner login, gets 403 `policy_denied`. `refresh_target_topology`
+  runs these checks first (`ensure_live_read_allowed` in
   `operations/live_read_gate.py`), so MEHO does not call the connector and
   does not change the graph.
 

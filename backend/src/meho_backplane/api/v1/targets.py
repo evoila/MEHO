@@ -1494,8 +1494,9 @@ async def discover_targets(
 
     Before any connector runs, an agent needs a grant that lets it run
     ``targets.discover`` at once (on the seed target when one is given);
-    else it gets 403 ``agent_no_grant`` or ``agent_grant_denied``. A
-    service login with a read scope gets 403 ``read_scope_denied`` when
+    else it gets 403 ``agent_no_grant`` or ``agent_grant_denied``. In a
+    hosted agent run, the run's agent needs that grant. A revoked agent
+    login gets 403 ``policy_denied``. A service login with a read scope gets 403 ``read_scope_denied`` when
     the scope does not cover the seed target, or, with no seed, when the
     scope has no "no target" entry.
     """

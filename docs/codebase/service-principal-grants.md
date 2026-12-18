@@ -718,7 +718,8 @@ gate, so they check the scope themselves (`operations/live_read_gate.py`).
 A target outside the scope gets 403 `read_scope_denied`, and MEHO does not
 call the connector. A discovery without a seed target needs the scope's
 "no target" entry. The same check refuses an agent whose grants do not let
-it run `topology.refresh` or `targets.discover` at once.
+it run `topology.refresh` or `targets.discover` at once (also the agent of
+a hosted agent run), a revoked agent login and a runner login.
 
 What the scope does not change:
 

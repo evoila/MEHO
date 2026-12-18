@@ -752,7 +752,9 @@ async def refresh(
     scope. For any other target it gets 403 ``read_scope_denied``. An agent
     needs a grant that lets it run ``topology.refresh`` on the target at
     once; else it gets 403 ``agent_no_grant`` or ``agent_grant_denied``.
-    In both cases MEHO does not call the connector.
+    In a hosted agent run, the run's agent needs that grant. A revoked
+    agent login gets 403 ``policy_denied``. In each case MEHO does not
+    call the connector.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_REFRESH,

@@ -9,6 +9,11 @@ A discovery calls the vendor system through each connector's
 * an agent needs a grant that lets it run ``targets.discover`` at once.
   No grant, a ``deny`` grant, a ``needs-approval`` grant, a grant for
   another target, or a grant in another tenant: 403, no connector runs;
+* an agent login that MEHO revoked: 403 ``policy_denied``, also with a
+  grant and a token that is still valid;
+* in a hosted agent run that a person started, the run's agent needs the
+  grant and must not be revoked;
+* a runner login: 403 ``policy_denied``;
 * a service login with a read scope: 403 ``read_scope_denied`` when the
   scope does not cover the seed target, or, with no seed, when the scope
   has no "no target" entry;
@@ -20,22 +25,27 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, ClassVar
 
+import httpx
 import pytest
 import respx
+import structlog
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from meho_backplane.api.v1.targets import router as targets_router
+from meho_backplane.auth.delegation import ACTOR_SUB_KEY
 from meho_backplane.auth.jwt import clear_jwks_cache
-from meho_backplane.auth.operator import TenantRole
+from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.connectors.schemas import CandidateHint
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AgentPermission, Target, Tenant
+from meho_backplane.db.models import AgentPermission, AgentPrincipal, Target, Tenant
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
+from meho_backplane.operations.live_read_gate import LiveReadDeniedError, ensure_live_read_allowed
 from meho_backplane.operations.service_read_scope_schemas import (
     ReadScopeEntry,
     ServiceReadScopeSet,
@@ -152,7 +162,24 @@ async def _scope(*entries: ReadScopeEntry) -> None:
     )
 
 
-def _discover(*, sub: str, kind: str | None, seed: str | None = None) -> Any:
+async def _register_agent_login(*, revoked: bool) -> None:
+    await _ensure_tenant(_TENANT)
+    async with get_sessionmaker()() as session:
+        session.add(
+            AgentPrincipal(
+                tenant_id=_TENANT,
+                name="discover-bot",
+                keycloak_client_id=_AGENT,
+                keycloak_internal_id="kc-internal-1",
+                owner_sub="owner-1",
+                created_by_sub="owner-1",
+                revoked=revoked,
+            )
+        )
+        await session.commit()
+
+
+def _request(*, sub: str, kind: str | None, seed: str | None) -> tuple[Any, Any, str, Any]:
     app = FastAPI()
     app.include_router(targets_router)
     key = make_rsa_keypair(f"kid-{sub}")
@@ -162,13 +189,38 @@ def _discover(*, sub: str, kind: str | None, seed: str | None = None) -> Any:
         tenant_id=str(_TENANT),
         tenant_role=TenantRole.OPERATOR.value,
         principal_kind=kind,
+        # An agent token names its login in ``azp``, as Keycloak's does.
+        extra_claims={"azp": sub} if kind == "agent" else None,
     )
     url = f"/api/v1/targets/discover?product={_PRODUCT}"
     if seed is not None:
         url += f"&seed_target={seed}"
+    return app, key, url, {"Authorization": f"Bearer {token}"}
+
+
+def _discover(*, sub: str, kind: str | None, seed: str | None = None) -> Any:
+    app, key, url, headers = _request(sub=sub, kind=kind, seed=seed)
     with respx.mock(assert_all_called=False) as mock_router:
         _mock_discovery_and_jwks(mock_router, _public_jwks(key))
-        return TestClient(app).get(url, headers={"Authorization": f"Bearer {token}"})
+        return TestClient(app).get(url, headers=headers)
+
+
+@contextmanager
+def _hosted_run() -> Iterator[None]:
+    """The agent acts in a hosted run that a person started, as the agent runtime binds it."""
+    with structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: _AGENT}):
+        yield
+
+
+async def _discover_in_hosted_run() -> Any:
+    """A person's discover inside a hosted run of the agent, in this task's context."""
+    app, key, url, headers = _request(sub=_PERSON, kind=None, seed=None)
+    transport = httpx.ASGITransport(app=app)
+    with respx.mock(assert_all_called=False) as mock_router:
+        _mock_discovery_and_jwks(mock_router, _public_jwks(key))
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            with _hosted_run():
+                return await client.get(url, headers=headers)
 
 
 def _assert_refused(response: Any, code: str) -> None:
@@ -246,6 +298,24 @@ def test_an_agent_grant_for_the_seed_target_discovers_from_it() -> None:
     assert _CountingConnector.calls == 1
 
 
+def test_a_deny_grant_for_the_seed_wins_over_a_broad_auto_execute_grant() -> None:
+    seed = asyncio.run(_register_target("seed-a"))
+    asyncio.run(_grant("auto-execute"))
+    asyncio.run(_grant("deny", target_scope=str(seed.id)))
+
+    _assert_refused(_discover(sub=_AGENT, kind="agent", seed="seed-a"), "agent_grant_denied")
+
+
+def test_a_revoked_agent_with_an_auto_execute_grant_is_refused() -> None:
+    asyncio.run(_register_agent_login(revoked=True))
+    asyncio.run(_grant("auto-execute"))
+
+    response = _discover(sub=_AGENT, kind="agent")
+
+    _assert_refused(response, "policy_denied")
+    assert f"the agent login {_AGENT!r} is revoked in MEHO" in response.json()["detail"]["message"]
+
+
 def test_a_seed_in_another_tenant_is_not_found_before_any_check() -> None:
     asyncio.run(_register_target("foreign-seed", tenant_id=_OTHER_TENANT))
     asyncio.run(_grant("auto-execute"))
@@ -303,6 +373,55 @@ def test_a_service_login_without_a_scope_discovers() -> None:
 
     assert response.status_code == 200, response.text
     assert _CountingConnector.calls == 1
+
+
+# ---------------------------------------------------------------------------
+# Hosted agent runs and runners
+# ---------------------------------------------------------------------------
+
+
+async def test_a_hosted_run_whose_agent_has_no_grant_is_refused() -> None:
+    _assert_refused(await _discover_in_hosted_run(), "agent_no_grant")
+
+
+async def test_a_hosted_run_whose_agent_has_a_deny_grant_is_refused() -> None:
+    await _grant("deny")
+
+    _assert_refused(await _discover_in_hosted_run(), "agent_grant_denied")
+
+
+async def test_a_hosted_run_whose_agent_is_revoked_is_refused() -> None:
+    await _register_agent_login(revoked=True)
+    await _grant("auto-execute")
+
+    _assert_refused(await _discover_in_hosted_run(), "policy_denied")
+
+
+async def test_a_hosted_run_whose_agent_has_a_grant_discovers() -> None:
+    await _grant("auto-execute")
+
+    response = await _discover_in_hosted_run()
+
+    assert response.status_code == 200, response.text
+    assert _CountingConnector.calls == 1
+
+
+async def test_the_check_refuses_a_runner_login() -> None:
+    """The route refuses a runner first; the check refuses it too, with no rows read."""
+    runner = Operator(
+        sub="runner-1",
+        raw_jwt="<test-raw-jwt>",
+        tenant_id=_TENANT,
+        tenant_role=TenantRole.OPERATOR,
+        principal_kind=PrincipalKind.RUNNER,
+        runner_id=uuid.uuid4(),
+    )
+
+    with pytest.raises(LiveReadDeniedError) as caught:
+        await ensure_live_read_allowed(runner, op_id="targets.discover", target=None)
+
+    assert caught.value.code == "policy_denied"
+    assert "runner login" in caught.value.reason
 
 
 # ---------------------------------------------------------------------------

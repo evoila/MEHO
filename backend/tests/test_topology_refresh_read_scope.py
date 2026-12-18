@@ -15,7 +15,11 @@ the scope first:
 * a person is never limited by a scope row;
 * an agent needs a grant that lets it run ``topology.refresh`` on the
   target at once. No grant, a ``deny`` or ``needs-approval`` grant, a grant
-  for another target or in another tenant: refused before the connector.
+  for another target or in another tenant: refused before the connector;
+* an agent login that MEHO revoked is refused, also with a grant;
+* in a hosted agent run that a person started, the run's agent needs the
+  grant and must not be revoked;
+* a runner login is refused.
 """
 
 from __future__ import annotations
@@ -23,23 +27,26 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 from unittest.mock import patch
 
 import pytest
 import respx
+import structlog
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from meho_backplane.api.v1.topology import router as topology_router
+from meho_backplane.auth.delegation import ACTOR_SUB_KEY
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.schemas import NodeHint, TopologyHints
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AgentPermission, GraphNode, Target, Tenant
+from meho_backplane.db.models import AgentPermission, AgentPrincipal, GraphNode, Target, Tenant
 from meho_backplane.operations.live_read_gate import LiveReadDeniedError
 from meho_backplane.operations.service_read_scope_schemas import (
     ReadScopeEntry,
@@ -151,6 +158,9 @@ def _operator(sub: str, kind: PrincipalKind) -> Operator:
         tenant_id=_TENANT_ID,
         tenant_role=TenantRole.OPERATOR,
         principal_kind=kind,
+        # An agent login carries its Keycloak client id, as a real token does.
+        client_id=sub if kind is PrincipalKind.AGENT else None,
+        runner_id=uuid.uuid4() if kind is PrincipalKind.RUNNER else None,
     )
 
 
@@ -228,6 +238,8 @@ def _rest_refresh(target_name: str, *, sub: str, kind: str | None) -> Any:
         tenant_id=str(_TENANT_ID),
         tenant_role=TenantRole.OPERATOR.value,
         principal_kind=kind,
+        # An agent token names its login in ``azp``, as Keycloak's does.
+        extra_claims={"azp": sub} if kind == "agent" else None,
     )
     with respx.mock(assert_all_called=False) as mock_router:
         _mock_discovery_and_jwks(mock_router, _public_jwks(key))
@@ -348,9 +360,32 @@ async def _grant(
         await session.commit()
 
 
-async def _refused(target: Target) -> LiveReadDeniedError:
+async def _register_agent_login(*, revoked: bool) -> None:
+    async with get_sessionmaker()() as session:
+        session.add(
+            AgentPrincipal(
+                tenant_id=_TENANT_ID,
+                name="refresh-bot",
+                keycloak_client_id=_AGENT,
+                keycloak_internal_id="kc-internal-1",
+                owner_sub="owner-1",
+                created_by_sub="owner-1",
+                revoked=revoked,
+            )
+        )
+        await session.commit()
+
+
+@contextmanager
+def _hosted_run() -> Iterator[None]:
+    """The agent acts in a hosted run that a person started, as the agent runtime binds it."""
+    with structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: _AGENT}):
+        yield
+
+
+async def _refused(target: Target, operator: Operator | None = None) -> LiveReadDeniedError:
     with pytest.raises(LiveReadDeniedError) as caught:
-        await refresh_target_topology(target, _operator(_AGENT, PrincipalKind.AGENT))
+        await refresh_target_topology(target, operator or _operator(_AGENT, PrincipalKind.AGENT))
     assert _CountingConnector.calls == 0
     assert await _node_count() == 0
     return caught.value
@@ -395,6 +430,84 @@ async def test_an_agent_grant_for_discover_does_not_cover_refresh() -> None:
     assert (await _refused(target)).code == "agent_no_grant"
 
 
+async def test_a_deny_grant_for_the_target_wins_over_a_broad_auto_execute_grant() -> None:
+    target = await _register_target("any")
+    await _grant("auto-execute")
+    await _grant("deny", target_scope=str(target.id))
+
+    assert (await _refused(target)).code == "agent_grant_denied"
+
+
+async def test_a_revoked_agent_with_an_auto_execute_grant_is_refused() -> None:
+    target = await _register_target("any")
+    await _register_agent_login(revoked=True)
+    await _grant("auto-execute")
+
+    refused = await _refused(target)
+
+    assert refused.code == "policy_denied"
+    assert f"the agent login {_AGENT!r} is revoked in MEHO" in refused.reason
+
+
+async def test_an_agent_login_that_is_not_revoked_refreshes() -> None:
+    target = await _register_target("any")
+    await _register_agent_login(revoked=False)
+    await _grant("auto-execute")
+
+    result = await refresh_target_topology(target, _operator(_AGENT, PrincipalKind.AGENT))
+
+    assert result.added_nodes == 1
+
+
+async def test_a_hosted_run_whose_agent_has_no_grant_is_refused() -> None:
+    target = await _register_target("any")
+
+    with _hosted_run():
+        refused = await _refused(target, _operator(_PERSON, PrincipalKind.USER))
+
+    assert refused.code == "agent_no_grant"
+
+
+async def test_a_hosted_run_whose_agent_needs_approval_is_refused() -> None:
+    target = await _register_target("any")
+    await _grant("needs-approval")
+
+    with _hosted_run():
+        refused = await _refused(target, _operator(_PERSON, PrincipalKind.USER))
+
+    assert refused.code == "agent_grant_denied"
+
+
+async def test_a_hosted_run_whose_agent_is_revoked_is_refused() -> None:
+    target = await _register_target("any")
+    await _register_agent_login(revoked=True)
+    await _grant("auto-execute")
+
+    with _hosted_run():
+        refused = await _refused(target, _operator(_PERSON, PrincipalKind.USER))
+
+    assert refused.code == "policy_denied"
+
+
+async def test_a_hosted_run_whose_agent_has_a_grant_refreshes() -> None:
+    target = await _register_target("any")
+    await _grant("auto-execute")
+
+    with _hosted_run():
+        result = await refresh_target_topology(target, _operator(_PERSON, PrincipalKind.USER))
+
+    assert result.added_nodes == 1
+
+
+async def test_a_runner_login_is_refused() -> None:
+    target = await _register_target("any")
+
+    refused = await _refused(target, _operator("runner-1", PrincipalKind.RUNNER))
+
+    assert refused.code == "policy_denied"
+    assert "runner login" in refused.reason
+
+
 async def test_an_agent_with_an_auto_execute_grant_refreshes() -> None:
     target = await _register_target("any")
     await _grant("auto-execute", target_scope=str(target.id))
@@ -414,6 +527,18 @@ def test_rest_refresh_by_an_agent_with_no_grant_is_403() -> None:
     detail = response.json()["detail"]
     assert detail["error"] == "agent_no_grant"
     assert detail["message"].startswith("agent_no_grant:")
+    assert _CountingConnector.calls == 0
+
+
+def test_rest_refresh_by_a_revoked_agent_is_403() -> None:
+    asyncio.run(_register_target("any"))
+    asyncio.run(_register_agent_login(revoked=True))
+    asyncio.run(_grant("auto-execute"))
+
+    response = _rest_refresh("any", sub=_AGENT, kind="agent")
+
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "policy_denied"
     assert _CountingConnector.calls == 0
 
 
