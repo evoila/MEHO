@@ -11,14 +11,17 @@ from __future__ import annotations
 
 import logging
 import traceback
+from collections.abc import Callable
 
 import pytest
 
 from meho_backplane.connectors._shared.url_safety import (
+    MAX_SEGMENT_LENGTH,
     UnsafePathSegmentError,
     vendor_path,
     vendor_segment,
 )
+from meho_backplane.own_message import ConnectorOwnMessage
 
 # A made-up secret. It must never show up in an error, its repr, its
 # traceback or the logs.
@@ -44,6 +47,8 @@ _FIXED_MESSAGE = "a URL path part is not safe to send to the vendor"
         # inside it.
         ("ns:name", "ns%3Aname"),
         ("a;b=c", "a%3Bb%3Dc"),
+        ("...;x", "...%3Bx"),
+        ("a..;", "a..%3B"),
         ("user@realm", "user%40realm"),
         ("a+b&c", "a%2Bb%26c"),
     ],
@@ -84,6 +89,14 @@ def test_vendor_path_encodes_each_part() -> None:
         ("", "empty"),
         (".", "dot_segment"),
         ("..", "dot_segment"),
+        # Dot and empty parts hidden behind a ``;`` part (matrix parameter).
+        ("..;", "dot_segment"),
+        ("..;jsessionid=1", "dot_segment"),
+        (".;", "dot_segment"),
+        (".;x=1", "dot_segment"),
+        (";", "empty"),
+        (";foo", "empty"),
+        (";;", "empty"),
         # Raw separators.
         ("../etc", "separator"),
         ("a/b", "separator"),
@@ -138,6 +151,19 @@ def test_unsafe_value_is_refused(value: object, reason: str) -> None:
         vendor_segment(value)
     assert caught.value.reason == reason
     assert str(caught.value) == f"{_FIXED_MESSAGE} ({reason})"
+
+
+def test_value_at_the_length_limit_passes() -> None:
+    value = "a" * MAX_SEGMENT_LENGTH
+    assert vendor_segment(value) == value
+
+
+@pytest.mark.parametrize("value", ["a" * (MAX_SEGMENT_LENGTH + 1), "../" * 100_000])
+def test_value_over_the_length_limit_is_refused(value: str) -> None:
+    with pytest.raises(UnsafePathSegmentError) as caught:
+        vendor_segment(value)
+    assert caught.value.reason == "too_long"
+    assert str(caught.value) == f"{_FIXED_MESSAGE} (too_long)"
 
 
 def test_refusal_is_a_value_error() -> None:
@@ -195,6 +221,8 @@ def test_vendor_path_refuses_any_unsafe_part(parts: tuple[object, ...]) -> None:
         f"{_FAKE_SECRET}\u00e9",
         f"{_FAKE_SECRET}?q",
         _FAKE_SECRET.encode(),
+        f"..;{_FAKE_SECRET}",
+        _FAKE_SECRET * (MAX_SEGMENT_LENGTH // len(_FAKE_SECRET) + 1),
     ],
 )
 def test_refusal_never_holds_the_value(value: object, caplog: pytest.LogCaptureFixture) -> None:
@@ -218,3 +246,43 @@ def test_every_refusal_has_the_same_message_apart_from_the_reason() -> None:
             vendor_segment(value)
         messages.add(str(caught.value).rsplit(" (", 1)[0])
     assert messages == {_FIXED_MESSAGE}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: vendor_segment(f"../{_FAKE_SECRET}"),
+        lambda: vendor_segment(None),
+        lambda: vendor_path(),
+        lambda: vendor_path("api", f"{_FAKE_SECRET}/x"),
+    ],
+)
+def test_refusal_inside_an_except_block_hides_the_error_being_handled(
+    call: Callable[[], object], caplog: pytest.LogCaptureFixture
+) -> None:
+    # A caller may call the helper while it handles another error that holds
+    # a secret. The refusal must not carry that error along.
+    caplog.set_level(logging.DEBUG)
+    logger = logging.getLogger("test_connector_url_safety")
+    try:
+        raise RuntimeError(f"outer error with {_FAKE_SECRET}")
+    except RuntimeError:
+        try:
+            call()
+        except UnsafePathSegmentError as error:
+            caught = error
+            logger.exception("refused")
+    assert caught.__cause__ is None
+    assert caught.__suppress_context__ is True
+    rendered = "".join(traceback.format_exception(caught))
+    assert _FAKE_SECRET not in rendered
+    assert "RuntimeError" not in rendered
+    assert "refused" in caplog.text
+    assert _FAKE_SECRET not in caplog.text
+
+
+def test_refusal_carries_the_own_message_mark() -> None:
+    # An operation that sends a secret still shows this fixed message.
+    with pytest.raises(UnsafePathSegmentError) as caught:
+        vendor_segment("..")
+    assert isinstance(caught.value, ConnectorOwnMessage)

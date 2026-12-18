@@ -21,12 +21,17 @@ A value is refused when it:
 | Rule | `reason` |
 |---|---|
 | is not a `str` (`None`, `bytes`, numbers, `bool`) | `wrong_type` |
-| is empty | `empty` |
-| is `.` or `..` | `dot_segment` |
+| is longer than 2048 characters (`MAX_SEGMENT_LENGTH`), checked first | `too_long` |
+| is empty, or starts with `;` (`;foo`) | `empty` |
+| is `.` or `..`, also with a `;` part after it (`..;`, `..;jsessionid=1`, `.;x`) | `dot_segment` |
 | holds `/`, `\`, `?` or `#` | `separator` |
 | holds `%` (so no `%2f`, `%2e%2e`, `%252f`) | `encoded` |
 | holds a space, tab, line break, null byte or other control character | `whitespace_or_control` |
 | holds a non-ASCII character (look-alike slashes, wide spaces) | `non_ascii` |
+
+Some servers drop everything from the first `;` in a path part (a matrix
+parameter) before they read it, so `..;x` can act as `..`. A `;` later in
+the value (`a;b=c`) passes and is encoded.
 
 Callers pass raw values, never encoded ones. A value is never changed to
 make it pass.
@@ -36,7 +41,12 @@ make it pass.
 A refused value raises `UnsafePathSegmentError` (a `ValueError`). The message
 is always `a URL path part is not safe to send to the vendor (<reason>)`.
 It never holds the value, because the value may be a secret passed by
-mistake. The error has no cause or context that could hold it either.
+mistake. The error is raised `from None`, so it has no cause, and an error
+the caller is handling at that moment does not show up in its traceback or
+in `logger.exception()` output.
+
+The error carries the `ConnectorOwnMessage` mark (`own_message.py`), so an
+operation that sends a secret still shows this fixed message.
 
 ## Status
 
@@ -48,5 +58,6 @@ instead of refusing.
 ## Tests
 
 `backend/tests/test_connector_url_safety.py`: safe values, every refusal
-rule, wrong types, and a made-up secret that must not show up in the
-error, its traceback or the logs.
+rule, wrong types, values at and over the length limit, and a made-up
+secret that must not show up in the error, its traceback or the logs, also
+when the helper is called while another error is being handled.
