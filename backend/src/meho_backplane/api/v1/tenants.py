@@ -60,7 +60,7 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,24 +98,18 @@ POLICY_CHANGE_NEEDS_PERSON = (
     "`meho tenants` commands. A machine login can still read the policy."
 )
 
-_tenant_admin_check = require_role(TenantRole.TENANT_ADMIN)
 
+def _require_person(operator: Operator = Depends(verify_jwt_and_bind)) -> None:
+    """The first gate of a policy change: a machine login gets 403 ``human_principal_required``.
 
-def _require_human_tenant_admin(
-    request: Request,
-    operator: Operator = Depends(verify_jwt_and_bind),
-) -> Operator:
-    """The gate of a policy change: a person first, then the role.
-
-    A machine login gets 403 ``human_principal_required``. The check runs
-    before the body is read, so a machine login gets the real reason
-    even with an empty or bad body, and even when its role is too low as well.
+    A route dependency runs before the role check and before the body is
+    read, so a machine login gets the real reason even with an empty or bad
+    body, and even when its role is too low as well.
     """
     ensure_human_principal(operator, remediation=POLICY_CHANGE_NEEDS_PERSON)
-    return _tenant_admin_check(operator, request)
 
 
-_human_tenant_admin = Depends(_require_human_tenant_admin)
+_person_only = [Depends(_require_person)]
 
 
 class TenantFlightRecorderPolicy(BaseModel):
@@ -235,10 +229,12 @@ class TenantFlightRecorderPolicyUpdate(BaseModel):
         return value
 
 
-@router.patch("/flight-recorder-policy", response_model=TenantFlightRecorderPolicy)
+@router.patch(
+    "/flight-recorder-policy", response_model=TenantFlightRecorderPolicy, dependencies=_person_only
+)
 async def update_flight_recorder_policy(
     body: TenantFlightRecorderPolicyUpdate,
-    operator: Operator = _human_tenant_admin,
+    operator: Operator = _require_tenant_admin,
     session: AsyncSession = Depends(get_session),
 ) -> TenantFlightRecorderPolicy:
     """Partially update the caller's tenant flight-recorder policy (#3272).
@@ -333,10 +329,12 @@ class TenantMailRecipientPolicyUpdate(BaseModel):
         return value
 
 
-@router.patch("/mail-recipient-policy", response_model=TenantMailRecipientPolicy)
+@router.patch(
+    "/mail-recipient-policy", response_model=TenantMailRecipientPolicy, dependencies=_person_only
+)
 async def update_mail_recipient_policy(
     body: TenantMailRecipientPolicyUpdate,
-    operator: Operator = _human_tenant_admin,
+    operator: Operator = _require_tenant_admin,
     session: AsyncSession = Depends(get_session),
 ) -> TenantMailRecipientPolicy:
     """Set or clear the caller's per-tenant mail-recipient allowlist (#3499).
@@ -439,10 +437,10 @@ async def get_model_prices(
     return _prices_response(tenant)
 
 
-@router.patch("/model-prices", response_model=TenantModelPrices)
+@router.patch("/model-prices", response_model=TenantModelPrices, dependencies=_person_only)
 async def update_model_price(
     body: TenantModelPriceUpdate,
-    operator: Operator = _human_tenant_admin,
+    operator: Operator = _require_tenant_admin,
     session: AsyncSession = Depends(get_session),
 ) -> TenantModelPrices:
     """Set or remove the caller's tenant price for one agent model (#5853).
