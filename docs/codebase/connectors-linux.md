@@ -596,7 +596,10 @@ A key that MEHO cannot read as a plain parameter name waits too.
 `declare_credential_check`). The key check that runs before any command
 (`validate_sysctl_key` in `connectors/linux/ops_host.py`) also refuses, with
 a message, a key that `sysctl` would not read as a parameter name, on both
-`sysctl.read` and `sysctl.write`. The published key schema of the two
+`sysctl.read` and `sysctl.write`: a key that starts with `-`, and a key with
+an empty part when split at `.` and `/` (a `..` step, a repeated separator,
+a separator at the start or end). `sysctl` turns the key into a path under
+`/proc/sys`, so `../../etc/shadow` would read or write a file outside it. The published key schema of the two
 operations stays the same. A plain tuning key with a number keeps the
 rules of the op: a standing grant still covers it. The approval card shows
 the key and the value (the generic params echo).
@@ -865,19 +868,37 @@ differently, by design:
   credential-class exclusion in `_is_previewable`), because the request-time
   preview's `redacted_body` slot cannot scrub a structured secret. Their
   reviewer preview is instead a **bespoke park-time `proposed_effect`**
-  (`register_preview_builder`, fail-soft). For `file.write` it echoes only
-  shape — path + content byte size + backup path + validate command, never
-  the `content`. For `script.run` it shows interpreter + argument byte size +
+  (`register_preview_builder`, fail-soft). For `file.write` it shows the
+  path + backup path + validate command and **the new file body** (see
+  "What the approver of `file.write` reads" below). For `script.run` it
+  shows interpreter + the argument words +
   each `env` name **with its value** + the `secret_env` **reference mapping**
   (`ENV → <vault-path>#<field>`, the non-secret Vault pointers) + working
   directory + sudo intent + timeout, and **the script itself** (see "What the
-  approver of `script.run` reads" below) — never the argument values /
-  resolved `secret_env` values.
+  approver of `script.run` reads" below) — never the resolved `secret_env`
+  values.
 - `linux.sysctl.write` and `linux.firewall.load` carry no secret, so they
   register **no** bespoke builder and stay previewable via
   `preview_operation` on the generic params-echo default. For
   `firewall.load` this is the point: the reviewer sees the full ruleset
   before approving.
+
+### What the approver of `file.write` reads
+
+The file body is the change that waits for approval, so the card shows it
+(`content_preview_fields` in `linux/script_preview.py`). The fields are the
+script fields under `content*` names: `content`, `content_bytes`,
+`content_pages`, `content_sha256`, `content_values_hidden`,
+`content_truncated` and `content_unavailable`. The same two hiding passes
+run as for a script. A config file often holds `password: x` or
+`requirepass x`, which those passes keep, so a third pass runs first: on a
+line `name: value`, `name = value` or `name value` (the name may be quoted
+or follow `export`) whose name looks like a secret name, the value is
+hidden. `content` is person-only (`register_person_only_preview_keys`): the
+agent's own `preview_operation` answer and every read of the stored request
+by an agent or a token keep the size, page count and hash, not the text.
+The card holds page 1 (64 KiB); a longer body is marked
+`content_truncated`.
 
 ### What the approver of `script.run` reads
 
@@ -908,6 +929,16 @@ Next to the script fields, `ops_write.py` (`_linux_script_run_preview`) adds:
 | `env` | Each `env` name with its value, sorted by name, each value as the handler exports it. An `env` value can change which code the script runs (for example `TAR_OPTIONS` or `GIT_SSH_COMMAND`), so the approver reads every one. Person-only (see below). |
 | `env_note` | One line: the approver sees every env value; put secrets in `secret_env`, not in `env`. Person-only (see below). |
 | `secret_env` | The `ENV → <vault-path>#<field>` references, never a value. |
+| `arguments` | The words the interpreter gets after the script path: `arguments` split at spaces, tabs and line breaks (the wrapper expands `$args` unquoted), each word quoted for the shell and joined by one space. A word of printable characters gets `shlex.quote`; a word with a control character or an invisible format character (a right-to-left mark) gets bash `$'...'` quoting with that character as an escape (`\x1b`, `\u202e`), so it cannot change how the card looks. Values that look like secrets are replaced by a marker (the script pass). |
+| `argument_bytes`, `argument_count` | The size of `arguments` in UTF-8 bytes and the number of words. |
+| `arguments_values_hidden` | `true` when a value in the words was replaced. |
+| `arguments_note` | One line when a word holds `*`, `?` or `[`: the host may replace it with matching file names. |
+| `arguments_unavailable` | Set, with no words, when the redaction pass fails. |
+
+A call whose `arguments` hold a value that looks like a secret is refused
+before it waits for approval (`_refuse_secret_in_arguments`, the same rules
+as the script text), as is an `env` value with a secret shape: the approver
+reads every argument.
 
 The params hash of the approval request covers `env`, so the approved run
 uses the `env` values on the card: an approval or a run with other values is

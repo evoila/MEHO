@@ -94,6 +94,8 @@ from meho_backplane.connectors.linux.ops_host import (
 )
 from meho_backplane.connectors.linux.script_preview import (
     SCRIPT_MAX_BYTES,
+    argument_preview_fields,
+    content_preview_fields,
     has_secret_shape,
     script_matches_expected,
     script_preview_fields,
@@ -1540,30 +1542,37 @@ async def linux_firewall_load(
 
 
 async def _linux_file_write_preview(ctx: PreviewContext) -> dict[str, Any] | None:
-    """Preview builder for ``linux.file.write`` -- path + byte size, never content.
+    """Preview builder for ``linux.file.write`` -- the path and the new file body.
 
     ``linux.file.write`` classifies ``credential_write`` (its ``content`` may
     carry secrets). ``preview_operation`` returns ``preview_unavailable`` for
     it, unless the ``PREVIEW_TYPED_WRITES`` switch is on: then its preview
     shows only this builder's plan and never copies the params. The builder
     also runs *at park time* (a bespoke builder owns its own field
-    discipline). It echoes the
-    target, the path, the content byte size, the deterministic backup path, and
-    the validate command (not a secret) -- never the ``content``. Declines
-    (``None``) on malformed params.
+    discipline). The file body is the change the approver decides on, so the
+    card shows it with values that look like secrets hidden
+    (:func:`~meho_backplane.connectors.linux.script_preview.content_preview_fields`).
+    Next to it: the target, the path, the deterministic backup path, and the
+    validate command (not a secret). The ``content`` text is for a person
+    only: the agent's own preview and every read of the stored request by an
+    agent or a token keep its size, page count and hash. Declines (``None``)
+    on malformed params.
     """
     path = ctx.params.get("path")
     content = ctx.params.get("content")
     if not isinstance(path, str) or not isinstance(content, str):
         return None
     backup = bool(ctx.params.get("backup", True))
-    return {
+    preview: dict[str, Any] = {
         "target": _target_label(ctx.target),
         "path": path,
-        "content_bytes": len(content.encode("utf-8")),
+        **await asyncio.to_thread(content_preview_fields, content),
         "backup_path": (path + _BACKUP_SUFFIX) if backup else None,
         "validate_command": ctx.params.get("validate_command"),
     }
+    if ctx.agent_preview:
+        preview.pop("content", None)
+    return preview
 
 
 async def _linux_script_run_preview(ctx: PreviewContext) -> dict[str, Any] | None:
@@ -1577,14 +1586,16 @@ async def _linux_script_run_preview(ctx: PreviewContext) -> dict[str, Any] | Non
     The script body is the change the approver decides on, so the preview
     shows it with its SHA-256 and the optional check against a reviewed copy
     (:func:`~meho_backplane.connectors.linux.script_preview.script_preview_fields`).
-    Next to it: the target, the interpreter, the argument byte size, the
-    env-var names, each ``env`` name with its value (``env``, sorted by name,
+    Next to it: the target, the interpreter, the arguments as the words the
+    interpreter gets, each quoted for the shell
+    (:func:`~meho_backplane.connectors.linux.script_preview.argument_preview_fields`),
+    the env-var names, each ``env`` name with its value (``env``, sorted by name,
     each value as the handler exports it) and the line :data:`ENV_NOTE`, the
     ``secret_env`` reference mapping (non-secret ``ENV -> path#field`` Vault
-    pointers), the working directory, the sudo intent, and the timeout --
-    never the argument values. An ``env`` value can change which code the
-    script runs (``TAR_OPTIONS``, ``GIT_SSH_COMMAND``), so the approver reads
-    every one; the params hash binds them to the approved run.
+    pointers), the working directory, the sudo intent, and the timeout. An
+    ``env`` value can change which code the script runs (``TAR_OPTIONS``,
+    ``GIT_SSH_COMMAND``), so the approver reads every one; the params hash
+    binds them to the approved run.
     Declines (``None``) on malformed params.
     """
     script = ctx.params.get("script")
@@ -1599,7 +1610,7 @@ async def _linux_script_run_preview(ctx: PreviewContext) -> dict[str, Any] | Non
     }
     arguments = ctx.params.get("arguments")
     if isinstance(arguments, str) and arguments:
-        preview["argument_bytes"] = len(arguments.encode("utf-8"))
+        preview.update(await asyncio.to_thread(argument_preview_fields, arguments))
     env = ctx.params.get("env")
     if isinstance(env, dict) and env:
         preview["env_var_names"] = sorted(str(name) for name in env)
@@ -1631,6 +1642,9 @@ async def _linux_script_run_preview(ctx: PreviewContext) -> dict[str, Any] | Non
 #: stored request by an agent or a token gets the ``env`` names only.
 _PERSON_ONLY_SCRIPT_RUN_KEYS: Final[frozenset[str]] = frozenset({"env", "env_note"})
 
+#: The ``linux.file.write`` card key only a person reads: the file body.
+_PERSON_ONLY_FILE_WRITE_KEYS: Final[frozenset[str]] = frozenset({"content"})
+
 _SEND_IN_SECRET_ENV: Final[str] = (
     "Send it in secret_env, as a Vault path and field, not in env: "
     "the approver sees every env value."
@@ -1656,7 +1670,29 @@ def _refuse_nul_byte(params: dict[str, Any]) -> str | None:
 
 async def _refuse_before_wait(ctx: PreviewContext) -> str | None:
     """The check of ``linux.script.run`` before the call waits for approval."""
-    return _refuse_nul_byte(ctx.params) or await _refuse_secret_in_env(ctx)
+    return (
+        _refuse_nul_byte(ctx.params)
+        or await _refuse_secret_in_env(ctx)
+        or await _refuse_secret_in_arguments(ctx)
+    )
+
+
+async def _refuse_secret_in_arguments(ctx: PreviewContext) -> str | None:
+    """Refuse a ``linux.script.run`` call with a secret in ``arguments``, before it waits.
+
+    The approval card shows every argument word, so a secret must not be
+    there. The rules are the ones of the script text (a secret flag value,
+    a password in a URL, a token with a known shape). The answer never
+    repeats the value.
+    """
+    arguments = ctx.params.get("arguments")
+    if isinstance(arguments, str) and await asyncio.to_thread(has_secret_shape, arguments):
+        return (
+            "The arguments hold a value that looks like a secret. Send it in "
+            "secret_env, as a Vault path and field, and read it in the script: "
+            "the approver sees every argument."
+        )
+    return None
 
 
 async def _refuse_secret_in_env(ctx: PreviewContext) -> str | None:
@@ -1742,6 +1778,9 @@ def register_linux_write_previews() -> None:
     register_park_check("linux.script.run", _refuse_before_wait)
     register_person_only_preview_keys(
         "linux.script.run", _person_only_keys_shown_to_agents, _PERSON_ONLY_SCRIPT_RUN_KEYS
+    )
+    register_person_only_preview_keys(
+        "linux.file.write", _person_only_keys_shown_to_agents, _PERSON_ONLY_FILE_WRITE_KEYS
     )
 
 

@@ -35,30 +35,46 @@ approval, so the park-time preview shows it. The fields are:
   and ``"matches"`` or ``"does not match"`` when the caller sent the expected
   SHA-256 of the script (``expected_sha256``).
 
-The arguments and the ``env`` values are not part of this module: the preview
-builder in :mod:`~meho_backplane.connectors.linux.ops_write` shows the size of
-the arguments and each ``env`` name with its value.
+The same pass shows two more texts to an approver:
+
+* :func:`argument_preview_fields` -- the ``arguments`` of ``linux.script.run``
+  as the words the interpreter gets, each word quoted for the shell.
+* :func:`content_preview_fields` -- the ``content`` of ``linux.file.write``,
+  with the same fields as the script under ``content*`` names. A config file
+  holds ``password: x`` or ``requirepass x``, which the script pass keeps, so
+  the value on a line whose name looks like a secret name is hidden too.
+
+The ``env`` values are not part of this module: the preview builder in
+:mod:`~meho_backplane.connectors.linux.ops_write` shows each ``env`` name with
+its value.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
+import shlex
 from dataclasses import dataclass
 from typing import Any, Final
 
-from meho_backplane.redaction.command_line import hide_shell_script
+from meho_backplane.redaction.command_line import HIDDEN, hide_shell_script, is_secret_shaped_name
 from meho_backplane.redaction.engine import redact
 from meho_backplane.redaction.resolver import get_default_policy
 from meho_backplane.redaction.secret_fields import scrub_secret_fields_in_text
 
 __all__ = [
+    "ARGUMENTS_GLOB_NOTE",
     "SCRIPT_CHECK_MATCHES",
     "SCRIPT_CHECK_MISMATCH",
     "SCRIPT_MAX_BYTES",
     "SCRIPT_SHOWN_MAX_BYTES",
     "ScriptPageOutOfRangeError",
     "ShownScript",
+    "argument_preview_fields",
+    "argument_words",
+    "content_preview_fields",
     "has_secret_shape",
+    "quote_word",
     "script_matches_expected",
     "script_page_fields",
     "script_preview_fields",
@@ -79,6 +95,30 @@ SCRIPT_CHECK_MISMATCH: Final[str] = "does not match"
 
 _UNAVAILABLE_REASON: Final[str] = (
     "MEHO could not check the script for values that look like secrets, so it is not shown"
+)
+
+_CONTENT_UNAVAILABLE_REASON: Final[str] = (
+    "MEHO could not check the content for values that look like secrets, so it is not shown"
+)
+
+#: The line the approval card shows when an argument word holds ``*``, ``?``
+#: or ``[``.
+ARGUMENTS_GLOB_NOTE: Final[str] = (
+    "An argument holds * ? or [. The host may replace that word with the names "
+    "of matching files before the script gets it."
+)
+
+#: The characters bash splits the ``arguments`` at (the default ``IFS``).
+_IFS: Final[re.Pattern[str]] = re.compile(r"[ \t\n]+")
+
+#: A config line ``name: value``, ``name = value`` or ``name value``. The name
+#: may be quoted and may follow ``export``. The value runs to the end of the
+#: line. The value part is greedy and anchored at a line start, so a long line
+#: takes linear time.
+_CONFIG_LINE: Final[re.Pattern[str]] = re.compile(
+    r"^(?P<head>[ \t]*(?:export[ \t]+)?[\"']?(?P<name>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?"
+    r"(?:[ \t]*[:=][ \t]*|[ \t]+))(?P<value>[^ \t\r\n][^\r\n]*)",
+    re.MULTILINE,
 )
 
 
@@ -108,6 +148,17 @@ def _hide_secret_values(script: str) -> tuple[str, bool]:
     if not isinstance(shown, str):  # pragma: no cover -- str in, str out
         raise TypeError("redaction returned a non-string for a string")
     return shown, shown != script or bool(result.manifest)
+
+
+def _hide_config_values(text: str) -> str:
+    """*text* with the value on each line whose name looks like a secret name hidden."""
+
+    def _hide(match: re.Match[str]) -> str:
+        if not is_secret_shaped_name(match["name"]) or "REDACTED" in match["value"]:
+            return match[0]
+        return f"{match['head']}{HIDDEN}"
+
+    return _CONFIG_LINE.sub(_hide, text)
 
 
 def has_secret_shape(text: str) -> bool:
@@ -174,17 +225,19 @@ class ShownScript:
     sha256: str | None
 
 
-def shown_script(script: str) -> ShownScript:
+def shown_script(script: str, *, config: bool = False) -> ShownScript:
     """Run the redaction pass over the whole *script* once and cut the result into pages.
 
     Values that look like secrets are hidden over the whole script first, then
     the hidden text is cut into pages, so a secret that crosses a page border
     is hidden. ``sha256`` is the hash of the whole script, left out when values
-    were hidden.
+    were hidden. With *config* the text is a file body: the value on a line
+    whose name looks like a secret name is hidden first.
     """
     size = len(script.encode("utf-8"))
     try:
-        shown, hidden = _hide_secret_values(script)
+        shown, hidden = _hide_secret_values(_hide_config_values(script) if config else script)
+        hidden = hidden or shown != script
     except Exception:
         # Fail closed: without the redaction pass, show no text and no hash.
         return ShownScript(script_bytes=size, pages=None, values_hidden=False, sha256=None)
@@ -244,4 +297,86 @@ def script_preview_fields(params: dict[str, Any]) -> dict[str, Any]:
     matches = script_matches_expected(script, params.get("expected_sha256"))
     if matches is not None:
         fields["script_check"] = SCRIPT_CHECK_MATCHES if matches else SCRIPT_CHECK_MISMATCH
+    return fields
+
+
+def content_preview_fields(content: str) -> dict[str, Any]:
+    """The content fields of the ``linux.file.write`` approval preview.
+
+    The script fields of page 1 under ``content*`` names: ``content``,
+    ``content_bytes``, ``content_pages``, ``content_sha256``,
+    ``content_values_hidden``, ``content_truncated`` (more than one page) and
+    ``content_unavailable`` (the redaction pass failed).
+    """
+    fields = shown_script_page_fields(shown_script(content, config=True), 1)
+    if "script_unavailable" in fields:
+        fields["script_unavailable"] = _CONTENT_UNAVAILABLE_REASON
+    if fields.get("script_pages", 1) > 1:
+        fields["script_truncated"] = True
+    return {"content" + key.removeprefix("script"): value for key, value in fields.items()}
+
+
+def argument_words(arguments: str) -> list[str]:
+    """The words bash makes of *arguments*: split at spaces, tabs and line breaks."""
+    return [word for word in _IFS.split(arguments) if word]
+
+
+def quote_word(word: str) -> str:
+    """*word* quoted so a shell reads it back as the same word, and a person sees every character.
+
+    A word of printable characters gets :func:`shlex.quote`. A word with a
+    control character, a line break or an invisible format character (such
+    as a right-to-left mark) gets bash ``$'...'`` quoting, with each such
+    character written as an escape (``\\x1b``, ``\\u202e``), so it cannot
+    change how the rest of the card looks.
+    """
+    if word.isprintable():
+        return shlex.quote(word)
+    out: list[str] = []
+    for ch in word:
+        if ch in "\\'":
+            out.append("\\" + ch)
+        elif ch.isprintable():
+            out.append(ch)
+        elif ord(ch) < 0x100:
+            out.append(f"\\x{ord(ch):02x}")
+        elif ord(ch) < 0x10000:
+            out.append(f"\\u{ord(ch):04x}")
+        else:
+            out.append(f"\\U{ord(ch):08x}")
+    return "$'" + "".join(out) + "'"
+
+
+def argument_preview_fields(arguments: str) -> dict[str, Any]:
+    """The argument fields of the ``linux.script.run`` approval preview.
+
+    * ``arguments`` -- the words the interpreter gets after the script path,
+      each one quoted by :func:`quote_word`, joined by one space. Values that
+      look like secrets are replaced by a marker (the script pass).
+    * ``argument_count`` -- the number of words.
+    * ``arguments_values_hidden`` -- ``True`` when a value was replaced.
+    * ``arguments_note`` -- :data:`ARGUMENTS_GLOB_NOTE`, when a word holds
+      ``*``, ``?`` or ``[``.
+    * ``arguments_unavailable`` -- set, and no words shown, when the
+      redaction pass fails.
+    """
+    words = argument_words(arguments)
+    fields: dict[str, Any] = {
+        "argument_bytes": len(arguments.encode("utf-8")),
+        "argument_count": len(words),
+    }
+    try:
+        shown, hidden = _hide_secret_values(arguments)
+    except Exception:
+        # Fail closed: without the redaction pass, show no words.
+        fields["arguments_unavailable"] = (
+            "MEHO could not check the arguments for values that look like secrets, "
+            "so they are not shown"
+        )
+        return fields
+    fields["arguments"] = " ".join(quote_word(word) for word in argument_words(shown))
+    if hidden:
+        fields["arguments_values_hidden"] = True
+    if any(ch in word for word in words for ch in "*?["):
+        fields["arguments_note"] = ARGUMENTS_GLOB_NOTE
     return fields
