@@ -1027,7 +1027,8 @@ names, so its render does not change. See
 | ConfigMap `<release>-keycloak-realm` | `meho-realm.json`, mounted at `/opt/keycloak/data/import` |
 | Service `<release>-keycloak` | port 8080, plain HTTP inside the namespace |
 | two more paths on the backplane's Ingress (parent chart, `templates/_core-keycloak.tpl`) | on `ingress.host`: `/auth/realms/meho` and `/auth/resources` only (`Prefix`), to the Keycloak Service; `coreKeycloak.ingress.exposeAdmin: true` adds `/auth/admin` and `/auth/realms/master`. One Ingress keeps one set of annotations and one TLS certificate for the host |
-| NetworkPolicy `<release>-keycloak` | off by default; admits port 8080 from the backplane pods, the core hook Jobs, the built-in OpenBao and its `vault-init` Job, and `networkPolicy.extraFrom` |
+| NetworkPolicy `<release>-keycloak` | on by default; admits port 8080 from the backplane pods, the core hook Jobs, the built-in OpenBao and its `vault-init` Job, and `networkPolicy.extraFrom`. The management port 9000 is admitted from no pod |
+| NetworkPolicy `<release>-keycloak-ingress` (parent chart, `templates/core-keycloak-networkpolicy.yaml`) | rendered with the Keycloak NetworkPolicy; admits port 8080 from the namespace in the parent's `networkPolicy.ingressControllerNamespace`, for browser and CLI logins. The subchart cannot read that parent key |
 
 **Addresses.** Browsers, the CLI and the `iss` claim use the public URL
 `https://<coreKeycloak.hostname>/auth` (`KC_HOSTNAME`,
@@ -1232,40 +1233,22 @@ What protects it today:
   needs a network plugin that enforces NetworkPolicy. Someone who can
   create pods in this namespace can still pose as Keycloak, but that person
   can already read the namespace's Secrets.
-- Nothing else yet. The Keycloak subchart's own NetworkPolicy
-  (`coreKeycloak.networkPolicy.enabled`) is off by default. While it is
-  off, any pod in the cluster can reach Keycloak on 8080, including its
-  Admin REST API. The ingress hides the admin paths only from callers
-  outside the cluster.
+- The Keycloak subchart's own NetworkPolicy
+  (`coreKeycloak.networkPolicy.enabled`, on by default). Only the
+  backplane, the setup Jobs, the built-in OpenBao and the ingress
+  controller's namespace (`networkPolicy.ingressControllerNamespace`)
+  reach Keycloak on 8080, which also serves the Admin REST API. No pod
+  reaches the management port 9000. The ingress hides the admin paths
+  from callers outside the cluster.
 
 What an operator can do now:
-
-- Turn on the Keycloak NetworkPolicy, and allow the ingress controller in
-  `extraFrom`, or browser and CLI logins stop. For example, with Traefik in
-  `kube-system`:
-
-  ```yaml
-  coreKeycloak:
-    networkPolicy:
-      enabled: true
-      extraFrom:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-  ```
-
-  `deploy/values-examples/values-vks.yaml` does this for Traefik in the
-  namespace `traefik`, and turns on the OpenBao rule too (#5833).
-  `deploy/values-examples/values-k3s.yaml` does the same for the Traefik of
-  k3s in `kube-system`.
 
 - Run a service mesh that encrypts traffic between pods (mutual TLS).
 
 A NetworkPolicy controls who can connect. It does not encrypt. Only
 encryption helps against someone who can read traffic on the cluster
-network, for example from a taken-over node. #4050 turns the Keycloak rule
-on by default, and it decides whether Keycloak's port 8080 gets TLS, along
-with OpenBao's port 8200.
+network, for example from a taken-over node. #4050 decides whether
+Keycloak's port 8080 gets TLS, along with OpenBao's port 8200.
 
 **Known limits.**
 
@@ -1298,7 +1281,7 @@ docs/codebase/core-vault-init.md.
 | ConfigMap `<release>-vault-config` | `server.hcl` at `/openbao/config`: raft storage, a plain-HTTP listener on 8200 (`tls_disable`), `ui = false`, the `file` audit device with `file_path = "stdout"`. A changed config restarts the pod (checksum annotation) |
 | Service `<release>-vault` | port 8200; `publishNotReadyAddresses: true` |
 | Service `<release>-vault-internal` | headless, ports 8200 and 8201; `publishNotReadyAddresses: true`. It gives the pod its DNS name, which sets `BAO_API_ADDR` and `BAO_CLUSTER_ADDR` |
-| NetworkPolicy `<release>-vault` | off by default; admits port 8200 from the backplane pods, the `vault-init` Job and `networkPolicy.extraFrom` |
+| NetworkPolicy `<release>-vault` | on by default; admits port 8200 from the backplane pods, the `vault-init` Job and `networkPolicy.extraFrom` |
 | ServiceAccount `<release>-vault` and ClusterRoleBinding `<namespace>-<release>-vault-auth-delegator` | only with `coreVault.authDelegator: true` (default false); the chart's only cluster-wide object |
 
 **A locked pod is not ready.** The readiness check is `bao status`, which

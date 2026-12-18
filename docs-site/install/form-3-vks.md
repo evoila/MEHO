@@ -500,9 +500,9 @@ This file:
 
 - sets Traefik as the way in, on HTTPS only (port 80 answers 404);
 - turns on the web console;
-- turns on the network rules of the built-in OpenBao and Keycloak. They
-  are off by default. Without them, every pod in the cluster can reach
-  OpenBao and Keycloak.
+- lets Traefik, in the namespace `traefik`, reach MEHO and the Keycloak
+  login page. The built-in OpenBao and Keycloak have their own network
+  rules, on by default: no other pod in the cluster reaches them.
 
 It expects Traefik in the namespace `traefik`. If yours is in another
 namespace, change `traefik` in the file.
