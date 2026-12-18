@@ -16065,11 +16065,31 @@
         "tags": [
           "ui-auth"
         ],
-        "summary": "Ui Auth Logout",
-        "description": "Revoke the session row, clear the cookie, 302 to the end-session URL.",
-        "operationId": "ui_auth_logout_ui_auth_logout_get",
+        "summary": "Ui Auth Logout Page",
+        "description": "Show the \"Sign out\" page. Revokes nothing and clears no cookie.\n\nA ``GET`` can come from a link or an image on another site, so it\nmust not end the session. The page's button sends the\n``POST`` with the CSRF token; the page also sets the matching\n``meho_csrf`` cookie, as every console page does. With no session\ncookie there is nothing to sign out: 302 to the login page.",
+        "operationId": "ui_auth_logout_page_ui_auth_logout_get",
         "responses": {
-          "302": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ui-auth"
+        ],
+        "summary": "Ui Auth Logout",
+        "description": "Revoke the session row, clear the cookie, 303 to the end-session URL.\n\nOnly ``POST``: the CSRF middleware has checked the token before this\nruns. Also clears the ``meho_csrf`` cookie: its token is bound to the\nsession that just ended.",
+        "operationId": "ui_auth_logout_ui_auth_logout_post",
+        "responses": {
+          "303": {
             "description": "Successful Response"
           }
         }
