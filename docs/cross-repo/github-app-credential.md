@@ -328,8 +328,8 @@ four high-blast-radius write ops Initiative #1220 ships under
 T5 ([#1225](https://github.com/evoila/meho/issues/1225)):
 `gh.issue.create`, `gh.pr.merge`, `gh.workflow_run.dispatch`,
 `gh.release.create`. Every one of these carries
-`requires_approval=true` once the annotation in
-[`github-write-ops-approval.md`](./github-write-ops-approval.md) runs,
+`requires_approval=true` once the `meho connector edit-op` step in
+[`github-connector.md`](./github-connector.md) runs,
 so the G11.2 approval queue gates the call before dispatch — the App permission is the second gate (GitHub's
 side; meho's approval queue is the first).
 
