@@ -1,0 +1,32 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  The person's passkeys in this tenant (swapped into ``#account-passkeys``).
+  Shows the label and the times only, never the credential id or the key.
+-#}
+{% if passkeys %}
+<ul class="divide-base-300 divide-y rounded-lg border border-base-300" data-field="passkeys-own">
+  {% for p in passkeys %}
+  <li class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm" data-passkey-row="{{ p.id }}">
+    <span class="min-w-0">
+      <span class="font-medium" data-field="passkey-label">{{ p.label }}</span>
+      <span class="text-xs text-subtle">added {{ p.created_at.strftime("%Y-%m-%d") }}</span>
+      <span class="text-xs text-subtle" data-field="passkey-last-used">
+        &middot; {% if p.last_used_at %}last used {{ p.last_used_at.strftime("%Y-%m-%d %H:%M UTC") }}{% else %}never used{% endif %}
+      </span>
+    </span>
+    <button
+      type="button"
+      class="btn btn-sm btn-ghost"
+      hx-delete="/ui/account/passkeys/{{ p.id }}"
+      hx-confirm="Remove the passkey {{ p.label }}? It cannot approve anything after that."
+      hx-target="#account-passkeys"
+      hx-swap="innerHTML"
+    >Remove</button>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="text-xs text-subtle" data-field="passkeys-empty">You have no passkey in this tenant yet.</p>
+{% endif %}

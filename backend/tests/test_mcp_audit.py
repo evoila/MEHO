@@ -41,6 +41,7 @@ from meho_backplane.mcp.audit import write_mcp_audit_row
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.schemas import INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp.session_binding import issue_session_id
 from meho_backplane.operations._validate import compute_audit_params_hash
 from meho_backplane.operations.ingest.boot_stamp import BOOT_STAMP_OPERATOR_SUB
 from meho_backplane.settings import get_settings
@@ -463,8 +464,8 @@ async def test_session_header_propagates_to_agent_session_id(
     client_with_operator: tuple[TestClient, Operator],
 ) -> None:
     """AC: a ``Mcp-Session-Id`` header lands on ``audit_log.agent_session_id``."""
-    client, _op = client_with_operator
-    session_id = uuid4()
+    client, op = client_with_operator
+    session_id = issue_session_id(op)
 
     response = post_mcp(
         client,
@@ -584,10 +585,10 @@ async def test_require_session_id_accepts_when_header_present(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """AC: require-mode still succeeds when the header is supplied."""
-    client, _op = client_with_operator
+    client, op = client_with_operator
     monkeypatch.setenv("MCP_REQUIRE_SESSION_ID", "true")
     get_settings.cache_clear()
-    session_id = uuid4()
+    session_id = issue_session_id(op)
 
     response = post_mcp(
         client,

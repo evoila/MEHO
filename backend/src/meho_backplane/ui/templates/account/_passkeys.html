@@ -1,0 +1,47 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  "Approval passkeys" card of the account page. The "Add passkey" button is
+  driven by ``static/src/app/passkey-register.js`` (no inline script). The
+  list below loads from ``/ui/account/passkeys`` and reloads after each
+  change (event ``meho-passkeys-changed``). With ``BACKPLANE_URL`` not
+  usable for passkeys (``passkeys_ready`` false) the card shows a note
+  and no button.
+-#}
+<div class="card bg-base-100 border-base-300 border shadow-sm" data-field="passkeys">
+  <div class="card-body space-y-3">
+    <h2 class="card-title text-base">Approval passkeys</h2>
+    <p class="text-xs text-subtle">
+      A passkey lets you approve a request with a touch or your face on this
+      device. MEHO stores only the public part of it.
+    </p>
+    {% if passkeys_ready %}
+    <div class="flex flex-wrap items-end gap-2">
+      <label class="form-control">
+        <span class="label-text text-xs">Name of this device</span>
+        <input
+          type="text"
+          class="input input-sm input-bordered"
+          maxlength="64"
+          placeholder="MacBook Touch ID"
+          data-passkey-label
+        />
+      </label>
+      <button type="button" class="btn btn-sm btn-primary" data-passkey-add disabled>Add passkey</button>
+    </div>
+    <p class="text-sm" data-passkey-status role="status" aria-live="polite"></p>
+    {% else %}
+    <p class="text-sm" data-field="passkeys-not-ready">
+      Passkeys need BACKPLANE_URL set to the https address of this console.
+      Ask your administrator.
+    </p>
+    {% endif %}
+    <div
+      id="account-passkeys"
+      hx-get="/ui/account/passkeys"
+      hx-trigger="load, meho-passkeys-changed from:body"
+      hx-swap="innerHTML"
+    ></div>
+  </div>
+</div>
