@@ -1944,6 +1944,8 @@
   "tests/test_upgrade_rows.py": 2.14,
   "tests/test_vcf_api_contract_manifest.py": 1.94,
   "tests/test_run_approval_touch_required.py": 26.7,
-  "tests/test_ui_run_approvals_touch.py": 47.8
+  "tests/test_ui_run_approvals_touch.py": 47.8,
+  "tests/test_active_secrets.py": 3.0,
+  "tests/test_dispatcher_active_secret_scrub.py": 6.0
  }
 }
