@@ -1120,12 +1120,12 @@ async def _audit_row(op_id: str) -> Any:
     return rows[0]
 
 
-async def _preview_hash(op_id: str, params: dict[str, Any]) -> str:
+async def _preview_hash(op_id: str, params: dict[str, Any], target: AzureTargetStub) -> str:
     preview = await preview_dispatch(
         operator=operator(),
         connector_id=AZURE_CONNECTOR_ID,
         op_id=op_id,
-        target=AzureTargetStub(),
+        target=target,
         params=params,
     )
     assert preview["status"] == "ok", preview
@@ -1142,12 +1142,13 @@ async def test_delete_approval_and_resume_keeps_the_old_values_in_the_audit_row(
         mock.get(_set_url("A", "old-host")).respond(200, json=_a_set())
         gone = mock.delete(_set_url("A", "old-host")).respond(200)
         op_id = "azure.network.dns.recordset.delete"
-        bound = await _preview_hash(op_id, DELETE)
+        target = AzureTargetStub()
+        bound = await _preview_hash(op_id, DELETE, target)
         parked = await dispatch(
             operator=operator(),
             connector_id=AZURE_CONNECTOR_ID,
             op_id=op_id,
-            target=AzureTargetStub(),
+            target=target,
             params=DELETE,
             preview_hash=bound,
         )

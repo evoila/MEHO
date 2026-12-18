@@ -175,7 +175,25 @@ PARAMS_DIGEST_KEY: Final[str] = "params_digest"
 _RATE_LIMITED_KEYS: Final[tuple[str, ...]] = ("error_code", "kind", "limit", "retry_after_seconds")
 
 
-def compute_preview_hash(envelope: Mapping[str, Any], *, params_digest: str | None = None) -> str:
+#: The target fields that name the system a preview is for: the row (id and
+#: tenant) and where the call goes (host, port and the per-call ``fqdn``).
+_PREVIEW_TARGET_FIELDS: Final[tuple[str, ...]] = ("id", "tenant_id", "host", "port", "fqdn")
+
+
+def _target_identity(target: Any) -> dict[str, Any] | None:
+    """Return the :data:`_PREVIEW_TARGET_FIELDS` of *target*, or ``None`` without one."""
+    if target is None:
+        return None
+    return {field: getattr(target, field, None) for field in _PREVIEW_TARGET_FIELDS}
+
+
+def compute_preview_hash(
+    envelope: Mapping[str, Any],
+    *,
+    target: Any,
+    headers: Mapping[str, Any] | None = None,
+    params_digest: str | None = None,
+) -> str:
     """Return a stable SHA-256 hex over a preview's canonicalised resolved envelope.
 
     The preview-result-hash binding for the ``destructive`` tier (#3197,
@@ -192,6 +210,12 @@ def compute_preview_hash(envelope: Mapping[str, Any], *, params_digest: str | No
     an ingested credential write masks its secret values, so the digest of
     its literal query and body joins the hash, but not the answer.
 
+    The hash also binds the target: its id, tenant, host, port and
+    per-call ``fqdn`` (:data:`_PREVIEW_TARGET_FIELDS`), so a preview made on
+    one target does not match a call on another, and the request headers the
+    call sends, as a keyed digest (a header may carry a token). Neither goes
+    into the answer. A call without a target or headers binds ``None``.
+
     Canonicalisation matches the params hashes in
     :mod:`meho_backplane.operations._validate`
     (``json.dumps(..., sort_keys=True, default=str, separators=(",", ":"))``)
@@ -202,6 +226,8 @@ def compute_preview_hash(envelope: Mapping[str, Any], *, params_digest: str | No
         source[PARAMS_DIGEST_KEY] = envelope[PARAMS_DIGEST_KEY]
     elif params_digest is not None:
         source[PARAMS_DIGEST_KEY] = params_digest
+    source["target"] = _target_identity(target)
+    source["headers_digest"] = compute_params_hash(dict(headers)) if headers else None
     canonical = json.dumps(source, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -1044,19 +1070,13 @@ async def _build_ingested_preview(
     if target is not None:
         await forget_target_if_changed(target)
 
-    # The literal request, resolved through the SAME code path
-    # ``dispatch_ingested`` sends through -- no drift.
-    #
-    # ``resolve_ingested_request`` deliberately *raises* on a path-template
-    # fault (``KeyError`` for an unsubstituted path var, ``ValueError`` for a
-    # ``..`` path-traversal dot-segment value (#S04), ``RuntimeError`` for a
-    # descriptor missing its method/path) because the execute path relies on
-    # the dispatcher's structured-error mapping (``dispatcher`` generic
-    # ``except``) to convert them. The preview path has no such wrapper, so we
-    # catch those three -- and only those -- here and map them to the same
-    # structured ``error`` envelope every other preview fault returns, honouring
-    # this module's documented never-raises contract (#2066). ``resolve_*``
-    # itself is left untouched so the execute-path contract is unchanged.
+    # The literal request, resolved through the same code path
+    # ``dispatch_ingested`` sends through. ``resolve_ingested_request`` raises
+    # on a path-template fault (``KeyError`` unsubstituted path var,
+    # ``ValueError`` ``..`` segment (#S04), ``RuntimeError`` no method/path);
+    # the execute path maps them in the dispatcher. The preview has no such
+    # wrapper, so it maps those three, and only those, to the same ``error``
+    # envelope every other preview fault returns (never-raises, #2066).
     try:
         request = await resolve_ingested_request(
             connector=connector_instance,
@@ -1066,29 +1086,39 @@ async def _build_ingested_preview(
             params=params,
         )
     except (KeyError, ValueError, RuntimeError) as exc:
-        return {
-            "status": "error",
-            "op_id": op_id,
-            "connector_id": connector_id,
-            "source_kind": descriptor.source_kind,
-            "error": (
-                f"dispatch_error: the operation's request could not be resolved "
-                f"({exc}). This usually means a required path parameter was not "
-                "supplied, a path value carried a '..' traversal segment, or the "
-                "descriptor is missing its method/path."
-            ),
-            "extras": {
-                "error_code": "dispatch_error",
-                "exception_message": str(exc),
-            },
-        }
+        return _unresolved_request_envelope(
+            op_id=op_id, connector_id=connector_id, source_kind=descriptor.source_kind, exc=exc
+        )
     return _ok_ingested_envelope(
         operator=operator,
         connector_id=connector_id,
         op_id=op_id,
         descriptor=descriptor,
+        target=target,
         request=request,
     )
+
+
+def _unresolved_request_envelope(
+    *, op_id: str, connector_id: str, source_kind: str, exc: Exception
+) -> dict[str, Any]:
+    """The ``dispatch_error`` envelope for a request that could not be resolved."""
+    return {
+        "status": "error",
+        "op_id": op_id,
+        "connector_id": connector_id,
+        "source_kind": source_kind,
+        "error": (
+            f"dispatch_error: the operation's request could not be resolved "
+            f"({exc}). This usually means a required path parameter was not "
+            "supplied, a path value carried a '..' traversal segment, or the "
+            "descriptor is missing its method/path."
+        ),
+        "extras": {
+            "error_code": "dispatch_error",
+            "exception_message": str(exc),
+        },
+    }
 
 
 def _ok_ingested_envelope(
@@ -1097,6 +1127,7 @@ def _ok_ingested_envelope(
     connector_id: str,
     op_id: str,
     descriptor: EndpointDescriptor,
+    target: Any,
     request: Any,
 ) -> dict[str, Any]:
     """Assemble the ``status="ok"`` preview envelope for a resolved request.
@@ -1151,7 +1182,9 @@ def _ok_ingested_envelope(
         if credential_write
         else None
     )
-    envelope["preview_hash"] = compute_preview_hash(envelope, params_digest=digest)
+    envelope["preview_hash"] = compute_preview_hash(
+        envelope, target=target, headers=request.headers, params_digest=digest
+    )
     return envelope
 
 

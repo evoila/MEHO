@@ -1337,6 +1337,7 @@
   "tests/test_preamble_doc_collections_band.py": 0.91,
   "tests/test_preview_credential_write_mark.py": 0.73,
   "tests/test_preview_grant_cover.py": 0.74,
+  "tests/test_preview_hash_binds_target.py": 1.5,
   "tests/test_preview_tool_text_is_true.py": 71.22,
   "tests/test_principal_block.py": 9.7,
   "tests/test_principal_block_agent_name.py": 8.66,

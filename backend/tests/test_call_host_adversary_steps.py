@@ -383,7 +383,7 @@ def _preview_of(params: dict[str, Any]) -> dict[str, Any]:
         "query": {},
         "redacted_body": None,
     }
-    envelope["preview_hash"] = preview_module.compute_preview_hash(envelope)
+    envelope["preview_hash"] = preview_module.compute_preview_hash(envelope, target=None)
     return envelope
 
 
