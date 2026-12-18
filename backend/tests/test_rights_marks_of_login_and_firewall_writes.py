@@ -186,7 +186,7 @@ async def _msad_user_enable(
 
 async def _windns_read_records(*args: Any, **kwargs: Any) -> dict[str, Any]:
     """The record read of the delete's preview: one value at the name."""
-    return {"ok": True, "rows": [{"type": "A", "rdata": "192.0.2.10"}]}
+    return {"ok": True, "rows": [{"type": "A", "rdata": "192.0.2.10"}], "total": 1}
 
 
 async def _windns_record_remove(

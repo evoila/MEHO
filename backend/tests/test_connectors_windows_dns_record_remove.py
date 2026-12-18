@@ -337,8 +337,32 @@ def test_read_script_stops_on_errors_and_keeps_only_9714_as_empty() -> None:
         pytest.param(json.dumps({"ok": "true", "rows": [], "total": 0}), id="ok-not-bool"),
         pytest.param(json.dumps({"ok": True, "rows": "192.0.2.30"}), id="rows-wrong-type"),
         pytest.param(
-            json.dumps({"ok": True, "rows": [{"type": "A", "rdata": "192.0.2.30"}, "x"]}),
+            json.dumps(
+                {"ok": True, "rows": [{"type": "A", "rdata": "192.0.2.30"}, "x"], "total": 2}
+            ),
             id="row-not-object",
+        ),
+        pytest.param(json.dumps({"ok": True}), id="no-rows-field"),
+        pytest.param(json.dumps({"ok": True, "rows": []}), id="no-total-field"),
+        pytest.param(
+            json.dumps({"ok": True, "rows": [{"type": "A", "rdata": "192.0.2.30"}], "total": 2}),
+            id="fewer-rows-than-total",
+        ),
+        pytest.param(json.dumps({"ok": True, "rows": None, "total": 1}), id="null-rows-total-one"),
+        pytest.param(json.dumps({"ok": True, "rows": [], "total": "0"}), id="total-not-int"),
+        pytest.param(json.dumps({"ok": True, "rows": [], "total": False}), id="total-bool"),
+        pytest.param(json.dumps({"ok": True, "rows": [{}], "total": 1}), id="empty-row"),
+        pytest.param(
+            json.dumps({"ok": True, "rows": {"error": "denied"}, "total": 1}),
+            id="error-object-as-row",
+        ),
+        pytest.param(
+            json.dumps({"ok": True, "rows": [{"type": "A", "rdata": None}], "total": 1}),
+            id="rdata-null",
+        ),
+        pytest.param(
+            json.dumps({"ok": True, "rows": [{"type": 1, "rdata": "192.0.2.30"}], "total": 1}),
+            id="type-not-string",
         ),
         pytest.param(json.dumps([]), id="bare-list"),
         pytest.param("null", id="null"),
@@ -354,19 +378,23 @@ async def test_preview_declines_on_a_failed_or_malformed_read(answer: str) -> No
 
 
 @pytest.mark.parametrize(
-    ("rows", "expected"),
+    ("rows", "total", "expected"),
     [
-        pytest.param(None, [], id="null-rows"),
+        pytest.param(None, 0, [], id="null-rows"),
         pytest.param(
             {"type": "A", "rdata": "192.0.2.30"},
+            1,
             [{"kind": "record_value", "type": "A", "rdata": "192.0.2.30"}],
             id="single-row-as-object",
         ),
     ],
 )
-async def test_preview_reads_convertto_json_shapes(rows: Any, expected: list[Any]) -> None:
+async def test_preview_reads_convertto_json_shapes(
+    rows: Any, total: int, expected: list[Any]
+) -> None:
     """``ConvertTo-Json`` gives null for no rows and a bare object for one row."""
-    recorder = _RecordingWindowsDnsConnector(get_output=json.dumps({"ok": True, "rows": rows}))
+    answer = json.dumps({"ok": True, "rows": rows, "total": total})
+    recorder = _RecordingWindowsDnsConnector(get_output=answer)
     preview = await _windns_record_remove_preview(
         _preview_ctx(recorder, params={"zone": _ZONE, "name": "web", "type": "A"})
     )

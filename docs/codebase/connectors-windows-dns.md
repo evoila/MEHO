@@ -65,7 +65,9 @@ a read-only `Get-DnsServerResourceRecord` projection) names the
 (`irreversibility="recreatable"`, `match_count`). The read stops on any
 error: only "name does not exist" (`WIN32 9714`) counts as no record. A missing
 zone, missing rights or a stopped DNS service makes the preview decline, so the
-park is refused instead of showing `match_count: 0`. `record.get` supports
+park is refused instead of showing `match_count: 0`. It also declines when
+the answer has no `rows`, a `total` that does not match the row count, or a
+row without a text `rdata`. `record.get` supports
 A/AAAA/CNAME/MX/TXT/PTR/NS/SRV/SOA as `-RRType` filters; `record.remove`
 the same set minus SOA; `record.add` is A + CNAME only (the bind9
 write-surface mirror). `record.remove` deletes **all** records matching

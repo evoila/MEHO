@@ -37,7 +37,9 @@ Declines (returns ``None`` → identifier-only default → the park is refused
 ``blast_radius_required``, fail-closed) when the connector/target is unresolved,
 when ``type`` is out of the removable set, or when the read fails (a
 :class:`~meho_backplane.connectors._shared.pwsh.PwshRunError`, a cmdlet error
-other than "name does not exist", or a malformed answer — the "cannot see
+other than "name does not exist", or a malformed answer — missing ``rows``,
+a ``total`` that does not match the row count, or a row without a string
+``rdata`` — the "cannot see
 current state → refuse at park time" contract, matching bind9's decline on a
 zonefile read failure).
 
@@ -125,35 +127,44 @@ def _build_read_script(*, zone: str, name: str, record_type: str) -> str:
 def _child_values(payload: Any, *, record_type: str) -> list[dict[str, Any]] | None:
     """Normalise the projection payload into the ``children`` list.
 
-    Returns ``None`` (the caller declines) unless the answer says ``ok: true``
-    and every row is a record object: a failed or malformed read is never an
-    empty record set.
+    Returns ``None`` (the caller declines) unless the answer says ``ok: true``,
+    carries both ``rows`` and an integer ``total`` equal to the row count, and
+    every row is a record object with a string ``rdata``: a failed, malformed
+    or cut-short read is never an empty or partial record set.
 
     ``ConvertTo-Json`` renders a single-element array as a bare object and a
     zero-element array as ``null`` inside the envelope, so the rows field is
-    normalised to a list before projection. Each row's ``rdata`` is coerced to
-    ``str`` and its ``type`` defaulted to the requested ``record_type`` (the
-    read is already RRType-scoped, so every row is that type).
+    normalised to a list before projection. A row's ``type`` defaults to the
+    requested ``record_type`` when absent (the read is already RRType-scoped,
+    so every row is that type).
     """
     if not isinstance(payload, dict) or payload.get("ok") is not True:
         return None
-    rows = payload.get("rows")
+    if "rows" not in payload:
+        return None
+    rows = payload["rows"]
     if rows is None:
         rows = []
     elif isinstance(rows, dict):
         rows = [rows]
     if not isinstance(rows, list):
         return None
+    total = payload.get("total")
+    if not isinstance(total, int) or isinstance(total, bool) or total != len(rows):
+        return None
     children: list[dict[str, Any]] = []
     for row in rows:
         if not isinstance(row, dict):
             return None
         rdata = row.get("rdata")
+        row_type = row.get("type")
+        if not isinstance(rdata, str) or not (row_type is None or isinstance(row_type, str)):
+            return None
         children.append(
             {
                 "kind": "record_value",
-                "type": str(row.get("type") or record_type),
-                "rdata": "" if rdata is None else str(rdata),
+                "type": row_type or record_type,
+                "rdata": rdata,
             }
         )
     return children
