@@ -52,6 +52,7 @@ metadata:
     # Keycloak NetworkPolicies admit this component.
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: vault-init
+    {{- include "meho.imagePodLabels" . | nindent 4 }}
 spec:
   # `Never`: a failed pod keeps its log, which says what to fix.
   restartPolicy: Never

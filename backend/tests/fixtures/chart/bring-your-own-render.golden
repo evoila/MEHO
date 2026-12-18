@@ -417,6 +417,7 @@ spec:
       labels:
         app.kubernetes.io/name: meho
         app.kubernetes.io/instance: test
+        app.kubernetes.io/part-of: meho
     spec:
       serviceAccountName: meho-backplane
       # The pre-stop wait, the drain and 30 seconds for the rest of the
@@ -1182,6 +1183,7 @@ spec:
       labels:
         app.kubernetes.io/name: meho
         app.kubernetes.io/instance: test
+        app.kubernetes.io/part-of: meho
         app.kubernetes.io/component: migrate
     spec:
       # `OnFailure` lets the Pod restart in-place on container failure

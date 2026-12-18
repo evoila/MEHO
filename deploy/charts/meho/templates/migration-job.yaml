@@ -75,6 +75,7 @@ spec:
     metadata:
       labels:
         {{- include "meho.selectorLabels" . | nindent 8 }}
+        {{- include "meho.imagePodLabels" . | nindent 8 }}
         app.kubernetes.io/component: migrate
     spec:
       # `OnFailure` lets the Pod restart in-place on container failure
