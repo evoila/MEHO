@@ -67,6 +67,7 @@ from meho_backplane.db.models import AuditLog, RunbookRun, Tenant
 from meho_backplane.middleware import RequestContextMiddleware
 from meho_backplane.runbooks.run_service import RunbookRunService
 from meho_backplane.runbooks.runs_schemas import (
+    AbortRunRequest,
     CurrentStepResponse,
     StartRunRequest,
 )
@@ -125,6 +126,7 @@ _DEFAULT_ISSUER = "https://keycloak.test/realms/meho"
 _DEFAULT_AUDIENCE = "meho-backplane"
 
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+_TENANT_B = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 
 #: The session's operator (the assignee for runs started under it, and the
 #: JWT ``sub`` for the role-lift paths).
@@ -600,13 +602,35 @@ def test_driver_page_assignee_sees_advance_control() -> None:
     assert "Advance" in body
 
 
-def test_driver_page_non_assignee_hides_advance_control() -> None:
-    """A viewer who is NOT the assignee does not get the Advance control.
+def test_driver_page_non_assignee_operator_gets_404() -> None:
+    """An operator who is NOT the assignee cannot open the run (404, no step).
 
-    The run is assigned to ``_OTHER_SUB``; the session operator can view it
-    (admin scope below would be needed to *find* it via the list, but the
-    driver shows any run the tenant can address) but Advance is withheld
-    because they are not the assignee.
+    The run list shows an operator only their own runs; the driver page
+    keeps the same scope. The run is assigned to ``_OTHER_SUB``, so the
+    session operator gets the same 404 page as for an unknown run id, and
+    the current step does not show.
+    """
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_template(tenant_id=_TENANT_A, slug="drain", body=_two_step_body())
+    run_id = _start_run(tenant_id=_TENANT_A, slug="drain", assigned_to=_OTHER_SUB)
+
+    session_id, jwks = _role_session(TenantRole.OPERATOR)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_discovery_and_jwks(mock, jwks)
+        client = _authenticated_client(session_id)
+        response = client.get(f"/ui/runbooks/runs/{run_id}")
+
+    assert response.status_code == 404, response.text
+    assert "No such run" in response.text
+    assert _STEP1_TITLE not in response.text
+    assert _STEP1_BODY not in response.text
+
+
+def test_driver_page_non_assignee_gets_404_when_role_cannot_be_read() -> None:
+    """A session whose role cannot be read counts as not admin (fails closed).
+
+    The session carries no readable token, so the role check finds no
+    ``tenant_admin``; a run assigned to someone else is a 404.
     """
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_template(tenant_id=_TENANT_A, slug="drain", body=_two_step_body())
@@ -617,11 +641,73 @@ def test_driver_page_non_assignee_hides_advance_control() -> None:
         client = _authenticated_client(session_id)
         response = client.get(f"/ui/runbooks/runs/{run_id}")
 
+    assert response.status_code == 404, response.text
+    assert _STEP1_TITLE not in response.text
+
+
+def test_driver_page_non_assignee_gets_404_for_a_finished_run() -> None:
+    """A finished run assigned to someone else is a 404 too (no state leak)."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_template(tenant_id=_TENANT_A, slug="drain", body=_two_step_body())
+    run_id = _start_run(tenant_id=_TENANT_A, slug="drain", assigned_to=_OTHER_SUB)
+    asyncio.run(
+        RunbookRunService().abort_run(
+            _TENANT_A, _OTHER_SUB, run_id, AbortRunRequest(reason="done for today")
+        )
+    )
+
+    session_id, jwks = _role_session(TenantRole.OPERATOR)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_discovery_and_jwks(mock, jwks)
+        client = _authenticated_client(session_id)
+        response = client.get(f"/ui/runbooks/runs/{run_id}")
+
+    assert response.status_code == 404, response.text
+
+
+def test_driver_page_admin_non_assignee_sees_step_without_advance() -> None:
+    """A ``tenant_admin`` sees any run of the tenant, but Advance stays hidden.
+
+    The run is assigned to ``_OTHER_SUB``; the admin may open it (the admin
+    run list shows every run) but only the assignee advances it.
+    """
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_template(tenant_id=_TENANT_A, slug="drain", body=_two_step_body())
+    run_id = _start_run(tenant_id=_TENANT_A, slug="drain", assigned_to=_OTHER_SUB)
+
+    session_id, jwks = _role_session(TenantRole.TENANT_ADMIN)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_discovery_and_jwks(mock, jwks)
+        client = _authenticated_client(session_id)
+        response = client.get(f"/ui/runbooks/runs/{run_id}")
+
     assert response.status_code == 200, response.text
     body = response.text
-    # Advance control absent (no next POST form); the current step still shows.
     assert f'hx-post="/ui/runbooks/runs/{run_id}/next"' not in body
     assert _STEP1_TITLE in body
+
+
+@pytest.mark.parametrize("role", [TenantRole.OPERATOR, TenantRole.TENANT_ADMIN])
+def test_driver_page_other_tenant_gets_404_even_with_the_assignee_sub(role: TenantRole) -> None:
+    """A login in a second tenant cannot open the run, even with the same ``sub``.
+
+    The run lives in tenant A and is assigned to ``_OPERATOR_SUB``. A session
+    in tenant B with that same ``sub`` (operator or ``tenant_admin``) gets
+    the 404 page.
+    """
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_tenant(_TENANT_B, "tenant-b")
+    _seed_template(tenant_id=_TENANT_A, slug="drain", body=_two_step_body())
+    run_id = _start_run(tenant_id=_TENANT_A, slug="drain", assigned_to=_OPERATOR_SUB)
+
+    session_id, jwks = _role_session(role, tenant_id=_TENANT_B)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_discovery_and_jwks(mock, jwks)
+        client = _authenticated_client(session_id)
+        response = client.get(f"/ui/runbooks/runs/{run_id}")
+
+    assert response.status_code == 404, response.text
+    assert _STEP1_TITLE not in response.text
 
 
 def test_driver_page_admin_sees_reassign_control() -> None:
@@ -839,6 +925,30 @@ def test_abort_empty_reason_handled_not_500() -> None:
     # The run was NOT aborted, and no abort audit row landed.
     assert _run_row(run_id).state == "in_progress"
     assert _abort_audit_rows(_TENANT_A) == []
+
+
+def test_abort_empty_reason_by_non_assignee_shows_no_step() -> None:
+    """The empty-reason alert does not show the step to a non-assignee operator."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_template(tenant_id=_TENANT_A, slug="drain", body=_two_step_body())
+    run_id = _start_run(tenant_id=_TENANT_A, slug="drain", assigned_to=_OTHER_SUB)
+
+    session_id, jwks = _role_session(TenantRole.OPERATOR)
+    token = mint_csrf_token(str(session_id))
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_discovery_and_jwks(mock, jwks)
+        client = _authenticated_client(session_id)
+        response = client.post(
+            f"/ui/runbooks/runs/{run_id}/abort",
+            data={"reason": ""},
+            **_csrf_kwargs(token),
+        )
+
+    assert response.status_code == 200, response.text
+    assert "reason is required" in response.text
+    assert _STEP1_TITLE not in response.text
+    assert _STEP1_BODY not in response.text
+    assert _run_row(run_id).state == "in_progress"
 
 
 def test_abort_valid_reason_flips_state_and_audits() -> None:

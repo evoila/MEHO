@@ -699,6 +699,18 @@ A Dashboard and its Sensors can move to another site as one JSON file
   Sensor whose identity the import set to `__sensor__`. It carries no
   params.
 
+### REST writes are for people
+
+On REST, sensor create / edit / delete, Dashboard create / edit / delete
+and the Dashboard import need the `tenant_admin` role and a person. A
+service login with `tenant_admin` gets 403 `human_principal_required`, with
+a text that names its own path (the MCP tools `meho_sensor_create` and
+`meho_sensor_delete`, which need the `mcp:admin` scope). An agent login gets
+`insufficient_role` first, because MEHO caps its role at `operator`. The
+runbook template writes and the run reassign follow the same rule. The gate
+is `require_admin_person` in `api/v1/_person_writes.py`; the tests are in
+`tests/test_api_v1_authoring_person_only_writes.py`.
+
 ## Dependencies
 
 - **#2504** `meho_backplane.checks.assertions` — `AssertionSpec` (embedded
