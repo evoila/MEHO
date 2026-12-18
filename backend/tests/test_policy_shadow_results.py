@@ -7,12 +7,15 @@ The old evaluator is gone, and MEHO writes no new result. The rows that an
 earlier release stored stay readable. The tests store such rows directly.
 ``GET /api/v1/audit/policy-shadow`` answers the counts and the differences
 of a time range; a machine login reads only its own, as in the audit log.
-The clean-up tick removes rows older than 30 days.
+The clean-up tick removes rows older than 30 days, and a stop of the app
+in the middle of the clean-up ends in time and leaves nothing running.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
+import threading
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -23,7 +26,7 @@ import pytest
 import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from meho_backplane.api.v1.audit_policy_shadow import router as policy_shadow_router
 from meho_backplane.auth.jwt import clear_jwks_cache
@@ -298,3 +301,118 @@ async def test_the_clean_up_tick_removes_rows_older_than_30_days() -> None:
     assert [row.op_id for row in await _differences()] == ["new.op"]
     (count,) = await _counts()
     assert count.hour.replace(tzinfo=UTC) == shadow_results.hour_of(now)
+
+
+async def _old_rows(cutoff: datetime) -> list[str]:
+    """The tenant ids of the differences older than ``KEEP_DAYS`` days before *cutoff*."""
+    async with get_sessionmaker()() as session:
+        rows = await session.scalars(
+            select(PolicyShadowDifference.tenant_id).where(
+                PolicyShadowDifference.occurred_at
+                < cutoff - timedelta(days=shadow_results.KEEP_DAYS)
+            )
+        )
+        return sorted(str(tenant_id) for tenant_id in rows)
+
+
+#: The longest the test app may take to start, and to stop while the
+#: clean-up is held. A normal stop takes well under a second.
+_START_LIMIT_SECONDS = 120.0
+_SHUTDOWN_LIMIT_SECONDS = 10.0
+
+
+async def test_a_shutdown_in_the_middle_of_the_clean_up_ends_and_leaves_nothing_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The app stops in time while the clean-up holds a connection in an open delete (#7604).
+
+    MEHO writes no new compare result, so the 30-day clean-up of the
+    flight-recorder loop is the only background work on these tables. The
+    test holds it after its delete, before the commit, and stops the app.
+    The stop ends within the limit, the loop's task ends, the database
+    thread of the held connection does not stay alive, and the delete is
+    undone for both tenants.
+    """
+    from meho_backplane import main as main_module
+    from meho_backplane.db.engine import dispose_engine, get_engine
+    from meho_backplane.flight_recorder import reaper
+
+    now = datetime.now(UTC)
+    old = now - timedelta(days=shadow_results.KEEP_DAYS + 1)
+    person = _login(_PERSON_SUB, PrincipalKind.USER)
+    other = _login(_PERSON_SUB, PrincipalKind.USER, _OTHER_TENANT)
+    async with get_sessionmaker()() as session:
+        for login in (person, other):
+            session.add(
+                PolicyShadowDifference(
+                    tenant_id=login.tenant_id,
+                    occurred_at=old,
+                    kind="call",
+                    caller_sub=login.sub,
+                    caller_kind="user",
+                    connector_id=None,
+                    op_id="old.op",
+                    today_answer="wait",
+                    shadow_answer="run",
+                    shadow_rule="default:x",
+                )
+            )
+        await session.commit()
+    expected = await _old_rows(now)
+    assert len(expected) == 2
+    await dispose_engine()
+
+    monkeypatch.setenv("BACKPLANE_URL", "https://meho.test")
+    get_settings.cache_clear()
+    fast = get_settings().model_copy(update={"flight_recorder_reaper_tick_interval_seconds": 0})
+    monkeypatch.setattr(reaper, "get_settings", lambda: fast)
+    held = threading.Event()
+    borrowed: list[int] = []
+
+    async def held_clean_up(cutoff: datetime) -> int:
+        async with get_sessionmaker()() as session:
+            await session.execute(
+                delete(PolicyShadowDifference).where(
+                    PolicyShadowDifference.occurred_at
+                    < cutoff - timedelta(days=shadow_results.KEEP_DAYS)
+                )
+            )
+            held.set()
+            await asyncio.Event().wait()
+        return 0
+
+    monkeypatch.setattr(reaper, "delete_old_shadow_results", held_clean_up)
+    tasks: list[asyncio.Task[None]] = []
+
+    def start_reaper() -> asyncio.Task[None]:
+        tasks.append(reaper.start_flight_recorder_reaper())
+        return tasks[-1]
+
+    monkeypatch.setattr(main_module, "start_flight_recorder_reaper", start_reaper)
+
+    database_threads: list[threading.Thread] = []
+
+    def run_app() -> None:
+        threads_before = set(threading.enumerate())
+        with TestClient(main_module.app):
+            assert held.wait(_START_LIMIT_SECONDS), "the clean-up never started"
+            borrowed.append(get_engine().pool.checkedout())
+            started = set(threading.enumerate()) - threads_before
+            # aiosqlite runs each connection in a worker thread with this name.
+            database_threads.extend(t for t in started if "_connection_worker_thread" in t.name)
+        for thread in database_threads:
+            thread.join(timeout=1)
+
+    runner = threading.Thread(target=run_app, name="shadow-shutdown-test", daemon=True)
+    runner.start()
+    assert held.wait(_START_LIMIT_SECONDS), "the clean-up never started"
+    runner.join(_SHUTDOWN_LIMIT_SECONDS)
+
+    assert not runner.is_alive(), f"the shutdown did not end in {_SHUTDOWN_LIMIT_SECONDS:g} s"
+    assert borrowed[0] >= 1
+    (task,) = tasks
+    assert task.done()
+    assert task.cancelled()
+    assert database_threads
+    assert [thread.name for thread in database_threads if thread.is_alive()] == []
+    assert await _old_rows(now) == expected

@@ -196,11 +196,10 @@ _REFUSED_PERCENT_ENCODING: Final = re.compile(r"%(?![0-9a-f]{2})|%(2f|5c|2e|25)"
 #: an expired/mismatched ``state``, a verifier-store miss, or authlib's
 #: :class:`MismatchingStateError` on ``GET /ui/auth/callback`` (G0.29
 #: #2089, Leg 1). Distinct from the generic ``authorization_failed``
-#: used by the genuine IdP ``?error=`` path so the app-level handler in
-#: :mod:`meho_backplane.ui.auth.errors` can map *only this class* to a
-#: one-click login restart for HTML navigations, without collapsing the
-#: IdP-declined (:func:`_raise_idp_error`) or token-endpoint-unreachable
-#: (502) paths into "start over". Like ``authorization_failed`` it
+#: used by the genuine IdP ``?error=`` path, so the recovery page that
+#: :mod:`meho_backplane.ui.auth.errors` shows to a browser can say which
+#: of the two happened. The token-endpoint-unreachable 502 gets no such
+#: page. Like ``authorization_failed`` it
 #: names a *class* of recoverable states, not the precise sub-cause --
 #: the specific failure stays in structlog only (the
 #: ``_exchange_or_translate`` log discipline), so the body still does

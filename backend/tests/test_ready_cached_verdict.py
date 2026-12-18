@@ -108,8 +108,4 @@ def test_clearing_the_registry_drops_the_cached_verdict() -> None:
 def test_empty_registry_is_not_ready_on_every_call() -> None:
     client = TestClient(app)
     assert client.get("/ready").status_code == 503
-    assert client.get("/ready").json() == {
-        "status": "not_ready",
-        "checks": [],
-        "features": client.get("/ready").json()["features"],
-    }
+    assert client.get("/ready").json() == {"status": "not_ready", "checks": []}
