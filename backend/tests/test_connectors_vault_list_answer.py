@@ -13,7 +13,6 @@ in the error.
 
 from __future__ import annotations
 
-import secrets
 import threading
 import traceback
 from collections.abc import Awaitable, Callable, Iterator
@@ -46,7 +45,7 @@ from meho_backplane.settings import get_settings
 from ._vault_fakes import _FakeClient, empty_list_404, install_fake_client, missing_mount_404
 
 #: A made-up secret. It must never show up in an error text or traceback.
-_CANARY = f"canary-{secrets.token_hex(8)}"
+_CANARY = "canary-made-up-secret-5151"
 _TENANT = UUID("00000000-0000-0000-0000-000000004848")
 #: In the default tenant-scope layout (``secret/tenants/{tenant_id}/``).
 _KV_PATH = f"tenants/{_TENANT}/app"
