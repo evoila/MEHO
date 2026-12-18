@@ -5462,6 +5462,11 @@ Rows of the next release are in this table at once.</p>
 <td><code>targets.probe</code>, <code>targets.mark_high_risk</code> and <code>targets.unmark_high_risk</code> are now checked by MEHO's policy on the target their params name, so a rule for that one target counts; a request of these three operations that waited before the upgrade does not run after its approval.</td>
 <td>After the upgrade, ask again for a waiting <code>targets.probe</code>, <code>targets.mark_high_risk</code> or <code>targets.unmark_high_risk</code> request.</td>
 </tr>
+<tr>
+<td><strong>v0.51.2</strong></td>
+<td>The read scope of a service login is asked for every read, also when a standing grant or a run approval covers the call. A read on a target outside the scope is refused with the error code <code>read_scope_denied</code>, and the standing grant or run approval is not used for it. A read is a call with the HTTP method <code>GET</code> or <code>HEAD</code>, a <code>safe</code> call with no HTTP method, or an operation that declares a read that changes nothing. A level that a person raised does not make a read a change, and neither does the level a multi-step operation gives its step. A change under a standing grant or a run approval keeps the rules of the grant or the run approval. A service login with no read scope gets the same answers as before.</td>
+<td>If a service login with a read scope must read a target under a standing grant or a run approval, add the target to its read scope with <code>meho service-principals read-scope set</code>. No other action.</td>
+</tr>
 </tbody>
 </table>
 <p>New rows come from one small file per row in
