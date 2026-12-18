@@ -59,6 +59,13 @@ _RUNNER = "runner-1"
 #: A made-up secret; no stored row may hold it.
 _SECRET = "zq-made-up-4b8d2e6f91"
 
+#: The made-up secret deep in a list and in free text of a plain field.
+_NESTED_ANSWER: dict[str, Any] = {
+    "nested": [{"api_key": _SECRET}],
+    "cfg": f"password: {_SECRET}",
+    "count": 3,
+}
+
 
 @pytest.fixture(autouse=True)
 def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
@@ -88,7 +95,7 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
 
 @pytest.fixture
 def key() -> Iterator[Any]:
-    private = make_rsa_keypair("kid-b070")
+    private = make_rsa_keypair("kid-runner-ingest")
     with respx.mock as mock_router:
         mock_discovery_and_jwks(mock_router, public_jwks(private))
         yield private
@@ -199,8 +206,9 @@ async def test_the_answer_is_cleaned_before_it_is_stored_in_each_tenant(
     """Default config: an older runner sends a raw answer; MEHO stores it cleaned."""
     await _seed()
     raw = _result("same-uid", result={"password": _SECRET, "count": 3})
+    nested = _result("nested-uid", result=_NESTED_ANSWER)
     failed = _result("failed-uid", status="error", result=None, error=f"RuntimeError: {_SECRET}")
-    batch = {"runner_id": _RUNNER, "results": [raw, failed]}
+    batch = {"runner_id": _RUNNER, "results": [raw, nested, failed]}
 
     in_a = await client.post(
         "/api/v1/checks/results", json=batch, headers=_headers(key, _TENANT_A, _RUNNER_A_ID)
@@ -210,16 +218,16 @@ async def test_the_answer_is_cleaned_before_it_is_stored_in_each_tenant(
         "/api/v1/checks/results", json=batch, headers=_headers(key, _TENANT_B, _RUNNER_B_ID)
     )
 
-    assert in_a.json() == {"accepted": 2, "duplicates": 0}
-    assert in_b.json() == {"accepted": 2, "duplicates": 0}
+    assert in_a.json() == {"accepted": 3, "duplicates": 0}
+    assert in_b.json() == {"accepted": 3, "duplicates": 0}
     rows = await _stored_results()
     assert sorted((row.tenant_id, row.result_uid) for row in rows) == sorted(
-        (tenant, uid) for tenant in (_TENANT_A, _TENANT_B) for uid in ("same-uid", "failed-uid")
+        (tenant, uid) for tenant in (_TENANT_A, _TENANT_B) for uid in ("same-uid", "nested-uid", "failed-uid")
     )
     for row in rows:
         assert _SECRET not in repr(row.result_payload)
         assert _SECRET not in (row.error or "")
-        if row.result_uid == "same-uid":
+        if row.result_uid in ("same-uid", "nested-uid"):
             assert isinstance(row.result_payload, dict) and row.result_payload["count"] == 3
         else:
             assert row.error == "RuntimeError"
@@ -299,9 +307,10 @@ async def test_a_report_with_one_effect_record_too_many_is_refused_and_not_used(
     ("outcome", "fields"),
     [
         ("succeeded", {"result": {"password": _SECRET, "reachable": True}}),
+        ("succeeded", {"result": {**_NESTED_ANSWER, "reachable": True}}),
         ("failed", {"error": f'body {{"password": "{_SECRET}"}} was refused'}),
     ],
-    ids=["answer", "error"],
+    ids=["answer", "nested-answer", "error"],
 )
 async def test_the_answer_and_error_of_a_command_are_cleaned_in_each_tenant(
     client: httpx.AsyncClient, key: Any, outcome: str, fields: dict[str, Any]
