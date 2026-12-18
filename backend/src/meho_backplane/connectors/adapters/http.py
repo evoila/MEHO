@@ -110,6 +110,7 @@ from meho_backplane.connectors._shared.cache_key import (
     effective_scheme,
     target_cache_key,
 )
+from meho_backplane.connectors._shared.call_headers import merge_call_headers
 from meho_backplane.connectors._shared.dial_guard import screen_dial_addresses
 from meho_backplane.connectors._shared.log_host import (
     UNPARSEABLE_ADDRESS,
@@ -1684,8 +1685,9 @@ class HttpConnector(Connector):
         ``_post_json`` or call the httpx client directly. ``operator`` is
         forwarded to :meth:`auth_headers` so the connector can resolve
         credentials under the operator's identity. ``extra_headers`` are
-        merged onto the connector-supplied :meth:`auth_headers` (e.g.
-        header-located op params; per-call values win on a key clash).
+        added to the connector-supplied :meth:`auth_headers` (e.g.
+        header-located op params); a reserved header or a clash with an
+        auth header raises :exc:`ValueError` (:func:`merge_call_headers`).
 
         A ``204 No Content`` — or any empty-body — response returns ``{}``
         instead of raising from the JSON parse (#3082); see
@@ -1698,9 +1700,7 @@ class HttpConnector(Connector):
                 f"{sorted(_IDEMPOTENT_METHODS)}; got {method!r}"
             )
         client = await self._http_client(target)
-        headers = await self.auth_headers(target, operator)
-        if extra_headers:
-            headers = {**headers, **extra_headers}
+        headers = merge_call_headers(await self.auth_headers(target, operator), extra_headers)
         # Flight-recorder vendor-call span (#3214). ``span_start`` is a single
         # contextvar read that returns ``None`` when capture is off, so an
         # un-recorded dispatch pays nothing; ``record_vendor_call`` is
@@ -1791,10 +1791,11 @@ class HttpConnector(Connector):
         serialises a form-encoded body (``application/x-www-form-urlencoded``
         -- the shape OAuth2 token grants and session-login POSTs require).
 
-        ``extra_headers`` are merged onto the connector-supplied
-        :meth:`auth_headers` (header-located op params; the per-call values
-        win on a key clash). Retry on non-idempotent verbs is the caller's
-        responsibility -- this seam deliberately stays outside the
+        ``extra_headers`` are added to the connector-supplied
+        :meth:`auth_headers` (header-located op params); a reserved header
+        or a clash with an auth header raises :exc:`ValueError`
+        (:func:`merge_call_headers`). Retry on non-idempotent verbs is the
+        caller's responsibility -- this seam deliberately stays outside the
         :meth:`_request_json` tenacity wrapper.
 
         ``timeout`` overrides the pooled client's default timeout for this
@@ -1823,9 +1824,7 @@ class HttpConnector(Connector):
         if json is not None and data is not None:
             raise ValueError("_post_json accepts json= or data=, not both")
         client = await self._http_client(target)
-        headers = await self.auth_headers(target, operator)
-        if extra_headers:
-            headers = {**headers, **extra_headers}
+        headers = merge_call_headers(await self.auth_headers(target, operator), extra_headers)
         # Flight-recorder vendor-call span (#3214) -- see ``_request_json``.
         # The request body is whichever of ``json`` / ``data`` was sent, with
         # its matching content-type; a hard-excluded (login / token / DELETE)

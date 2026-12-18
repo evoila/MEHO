@@ -260,9 +260,10 @@ class IngestedRequest:
             ``None`` when the op declares no body param -- the same value
             passed as httpx's ``json=``.
         headers: The header-located params bucket (``loc=="header"``), or
-            ``None`` when the op declares no header param -- merged onto the
+            ``None`` when the op declares no header param -- added to the
             connector's :meth:`~meho_backplane.connectors.adapters.http.HttpConnector.auth_headers`
-            as the transport's ``extra_headers=``.
+            as the transport's ``extra_headers=``, which refuses a reserved
+            header or a clash with an auth header.
     """
 
     method: str
