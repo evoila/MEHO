@@ -199,7 +199,8 @@ async def _start_http_server(
             state.request_hosts.append(request_host)
             route = routes.get(path, _Route(status=404, body=b"not found"))
             headers = dict(route.headers)
-            headers.setdefault("Content-Length", str(len(route.body)))
+            if "Transfer-Encoding" not in headers:
+                headers.setdefault("Content-Length", str(len(route.body)))
             headers["Connection"] = "close"
             head = f"HTTP/1.1 {route.status} X\r\n"
             head += "".join(f"{k}: {v}\r\n" for k, v in headers.items())
@@ -362,8 +363,17 @@ def _assert_body_refused(body: dict[str, Any], words: str) -> None:
             ),
             "content codings",
         ),
+        (
+            # No Content-Length: only the count of bytes on the wire stops it.
+            _Route(
+                status=200,
+                headers={"Transfer-Encoding": "chunked"},
+                body=b"".join(b"400\r\n" + b"x" * 1024 + b"\r\n" for _ in range(4)) + b"0\r\n\r\n",
+            ),
+            "bytes on the wire",
+        ),
     ],
-    ids=["plain-over-cap", "gzip-bomb", "stacked-codings"],
+    ids=["plain-over-cap", "gzip-bomb", "stacked-codings", "chunked-no-length"],
 )
 async def test_probe_refuses_a_body_over_the_cap(
     monkeypatch: pytest.MonkeyPatch,

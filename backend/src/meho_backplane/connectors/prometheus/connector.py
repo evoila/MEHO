@@ -71,7 +71,7 @@ import structlog
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.vault import VaultClientError
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
-from meho_backplane.connectors._shared.path_segments import decoded_path, has_dot_segment
+from meho_backplane.connectors._shared.path_segments import cleaned_path, has_dot_segment
 from meho_backplane.connectors._shared.system_operator import synthesise_system_operator
 from meho_backplane.connectors._shared.vault_creds import (
     CredentialsReadError,
@@ -173,6 +173,12 @@ def _enforce_read_only(method: str, logical_path: str) -> None:
         raise PrometheusReadOnlyError(
             f"prometheus connector is read-only: method {method!r} is not permitted (GET only)"
         )
+    if "#" in logical_path:
+        # httpx drops a fragment before the request leaves, so
+        # ``/api/v1/..#x`` reaches the server as ``/api/v1/..`` -> ``/api/``.
+        raise PrometheusReadOnlyError(
+            f"prometheus connector rejects a '#' in the request path {logical_path!r}"
+        )
     path_only = logical_path.split("?", 1)[0]
     if not path_only.startswith(_ALLOWED_PATH_PREFIX):
         raise PrometheusReadOnlyError(
@@ -183,10 +189,16 @@ def _enforce_read_only(method: str, logical_path: str) -> None:
         raise PrometheusReadOnlyError(
             f"prometheus connector rejects path traversal in {logical_path!r}"
         )
-    # The server decodes the path before it routes it, so ``%61dmin`` is
-    # ``admin`` there. The blocklist checks the decoded path.
-    decoded = decoded_path(path_only) or path_only
-    if any(decoded.startswith(blocked) for blocked in _BLOCKED_PATH_PREFIXES):
+    # The server decodes the path and collapses ``//`` before it routes it,
+    # so ``%61dmin``, ``/%2fadmin``, ``%5cadmin`` and ``admin;x`` are all
+    # ``admin`` there. The blocklist checks that cleaned path, and the bare
+    # ``/api/v1/admin`` too. ``has_dot_segment`` above already refused a
+    # path whose decoding never settles, so ``cleaned`` is not ``None``.
+    cleaned = cleaned_path(path_only) or path_only
+    if any(
+        cleaned == blocked.rstrip("/") or cleaned.startswith(blocked)
+        for blocked in _BLOCKED_PATH_PREFIXES
+    ):
         raise PrometheusReadOnlyError(
             f"prometheus connector is read-only: path {logical_path!r} is on the admin "
             f"blocklist (admin / TSDB-delete endpoints are unreachable by construction)"

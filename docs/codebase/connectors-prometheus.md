@@ -48,8 +48,13 @@ Every dispatched request flows through `_api_get`, which calls
    path cannot climb out of the prefix. The check decodes the path until
    it stops changing (`connectors/_shared/path_segments.py`), so
    `%2e%2e`, `%252e%252e`, `..%5c` and `..;` are rejected too; Prometheus
-   decodes the path before it cleans it. The admin blocklist checks the
-   decoded path, so `%61dmin` is blocked like `admin`.
+   decodes the path before it cleans it. A decoded `?` or `#` ends a
+   segment, and a literal `#` is refused (the client drops a fragment, so
+   `/api/v1/..#x` would reach the server as `/api/v1/..`). The admin
+   blocklist checks the path as the server routes it (decoded, `//` and
+   `;` parameters dropped), so `%61dmin`, `//admin`, `%2fadmin`,
+   `%5cadmin`, `admin;x` and the bare `/api/v1/admin` are blocked like
+   `admin/`.
 
 The gate runs on the API-relative `logical_path` (the op's declared
 path), *before* the per-target mount prefix is applied — so the allowlist

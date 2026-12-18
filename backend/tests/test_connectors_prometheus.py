@@ -167,6 +167,22 @@ def test_ops_shape_is_read_only() -> None:
         # The admin blocklist checks the decoded path.
         ("GET", "/api/v1/%61dmin/tsdb/snapshot"),
         ("GET", "/api/v1/%2561dmin/tsdb/snapshot"),
+        # The client drops a fragment, so ``..#x`` reaches the server as ``..``.
+        ("GET", "/api/v1/..#x"),
+        ("GET", "/api/v1/%2e%2e#"),
+        ("GET", "/api/v1/query#x"),
+        ("GET", "/api/v1/query?query=up#x"),
+        # A decoded ``?`` or ``#`` ends the segment.
+        ("GET", "/api/v1/..%23/-/reload"),
+        ("GET", "/api/v1/..%3f/-/reload"),
+        # The server collapses ``//`` and ignores ``;`` parameters before routing.
+        ("GET", "/api/v1/admin"),
+        ("GET", "/api/v1/admin/"),
+        ("GET", "/api/v1//admin/tsdb/snapshot"),
+        ("GET", "/api/v1/%2fadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/%252fadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/%5cadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/admin;x/tsdb/snapshot"),
     ],
 )
 def test_gate_rejects(method: str, path: str) -> None:
@@ -181,6 +197,9 @@ def test_gate_rejects(method: str, path: str) -> None:
         "/api/v1/label/job.name/values",
         "/api/v1/query?query=up%2e%2e",
         "/api/v1/series?match[]=a/../b",
+        "/api/v1/query?query=a%23b",
+        "/api/v1/label/administrator/values",
+        "/api/v1/status/config",
     ],
 )
 def test_gate_allows_read_path(path: str) -> None:
@@ -188,10 +207,20 @@ def test_gate_allows_read_path(path: str) -> None:
 
 
 @respx.mock
-async def test_passthrough_rejects_encoded_traversal_with_no_upstream_call() -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/%2e%2e/-/reload",
+        "/api/v1/..#x",
+        "/api/v1/%2e%2e#",
+        "/api/v1//admin/tsdb/snapshot",
+        "/api/v1/admin",
+    ],
+)
+async def test_passthrough_rejects_encoded_traversal_with_no_upstream_call(path: str) -> None:
     connector = PrometheusConnector()
     with pytest.raises(PrometheusReadOnlyError):
-        await connector.raw_get(_operator(), _target(), {"path": "/api/v1/%2e%2e/-/reload"})
+        await connector.raw_get(_operator(), _target(), {"path": path})
     assert respx.calls.call_count == 0
     await connector.aclose()
 

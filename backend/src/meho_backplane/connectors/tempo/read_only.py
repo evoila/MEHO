@@ -89,6 +89,11 @@ def assert_tempo_read_only(method: str, path: str) -> None:
             "(only GET reaches the Tempo API)"
         )
 
+    if "#" in path:
+        # httpx drops a fragment before the request leaves, so
+        # ``/api/..#x`` reaches Tempo as ``/api/..`` -> ``/``.
+        raise TempoReadOnlyError(f"tempo connector rejects a '#' in the request path {path!r}")
+
     normalized = _normalize_path(path)
     if normalized != TEMPO_API_PREFIX and not normalized.startswith(f"{TEMPO_API_PREFIX}/"):
         raise TempoReadOnlyError(

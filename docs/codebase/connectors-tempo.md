@@ -40,7 +40,9 @@ Source: `backend/src/meho_backplane/connectors/tempo/`.
 - **`assert_tempo_read_only` / `TempoReadOnlyError`** (`read_only.py`) — the
   pure read-only gate (no I/O) and its violation type. Raised for a non-GET
   method, a path outside `/api`, or a path with a `.` or `..` segment, also
-  a percent-encoded one (`%2e%2e`, checked after decoding the path).
+  a percent-encoded one (`%2e%2e`, checked after decoding the path), or a
+  path with a `#` (the client drops a fragment, so `/api/..#x` would reach
+  Tempo as `/api/..`).
 - **`TempoTenantRequiredError`** (`connector.py`) — raised when a query returns
   `401` and no `tenant` was supplied (Tempo's multi-tenant "no org id" case),
   so the operator gets an actionable "pass a tenant" message rather than a bare

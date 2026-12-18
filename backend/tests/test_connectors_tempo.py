@@ -244,6 +244,14 @@ def test_every_op_is_safe_read_only_with_closed_schema() -> None:
         ("GET", "/api/./search"),
         # Encoded seven times: still changing after the decode limit.
         ("GET", "/api/%" + "25" * 6 + "2e%" + "25" * 6 + "2e/flush"),
+        # The client drops a fragment, so ``..#x`` reaches Tempo as ``..``.
+        ("GET", "/api/..#x"),
+        ("GET", "/api/%2e%2e#"),
+        ("GET", "/api/search#x"),
+        # A decoded ``?`` or ``#`` ends the segment.
+        ("GET", "/api/..%23/flush"),
+        ("GET", "/api/..%3f/flush"),
+        ("GET", "/api//..//flush"),
     ],
 )
 def test_read_only_gate_rejects_writes_and_off_surface(method: str, path: str) -> None:
@@ -263,6 +271,7 @@ def test_read_only_gate_rejects_writes_and_off_surface(method: str, path: str) -
         "/api/v2/search/tag/.service.name/values",
         "/api/v2/search/tag/resource.service.name/values",
         "/api/search?q=%2e%2e",
+        "/api/search?q=a%23b",
         "/api/traces/..abc",
         "/api/metrics/query_range",
         "/api/echo",
@@ -503,7 +512,16 @@ async def test_get_passthrough_rejects_off_surface_without_upstream_call(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["/api/../flush", "/api/%2e%2e/flush", "/api/%252E%252E/flush"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/../flush",
+        "/api/%2e%2e/flush",
+        "/api/%252E%252E/flush",
+        "/api/..#x",
+        "/api/%2e%2e#",
+    ],
+)
 async def test_get_passthrough_rejects_traversal_that_matches_the_schema(
     _stub_embedding: AsyncMock, session: AsyncSession, path: str
 ) -> None:
