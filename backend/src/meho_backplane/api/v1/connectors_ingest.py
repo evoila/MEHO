@@ -199,6 +199,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import status as http_status
 from fastapi.responses import JSONResponse, Response
 
+from meho_backplane.api.v1._errors import http_for, register_error
 from meho_backplane.api.v1.operations import connector_not_ingested_404
 from meho_backplane.api.v1.policy_classification import (
     CLASSIFICATION_PATCH_RESPONSES,
@@ -302,6 +303,11 @@ from meho_backplane.operations.ingest.exceptions import (
 from meho_backplane.operations.ingest.group_attributes import AttributesNotConfirmableError
 from meho_backplane.operations.ingest.list_connectors import (
     next_step_for_registered_connector,
+)
+from meho_backplane.operations.ingest.setup_file import (
+    InstallValueInTextError,
+    NoImportedOperationsError,
+    setup_file_name,
 )
 from meho_backplane.operations.ingest.source_replacement import (
     ConflictingReplacesError,
@@ -1488,27 +1494,128 @@ async def get_review_endpoint(
             operator.tenant_id,
             prefer=prefer,
         )
-    except AmbiguousConnectorScopeError as exc:
+    except (
+        AmbiguousConnectorScopeError,
+        LegacyTenantConnectorCopyError,
+        ConnectorNotFoundError,
+    ) as exc:
+        raise _review_read_error(connector_id, exc) from exc
+
+
+def _review_read_error(
+    connector_id: str,
+    exc: AmbiguousConnectorScopeError | LegacyTenantConnectorCopyError | ConnectorNotFoundError,
+) -> HTTPException:
+    """The HTTP error of a read that finds the connector like the review read."""
+    if isinstance(exc, AmbiguousConnectorScopeError):
         # The label resolves to both a tenant row and a built-in row;
         # 409 (not 404) with a structured candidate list so the operator
         # disambiguates rather than getting a silent global pick (#1801).
-        raise HTTPException(
+        return HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail=build_connector_scope_ambiguous_detail(exc),
-        ) from exc
-    except LegacyTenantConnectorCopyError as exc:
-        raise _legacy_tenant_copy_409(exc) from exc
-    except ConnectorNotFoundError as exc:
-        # #137: a registered-but-not-ingested built-in gets the structured
-        # ``connector_not_ingested`` 404 (mirroring /operations/groups); a
-        # genuinely-unknown / cross-tenant id keeps the plain-string 404.
-        structured = _not_ingested_404_if_registered(connector_id)
-        if structured is not None:
-            raise structured from exc
-        raise HTTPException(
-            status_code=http_status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
+        )
+    if isinstance(exc, LegacyTenantConnectorCopyError):
+        return _legacy_tenant_copy_409(exc)
+    # #137: a registered-but-not-ingested built-in gets the structured
+    # ``connector_not_ingested`` 404 (mirroring /operations/groups); a
+    # genuinely-unknown / cross-tenant id keeps the plain-string 404.
+    structured = _not_ingested_404_if_registered(connector_id)
+    if structured is not None:
+        return structured
+    return HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+#: The OpenAPI answer of the setup-file read: a JSON file, sent as a download.
+#: Its ``422`` is FastAPI's one validation shape, also for a refused text.
+_SETUP_FILE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "The setup file (JSON). See docs/codebase/connector-setup-file.md.",
+        "content": {"application/json": {"schema": {"type": "object"}}},
+    },
+}
+
+#: A refused text answers ``422`` in the validation list shape: ``type``
+#: ``setup_file_text_refused``, no ``loc``, and the sentence in ``msg``.
+register_error(
+    InstallValueInTextError,
+    status=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+    type_tag="setup_file_text_refused",
+    loc=(),
+)
+
+
+#: The role check of the operation detail read (``GET /api/v1/operations/{id}``),
+#: the read that shows the agent instructions of an operation.
+_AGENT_INSTRUCTIONS_CHECK = require_role(TenantRole.TENANT_ADMIN)
+
+
+def _may_read_agent_instructions(operator: Operator) -> bool:
+    """True when *operator* passes the role check of the operation detail read."""
+    try:
+        _AGENT_INSTRUCTIONS_CHECK(operator)
+    except HTTPException:
+        return False
+    return True
+
+
+@router.get(
+    "/{connector_id}/setup-file",
+    response_class=Response,
+    responses=_SETUP_FILE_RESPONSES,
+)
+async def get_setup_file_endpoint(
+    connector_id: str,
+    operator: Operator = _require_operator,
+    prefer: ConnectorScopePreference | None = _PREFER_QUERY,
+) -> Response:
+    """Return the setup file of the imported operations of *connector_id*.
+
+    The file holds what people added after the import: groups and their
+    texts, and per imported operation its group, texts, category, labels,
+    a stricter risk level or approval, its on/off state and its nine
+    attributes. It holds the SHA-256 of each API file, never the API file
+    or its address, and no tenant id, login id, target or secret. The same
+    stored state gives the same bytes. Typed operations are left out.
+
+    The agent instructions of the operations are in the file only for a
+    tenant Admin, as in the operation detail read. For an Operator the file
+    leaves them out and its ``left_out`` field says so.
+
+    The role and the way the connector is found are those of the review
+    read, with the same ``409`` and ``404`` answers. A connector without
+    imported operations answers ``404``. A text, a group key or an
+    operation path that holds an API file address, the tenant id, a login
+    id of one of the tenant's people or on the install rows of the
+    connector, the name, id or secret path of one of the tenant's targets,
+    or what looks like a credential answers ``422``. The answer is the
+    validation list shape with ``type`` ``setup_file_text_refused`` and a
+    ``msg`` that names the operation or group and the top-level field,
+    never the value.
+    """
+    service = ReviewService(operator)
+    try:
+        content = await service.get_setup_file(
+            connector_id,
+            operator.tenant_id,
+            prefer=prefer,
+            with_agent_instructions=_may_read_agent_instructions(operator),
+        )
+    except (
+        AmbiguousConnectorScopeError,
+        LegacyTenantConnectorCopyError,
+        ConnectorNotFoundError,
+    ) as exc:
+        raise _review_read_error(connector_id, exc) from exc
+    except NoImportedOperationsError as exc:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except InstallValueInTextError as exc:
+        raise http_for(exc) from exc
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{setup_file_name(connector_id)}"'},
+    )
 
 
 @router.patch(

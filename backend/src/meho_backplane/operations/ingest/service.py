@@ -1111,6 +1111,51 @@ class ReviewService:
                 connector_id, scope, session, reading_tenant_id=tenant_id
             )
 
+    async def get_setup_file(
+        self,
+        connector_id: str,
+        tenant_id: UUID | None,
+        *,
+        prefer: Literal["tenant", "builtin", "legacy"] | None = None,
+        with_agent_instructions: bool,
+    ) -> bytes:
+        """Return the setup file of the imported operations of *connector_id*.
+
+        The connector is found as in :meth:`get_review_payload`, with the
+        same errors. Every read runs in one database snapshot. With
+        *with_agent_instructions* ``False`` the agent instructions are left
+        out. Raises
+        :class:`~meho_backplane.operations.ingest.setup_file.NoImportedOperationsError`
+        when it has no imported operation, and
+        :class:`~meho_backplane.operations.ingest.setup_file.InstallValueInTextError`
+        when a text holds a value of the install or a credential. See
+        ``docs/codebase/connector-setup-file.md``.
+        """
+        from meho_backplane.operations.ingest.setup_file import (
+            begin_one_snapshot,
+            build_setup_file,
+            render_setup_file,
+        )
+
+        async with self._sessionmaker()() as session:
+            await begin_one_snapshot(session)
+            scope = await self._resolve_existing_scope(
+                connector_id,
+                tenant_id,
+                session,
+                prefer=prefer,
+                allow_legacy_tenant_copy=True,
+            )
+            content = await build_setup_file(
+                session,
+                connector_id=connector_id,
+                scope=scope,
+                reading_tenant_id=self._operator.tenant_id,
+                reading_sub=self._operator.sub,
+                with_agent_instructions=with_agent_instructions,
+            )
+        return render_setup_file(content)
+
     async def _render_payload(
         self,
         connector_id: str,

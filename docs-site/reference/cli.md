@@ -1468,6 +1468,18 @@ meho connector enable-reads <connector_id> [flags]
 - `--confirm` — accepted and not used
 - `--json` — emit machine-readable JSON to stderr instead of the human text
 
+### `meho connector export`
+
+Write the setup file of an imported connector
+
+```
+meho connector export <connector_id> [flags]
+```
+
+- `--backplane` — backplane URL to query (defaults to the URL recorded by the most recent `meho login`)
+- `--output`, `-o` — write the setup file to this file instead of stdout
+- `--prefer` — which connector to use when the id matches both a built-in connector and one in your tenant: tenant, builtin, or legacy (your tenant's old copy stored under a former product name; the copy delete removes first) (default: stop with an error that asks you to pick one)
+
 ### `meho connector groups`
 
 List the groups with imported operations and which ones still wait

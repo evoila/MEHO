@@ -2007,6 +2007,14 @@ the operation.
   row, in a group or not), and the line comes back. So does an import
   that turns such an operation into a delete against a stored "does not
   delete" (see "An operation that becomes a delete" below).
+- **Take the setup to another MEHO.** `GET /api/v1/connectors/{connector_id}/setup-file`,
+  or the CLI verb `meho connector export <connector_id> [-o file]` writes the
+  setup file of the connector: the groups and their texts, and per
+  imported operation its texts, category, labels, a stricter level or
+  approval, its on/off state and its nine attributes, with the checksum
+  of the API file. Role Operator, like the review read; the agent
+  instructions are in the file only for a tenant Admin. The format and
+  what is never in the file: `docs/codebase/connector-setup-file.md`.
 
 **A pack's declared attributes (`attributes_overlay`).** A catalog row can
 declare `attributes_overlay`: a list of entries, each with the exact

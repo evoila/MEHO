@@ -5796,6 +5796,76 @@
         "x-maturity": "experimental"
       }
     },
+    "/api/v1/connectors/{connector_id}/setup-file": {
+      "get": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "Get Setup File Endpoint",
+        "description": "Return the setup file of the imported operations of *connector_id*.\n\nThe file holds what people added after the import: groups and their\ntexts, and per imported operation its group, texts, category, labels,\na stricter risk level or approval, its on/off state and its nine\nattributes. It holds the SHA-256 of each API file, never the API file\nor its address, and no tenant id, login id, target or secret. The same\nstored state gives the same bytes. Typed operations are left out.\n\nThe agent instructions of the operations are in the file only for a\ntenant Admin, as in the operation detail read. For an Operator the file\nleaves them out and its ``left_out`` field says so.\n\nThe role and the way the connector is found are those of the review\nread, with the same ``409`` and ``404`` answers. A connector without\nimported operations answers ``404``. A text, a group key or an\noperation path that holds an API file address, the tenant id, a login\nid of one of the tenant's people or on the install rows of the\nconnector, the name, id or secret path of one of the tenant's targets,\nor what looks like a credential answers ``422``. The answer is the\nvalidation list shape with ``type`` ``setup_file_text_refused`` and a\n``msg`` that names the operation or group and the top-level field,\nnever the value.",
+        "operationId": "get_setup_file_endpoint_api_v1_connectors__connector_id__setup_file_get",
+        "parameters": [
+          {
+            "name": "connector_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Connector Id"
+            }
+          },
+          {
+            "name": "prefer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "tenant",
+                "builtin",
+                "legacy"
+              ],
+              "type": "string",
+              "nullable": true,
+              "description": "Disambiguate a connector_id that resolves to BOTH a tenant-curated row and a built-in (tenant_id IS NULL) row. 'tenant' targets the operator's tenant row; 'builtin' the built-in scope (tenant_admin only); 'legacy' the tenant's old copy stored under a former product name (the copy a delete removes first). Omit for the default fail-loud 409 connector_scope_ambiguous response.",
+              "title": "Prefer"
+            },
+            "description": "Disambiguate a connector_id that resolves to BOTH a tenant-curated row and a built-in (tenant_id IS NULL) row. 'tenant' targets the operator's tenant row; 'builtin' the built-in scope (tenant_admin only); 'legacy' the tenant's old copy stored under a former product name (the copy a delete removes first). Omit for the default fail-loud 409 connector_scope_ambiguous response."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The setup file (JSON). See docs/codebase/connector-setup-file.md.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/connectors/{connector_id}/groups/{group_key}": {
       "patch": {
         "tags": [

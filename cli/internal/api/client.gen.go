@@ -1178,6 +1178,13 @@ const (
 	GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParamsPreferTenant  GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParamsPrefer = "tenant"
 )
 
+// Defines values for GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPrefer.
+const (
+	GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPreferBuiltin GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPrefer = "builtin"
+	GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPreferLegacy  GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPrefer = "legacy"
+	GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPreferTenant  GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPrefer = "tenant"
+)
+
 // Defines values for ListKbApiV1KbGetParamsOrder.
 const (
 	ListKbApiV1KbGetParamsOrderNewest ListKbApiV1KbGetParamsOrder = "newest"
@@ -14579,6 +14586,16 @@ type GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParams struct {
 // GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParamsPrefer defines parameters for GetReviewEndpointApiV1ConnectorsConnectorIdReviewGet.
 type GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParamsPrefer string
 
+// GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParams defines parameters for GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGet.
+type GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParams struct {
+	// Prefer Disambiguate a connector_id that resolves to BOTH a tenant-curated row and a built-in (tenant_id IS NULL) row. 'tenant' targets the operator's tenant row; 'builtin' the built-in scope (tenant_admin only); 'legacy' the tenant's old copy stored under a former product name (the copy a delete removes first). Omit for the default fail-loud 409 connector_scope_ambiguous response.
+	Prefer        *GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPrefer `form:"prefer,omitempty" json:"prefer,omitempty"`
+	Authorization *string                                                                 `json:"authorization,omitempty"`
+}
+
+// GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPrefer defines parameters for GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGet.
+type GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParamsPrefer string
+
 // ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetParams defines parameters for ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGet.
 type ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetParams struct {
 	// TenantId Act on this tenant instead of your own. Needs platform_admin when it is not your tenant.
@@ -19268,6 +19285,9 @@ type ClientInterface interface {
 	// GetReviewEndpointApiV1ConnectorsConnectorIdReviewGet request
 	GetReviewEndpointApiV1ConnectorsConnectorIdReviewGet(ctx context.Context, connectorId string, params *GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGet request
+	GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGet(ctx context.Context, connectorId string, params *GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGet request
 	ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGet(ctx context.Context, connectorId string, params *ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -22338,6 +22358,18 @@ func (c *Client) EditOpEndpointApiV1ConnectorsConnectorIdOperationsOpIdPatch(ctx
 
 func (c *Client) GetReviewEndpointApiV1ConnectorsConnectorIdReviewGet(ctx context.Context, connectorId string, params *GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetReviewEndpointApiV1ConnectorsConnectorIdReviewGetRequest(c.Server, connectorId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGet(ctx context.Context, connectorId string, params *GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetRequest(c.Server, connectorId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -35515,6 +35547,77 @@ func NewGetReviewEndpointApiV1ConnectorsConnectorIdReviewGetRequest(server strin
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/connectors/%s/review", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Prefer != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "prefer", runtime.ParamLocationQuery, *params.Prefer); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.Authorization != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "authorization", runtime.ParamLocationHeader, *params.Authorization)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("authorization", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetRequest generates requests for GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGet
+func NewGetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetRequest(server string, connectorId string, params *GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "connector_id", runtime.ParamLocationPath, connectorId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/connectors/%s/setup-file", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -59339,6 +59442,9 @@ type ClientWithResponsesInterface interface {
 	// GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetWithResponse request
 	GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetWithResponse(ctx context.Context, connectorId string, params *GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParams, reqEditors ...RequestEditorFn) (*GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetResponse, error)
 
+	// GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetWithResponse request
+	GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetWithResponse(ctx context.Context, connectorId string, params *GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParams, reqEditors ...RequestEditorFn) (*GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse, error)
+
 	// ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetWithResponse request
 	ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetWithResponse(ctx context.Context, connectorId string, params *ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetParams, reqEditors ...RequestEditorFn) (*ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetResponse, error)
 
@@ -63013,6 +63119,29 @@ func (r GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetResponse) Status() s
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *map[string]interface{}
+	JSON422      *HTTPValidationError
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -73442,6 +73571,15 @@ func (c *ClientWithResponses) GetReviewEndpointApiV1ConnectorsConnectorIdReviewG
 	return ParseGetReviewEndpointApiV1ConnectorsConnectorIdReviewGetResponse(rsp)
 }
 
+// GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetWithResponse request returning *GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse
+func (c *ClientWithResponses) GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetWithResponse(ctx context.Context, connectorId string, params *GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetParams, reqEditors ...RequestEditorFn) (*GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse, error) {
+	rsp, err := c.GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGet(ctx, connectorId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse(rsp)
+}
+
 // ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetWithResponse request returning *ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetResponse
 func (c *ClientWithResponses) ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetWithResponse(ctx context.Context, connectorId string, params *ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetParams, reqEditors ...RequestEditorFn) (*ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGetResponse, error) {
 	rsp, err := c.ListTenantSettingsEndpointApiV1ConnectorsConnectorIdTenantSettingsGet(ctx, connectorId, params, reqEditors...)
@@ -81612,6 +81750,39 @@ func ParseGetReviewEndpointApiV1ConnectorsConnectorIdReviewGetResponse(rsp *http
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ConnectorReviewPayload
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest HTTPValidationError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse parses an HTTP response from a GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetWithResponse call
+func ParseGetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse(rsp *http.Response) (*GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSetupFileEndpointApiV1ConnectorsConnectorIdSetupFileGetResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest map[string]interface{}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
