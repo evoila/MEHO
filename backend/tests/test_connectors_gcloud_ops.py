@@ -47,6 +47,14 @@ from meho_backplane.connectors.gcloud import GcloudConnector
 from meho_backplane.connectors.gcloud.ops import GCLOUD_OPS, GcloudOp
 from meho_backplane.connectors.gcloud.session import GcloudTargetLike
 from meho_backplane.connectors.schemas import AuthModel
+from tests._gcloud_impersonation import allow_every_service_account
+
+
+@pytest.fixture(autouse=True)
+def _allow_every_service_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are not about the tenant check; see the helper."""
+    allow_every_service_account(monkeypatch)
+
 
 # Operator threaded to typed-op handlers. The mock credentials loaders ignore
 # it; it satisfies the dispatcher's ``(operator, target, params)`` handler

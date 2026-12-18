@@ -332,6 +332,9 @@ on a sandbox project follows in a separate Task.
 ## What a target needs
 
 Extra settings: `gcp_project` and `gcp_impersonate_sa`, both required. No secret is stored (`credential_ways` is empty): the login is the server's own Google identity plus the impersonated service account, and a secret with key file fields is refused. Test read: `gcloud.about`.
+
+The service account must also be listed for the target's tenant in the
+server setting `GCLOUD_IMPERSONATION_BY_TENANT` (see "Tenant check" below).
 See [connector-target-form.md](connector-target-form.md).
 
 ## Control flow
@@ -367,7 +370,18 @@ gate lives there, not only in `auth_headers()`.
    Vault `secret_ref` payload via the injectable `credentials_loader` (under
    the operator's identity), checks for SA key field names; any present →
    `ValueError` naming the target + fields. No token is built.
-3. **Token resolution** — `_ensure_token(target, operator)` continues:
+3. **Tenant check** — `_ensure_token` then calls
+   `allowed_impersonate_sa(target)` (in `session.py`), also before the
+   cache fast path. All tenants share the pod's own Google identity, and a
+   tenant sets `gcp_impersonate_sa` on its own target. So the account must
+   be listed for `target.tenant_id` in `GCLOUD_IMPERSONATION_BY_TENANT`
+   (comma-separated `<tenant-uuid>=<sa-email>` pairs; a tenant may have
+   several; compared in lower case). Anything else raises
+   `GcloudImpersonationNotAllowedError` (a `ValueError`), and no token is
+   built. An empty setting refuses every gcloud call. A bad entry stops
+   MEHO from starting. `_fetch_token_sync` builds the credentials from the
+   same checked account.
+4. **Token resolution** — `_ensure_token(target, operator)` continues:
    - Fast path: cached token + `creds.valid` → return cached.
    - Slow path (under per-target lock): calls `_fetch_token(target)` which:
      - Runs `_fetch_token_sync(target)` in a thread pool executor.
@@ -375,7 +389,7 @@ gate lives there, not only in `auth_headers()`.
        credentials, wraps with `impersonated_credentials.Credentials`,
        calls `creds.refresh(Request())`, returns `(token, creds)`.
      - Stores token + creds in `_token_cache` / `_creds_cache`.
-4. `auth_headers()` returns `{"Authorization": "Bearer <token>"}`; operations
+5. `auth_headers()` returns `{"Authorization": "Bearer <token>"}`; operations
    build the header inline from the same token.
 
 **Operator threading.** Typed-op handlers have signature
@@ -398,6 +412,20 @@ GCP REST APIs return HTTP 401 when a bearer token has expired.
 - On 401: calls `refresh_token(target)` (acquires per-target lock, calls
   `creds.refresh()` in executor, updates cache) and retries once.
 - Any subsequent non-2xx → `httpx.HTTPStatusError`.
+
+### Bounded answers and paging
+
+Every GET in `_get_json_abs` reads the answer with the shared byte cap
+(`_read_capped_json_response`, `MEHO_CONNECTOR_MAX_RESPONSE_BYTES`, 100 MiB
+by default). Changes go through `HttpConnector._send_traced`, which uses the
+same capped read. An answer over the cap raises `ResponseTooLargeError`;
+`probe()` and `fingerprint()` show it as not reachable.
+
+Every list loop reads its pages through `paging.all_pages`. It follows
+`nextPageToken` to the end, for at most `MAX_PAGES` (100) pages. More
+pages, or a page token that repeats or is not text, raise
+`GcloudListIncompleteError`, so the caller never gets a part of a list
+that looks complete.
 
 ### fingerprint()
 

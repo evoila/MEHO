@@ -1883,14 +1883,17 @@ class HttpConnector(Connector):
         was sent, with its own method: each followed redirect and the last
         answer. Call it only for the operation's own request, never for a
         login, so login traffic stays out of the trace. The answer is
-        returned as it is; the caller checks its status.
+        returned as it is; the caller checks its status. The body is read
+        with the same byte cap as :meth:`_request_json`, so an answer over
+        the cap raises :exc:`ResponseTooLargeError`.
         """
         body = json if json is not None else data
         with flight_recorder_capture.request_body_values(body, path):
             _fr_start = flight_recorder_capture.span_start()
             trace_hops = _operation_request.set(True)
             try:
-                resp = await client.request(
+                resp = await _read_capped_json_response(
+                    client,
                     method,
                     path,
                     json=json,

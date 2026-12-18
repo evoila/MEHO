@@ -102,12 +102,19 @@ from meho_backplane.connectors._shared.cache_key import target_cache_key
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.log_host import host_for_log
 from meho_backplane.connectors._shared.system_operator import synthesise_system_operator
-from meho_backplane.connectors.adapters.http import HttpConnector, last_send_of_a_change
+from meho_backplane.connectors.adapters.http import (
+    HttpConnector,
+    ResponseTooLargeError,
+    _read_capped_json_response,
+    last_send_of_a_change,
+)
 from meho_backplane.connectors.gcloud.backup_bucket import BackupBucketOps
+from meho_backplane.connectors.gcloud.paging import all_pages
 from meho_backplane.connectors.gcloud.session import (
     GcloudCredentialsLoader,
     GcloudTargetLike,
     _contains_sa_key_fields,
+    allowed_impersonate_sa,
     gcp_impersonate_sa,
     gcp_project,
     load_credentials_from_vault,
@@ -483,6 +490,9 @@ class GcloudConnector(
         operator's identity.
         """
         await self._gate_sa_key_refusal(target, operator)
+        # The tenant check runs before the cache too, so a token cached
+        # earlier is not used once the account is no longer allowed.
+        allowed_impersonate_sa(target)
 
         cache_key = target_cache_key(target)
         # Fast path: cached and valid
@@ -541,7 +551,7 @@ class GcloudConnector(
 
         creds = google.auth.impersonated_credentials.Credentials(  # type: ignore[no-untyped-call]
             source_credentials=source_credentials,
-            target_principal=gcp_impersonate_sa(target),
+            target_principal=allowed_impersonate_sa(target),
             target_scopes=[_GCP_CLOUD_PLATFORM_SCOPE],
             lifetime=_IMPERSONATION_LIFETIME,
         )
@@ -608,18 +618,31 @@ class GcloudConnector(
 
         On a 401 response, the token is refreshed once and the request
         retried. Any subsequent non-2xx raises ``httpx.HTTPStatusError``.
+
+        The answer is read with the shared byte cap
+        (:func:`~meho_backplane.connectors.adapters.http._read_capped_json_response`):
+        a body over the cap raises
+        :exc:`~meho_backplane.connectors.adapters.http.ResponseTooLargeError`
+        before it is kept in memory.
         """
         token = await self._ensure_token(target, operator)
         client = await self._http_client(target)
-        headers = {"Authorization": f"Bearer {token}"}
 
-        resp = await client.get(abs_url, params=params, headers=headers)
+        async def _get(bearer: str) -> httpx.Response:
+            return await _read_capped_json_response(
+                client,
+                "GET",
+                abs_url,
+                params=params,
+                headers={"Authorization": f"Bearer {bearer}"},
+            )
+
+        resp = await _get(token)
 
         if resp.status_code == 401:
             _log.info("gcloud_401_token_refresh", target=target.name, url=host_for_log(abs_url))
             new_token = await self.refresh_token(target)
-            headers = {"Authorization": f"Bearer {new_token}"}
-            resp = await client.get(abs_url, params=params, headers=headers)
+            resp = await _get(new_token)
 
         resp.raise_for_status()
         return resp.json()  # type: ignore[no-any-return]
@@ -667,7 +690,7 @@ class GcloudConnector(
         url = f"{_CRM_API_BASE}/v1/projects/{gcp_project(target)}"
         try:
             payload = await self._get_json_abs(target, url, operator=eff_operator)
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, ResponseTooLargeError) as exc:
             return unreachable_fingerprint(
                 exc,
                 vendor="google",
@@ -725,7 +748,7 @@ class GcloudConnector(
         url = f"{_CRM_API_BASE}/v1/projects/{gcp_project(target)}"
         try:
             payload = await self._get_json_abs(target, url, operator=synthesise_system_operator())
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, ResponseTooLargeError) as exc:
             return ProbeResult(
                 ok=False,
                 reason=f"{type(exc).__name__}: {exc}",
@@ -1013,14 +1036,9 @@ class GcloudConnector(
 
         base_url = f"https://serviceusage.googleapis.com/v1/projects/{gcp_project(target)}/services"
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
-
-        while True:
-            if page_token:
-                query_params["pageToken"] = page_token
-            payload = await self._get_json_abs(
-                target, base_url, operator=operator, params=query_params
-            )
+        async for payload in all_pages(
+            self, target, base_url, operator=operator, params=query_params
+        ):
             for svc in payload.get("services") or []:
                 config = svc.get("config") or {}
                 rows.append(
@@ -1030,9 +1048,6 @@ class GcloudConnector(
                         "state": svc.get("state", ""),
                     }
                 )
-            page_token = payload.get("nextPageToken")
-            if not page_token:
-                break
 
         return {"rows": rows, "total": len(rows)}
 
@@ -1050,15 +1065,7 @@ class GcloudConnector(
         del params
         base_url = f"https://iam.googleapis.com/v1/projects/{gcp_project(target)}/serviceAccounts"
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
-
-        while True:
-            query_params: dict[str, Any] = {}
-            if page_token:
-                query_params["pageToken"] = page_token
-            payload = await self._get_json_abs(
-                target, base_url, operator=operator, params=query_params or None
-            )
+        async for payload in all_pages(self, target, base_url, operator=operator):
             for sa in payload.get("accounts") or []:
                 rows.append(
                     {
@@ -1069,9 +1076,6 @@ class GcloudConnector(
                         "disabled": bool(sa.get("disabled", False)),
                     }
                 )
-            page_token = payload.get("nextPageToken")
-            if not page_token:
-                break
 
         return {"rows": rows, "total": len(rows)}
 
@@ -1157,44 +1161,25 @@ class GcloudConnector(
                 params, "zone", LOCATION_PATTERN, "a zone name such as 'europe-west3-a'"
             )
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
 
         if zone:
             base_url = (
                 f"https://compute.googleapis.com/compute/v1/projects/"
                 f"{gcp_project(target)}/zones/{zone}/instances"
             )
-            while True:
-                query_params: dict[str, Any] = {}
-                if page_token:
-                    query_params["pageToken"] = page_token
-                payload = await self._get_json_abs(
-                    target, base_url, operator=operator, params=query_params or None
-                )
+            async for payload in all_pages(self, target, base_url, operator=operator):
                 for inst in payload.get("items") or []:
                     rows.append(_instance_row(inst, zone=zone))
-                page_token = payload.get("nextPageToken")
-                if not page_token:
-                    break
         else:
             base_url = (
                 f"https://compute.googleapis.com/compute/v1/projects/"
                 f"{gcp_project(target)}/aggregated/instances"
             )
-            while True:
-                query_params = {}
-                if page_token:
-                    query_params["pageToken"] = page_token
-                payload = await self._get_json_abs(
-                    target, base_url, operator=operator, params=query_params or None
-                )
+            async for payload in all_pages(self, target, base_url, operator=operator):
                 for zone_key, zone_data in (payload.get("items") or {}).items():
                     zone_name = zone_key.removeprefix("zones/")
                     for inst in zone_data.get("instances") or []:
                         rows.append(_instance_row(inst, zone=zone_name))
-                page_token = payload.get("nextPageToken")
-                if not page_token:
-                    break
 
         return {"rows": rows, "total": len(rows)}
 
@@ -1215,15 +1200,7 @@ class GcloudConnector(
             f"{gcp_project(target)}/global/networks"
         )
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
-
-        while True:
-            query_params: dict[str, Any] = {}
-            if page_token:
-                query_params["pageToken"] = page_token
-            payload = await self._get_json_abs(
-                target, base_url, operator=operator, params=query_params or None
-            )
+        async for payload in all_pages(self, target, base_url, operator=operator):
             for net in payload.get("items") or []:
                 routing_config = net.get("routingConfig") or {}
                 rows.append(
@@ -1235,9 +1212,6 @@ class GcloudConnector(
                         "creation_timestamp": net.get("creationTimestamp"),
                     }
                 )
-            page_token = payload.get("nextPageToken")
-            if not page_token:
-                break
 
         return {"rows": rows, "total": len(rows)}
 
@@ -1263,44 +1237,25 @@ class GcloudConnector(
                 params, "region", LOCATION_PATTERN, "a region name such as 'europe-west3'"
             )
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
 
         if region:
             base_url = (
                 f"https://compute.googleapis.com/compute/v1/projects/"
                 f"{gcp_project(target)}/regions/{region}/subnetworks"
             )
-            while True:
-                query_params: dict[str, Any] = {}
-                if page_token:
-                    query_params["pageToken"] = page_token
-                payload = await self._get_json_abs(
-                    target, base_url, operator=operator, params=query_params or None
-                )
+            async for payload in all_pages(self, target, base_url, operator=operator):
                 for sn in payload.get("items") or []:
                     rows.append(_subnet_row(sn, region=region))
-                page_token = payload.get("nextPageToken")
-                if not page_token:
-                    break
         else:
             base_url = (
                 f"https://compute.googleapis.com/compute/v1/projects/"
                 f"{gcp_project(target)}/aggregated/subnetworks"
             )
-            while True:
-                query_params = {}
-                if page_token:
-                    query_params["pageToken"] = page_token
-                payload = await self._get_json_abs(
-                    target, base_url, operator=operator, params=query_params or None
-                )
+            async for payload in all_pages(self, target, base_url, operator=operator):
                 for region_key, region_data in (payload.get("items") or {}).items():
                     region_name = region_key.removeprefix("regions/")
                     for sn in region_data.get("subnetworks") or []:
                         rows.append(_subnet_row(sn, region=region_name))
-                page_token = payload.get("nextPageToken")
-                if not page_token:
-                    break
 
         return {"rows": rows, "total": len(rows)}
 

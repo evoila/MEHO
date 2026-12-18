@@ -713,6 +713,8 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("MEHO_NETDIAG_PROBE_ALLOWLIST", NET_PROBE_ALLOWLIST)
+    gcloud_sa = TARGET_SETTINGS["gcloud-rest"]["extras"]["gcp_impersonate_sa"]
+    monkeypatch.setenv("GCLOUD_IMPERSONATION_BY_TENANT", f"{_TENANT_ID}={gcloud_sa}")
     # The Google login runs google-auth over ``requests``, not ``httpx``.
     monkeypatch.setattr(GcloudConnector, "_fetch_token_sync", _fake_google_login)
     monkeypatch.setitem(credential_backend.CREDENTIAL_BACKEND_REGISTRY, "fake", _FakeSecretStore())

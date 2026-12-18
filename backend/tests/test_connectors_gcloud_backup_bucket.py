@@ -38,6 +38,7 @@ from meho_backplane.connectors.gcloud import GcloudConnector
 from meho_backplane.connectors.gcloud.ops import GCLOUD_OPS
 from meho_backplane.connectors.gcloud.workload_identity import GcloudPolicyChangedError
 from meho_backplane.operations._validate import validate_params
+from tests._gcloud_impersonation import allow_every_service_account
 from tests.test_connectors_gcloud_workload_identity import (
     _IAM,
     _OPERATOR,
@@ -46,6 +47,13 @@ from tests.test_connectors_gcloud_workload_identity import (
     connector,
     no_wait,
 )
+
+
+@pytest.fixture(autouse=True)
+def _allow_every_service_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are not about the tenant check; see the helper."""
+    allow_every_service_account(monkeypatch)
+
 
 __all__ = ["connector", "no_wait"]
 
