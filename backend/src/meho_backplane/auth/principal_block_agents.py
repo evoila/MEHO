@@ -9,6 +9,11 @@ own tenant, or every tenant for a platform admin; a revoked agent counts),
 else MEHO refuses it (:class:`UnknownLoginError`). The text is compared
 as it is: no trim and no change of letter case. Every other text is a
 login id, and MEHO never compares it with a client id.
+
+On a hosted run that a person starts, the run acts as the person and the
+agent is the bound actor (:func:`~meho_backplane.auth.delegation.resolve_actor_sub`).
+:func:`acting_agent_name` gives that agent name too, so a block of the
+agent stops the run and its calls.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from sqlalchemy import ColumnElement, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped
 
+from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.operator import Operator, is_human_principal
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AgentPrincipal
@@ -27,6 +33,7 @@ from meho_backplane.db.models import AgentPrincipal
 __all__ = [
     "AGENT_NAME_PREFIX",
     "UnknownLoginError",
+    "acting_agent_name",
     "agent_name_of_token",
     "agents_in_reach",
     "is_agent_name",
@@ -57,6 +64,20 @@ def agent_name_of_token(operator: Operator) -> str | None:
     if is_human_principal(operator) or not is_agent_name(operator.client_id):
         return None
     return operator.client_id
+
+
+def acting_agent_name(operator: Operator) -> str | None:
+    """The agent name a block check of *operator* compares, or ``None``.
+
+    The agent name of the token (:func:`agent_name_of_token`). For a person,
+    the hosted agent that acts for them in this run: the bound actor, when
+    it has the form ``agent:<name>``.
+    """
+    own = agent_name_of_token(operator)
+    if own is not None:
+        return own
+    actor = resolve_actor_sub()
+    return actor if is_agent_name(actor) else None
 
 
 def stored_sentence(sub: str) -> str:
