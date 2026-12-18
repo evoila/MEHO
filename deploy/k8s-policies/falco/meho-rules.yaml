@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Falco rules for MEHO containers: alerts when something happens in a
+# MEHO container that MEHO itself never does.
+#
+#   * a shell starts (MEHO runs Python only, never a shell);
+#   * a program reads a secret file: a password or SSH key file, or, for
+#     any program other than MEHO's own Python, a mounted token;
+#   * MEHO opens a connection to an address outside the allowed networks.
+#
+# The rules only alert; they block nothing. A MEHO container is a
+# container of the image ghcr.io/evoila/meho, so the rules hold for the
+# backplane, its database migration and its setup jobs, in any namespace.
+# The file needs nothing from Falco's default rules. See ../README.md.
+
+- list: meho_images
+  items: [ghcr.io/evoila/meho]
+
+- macro: meho_container
+  condition: (container.image.repository in (meho_images))
+
+# MEHO's own programs: Python from the base image and the programs of its
+# virtual environment (uvicorn). Prefixes, so a new Python version still
+# counts.
+- macro: meho_app_process
+  condition: >
+    (proc.exepath startswith /usr/local/bin/python3 or
+     proc.exepath startswith /app/.venv/bin/)
+
+- list: meho_shell_names
+  items: [sh, bash, dash, ash, zsh, ksh, mksh, csh, tcsh, fish, busybox]
+
+- rule: Shell started in a MEHO container
+  desc: >
+    A shell started in a MEHO container. MEHO runs Python only and never
+    starts a shell, so this is a person or a program running commands in
+    the container, for example with kubectl exec or after a break-in.
+  condition: >
+    evt.type in (execve, execveat)
+    and meho_container
+    and proc.name in (meho_shell_names)
+  output: >
+    Shell started in a MEHO container (shell=%proc.name command=%proc.cmdline
+    parent=%proc.pname user_uid=%user.uid pod=%k8s.pod.name
+    namespace=%k8s.ns.name image=%container.image.repository
+    container_id=%container.id)
+  priority: WARNING
+  tags: [meho, container, shell, mitre_execution, T1059]
+
+# Password and SSH key files. MEHO never reads them.
+- macro: meho_os_secret_file
+  condition: >
+    (fd.name in (/etc/shadow, /etc/gshadow, /etc/sudoers) or
+     fd.name startswith /etc/sudoers.d/ or
+     fd.name contains /.ssh/)
+
+# Mounted tokens: the Kubernetes service account token and MEHO's own
+# token files. MEHO's Python reads some of them; nothing else should.
+# /var/run is a link to /run in the image, so both forms are listed.
+- macro: meho_token_file
+  condition: >
+    (fd.name startswith /var/run/secrets/ or
+     fd.name startswith /run/secrets/ or
+     fd.name startswith /var/run/meho/ or
+     fd.name startswith /run/meho/)
+
+- rule: Secret file read in a MEHO container
+  desc: >
+    A program in a MEHO container opened a password or SSH key file, or a
+    program other than MEHO's own Python opened a mounted token. Someone
+    may be trying to steal credentials from the container.
+  condition: >
+    evt.type in (open, openat, openat2)
+    and evt.is_open_read = true
+    and fd.typechar = 'f'
+    and fd.num >= 0
+    and meho_container
+    and (meho_os_secret_file or (meho_token_file and not meho_app_process))
+  output: >
+    Secret file read in a MEHO container (file=%fd.name process=%proc.name
+    exe=%proc.exepath command=%proc.cmdline parent=%proc.pname
+    user_uid=%user.uid pod=%k8s.pod.name namespace=%k8s.ns.name
+    image=%container.image.repository container_id=%container.id)
+  priority: WARNING
+  tags: [meho, container, filesystem, mitre_credential_access, T1552]
+
+# The networks MEHO may connect to. The default is the private networks,
+# where the systems MEHO operates usually are. Add the public addresses
+# MEHO must reach (for example the APIs of a public cloud you connect).
+# Override the list in your own rules file with `override: items: append`.
+- list: meho_allowed_egress_networks
+  items:
+    - "127.0.0.0/8"
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+    - "100.64.0.0/10"
+    - "::1/128"
+    - "fc00::/7"
+
+- rule: Unexpected outbound connection from a MEHO container
+  desc: >
+    A MEHO container connected to an address outside
+    meho_allowed_egress_networks. It may be data sent out of the cluster,
+    or a target that is missing from the list.
+  condition: >
+    evt.type = connect
+    and (fd.typechar = 4 or fd.typechar = 6)
+    and (evt.rawres >= 0 or evt.res = EINPROGRESS)
+    and meho_container
+    and not fd.snet in (meho_allowed_egress_networks)
+  output: >
+    Unexpected outbound connection from a MEHO container
+    (connection=%fd.name server_ip=%fd.sip server_port=%fd.sport
+    protocol=%fd.l4proto process=%proc.name command=%proc.cmdline
+    pod=%k8s.pod.name namespace=%k8s.ns.name
+    image=%container.image.repository container_id=%container.id)
+  priority: NOTICE
+  tags: [meho, container, network, mitre_exfiltration, T1041]

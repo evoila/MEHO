@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Sigstore Policy Controller policy: a pod may start the MEHO image only
+# when a MEHO release signed it.
+#
+# The same check as ../kyverno/verify-meho-image.yaml, for clusters that
+# run the Sigstore Policy Controller instead of Kyverno. Use one of the
+# two, not both.
+#
+# The release workflow signs with cosign 3, which stores signatures in the
+# new Sigstore bundle format. Policy Controller v0.15 cannot read an image
+# signature in that format yet, but it can read an attestation in it. So
+# this policy checks the SBOM attestation that the same workflow step
+# signs for the same image digest, with the same certificate:
+#   * the issuer  https://token.actions.githubusercontent.com
+#   * the signer  https://github.com/evoila/meho/.github/workflows/image.yml@refs/tags/<tag>
+# These are the same values the security sheet of each release gives for
+# `cosign verify` and `cosign verify-attestation`
+# (.github/workflows/security-sheet.yml). A build of the main branch is
+# signed as refs/heads/main, so this policy turns it away.
+#
+# The Policy Controller checks only namespaces that have the label
+#   policy.sigstore.dev/include=true
+# Keep its no-match-policy setting at deny (the default).
+# See ../README.md before you apply it.
+
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: meho-verify-image-signature
+spec:
+  mode: enforce
+  # The patterns are case-sensitive and see the port, so the image written
+  # with port 443 is listed too. Other spellings (capital letters) match no
+  # policy and are refused while no-match-policy stays at deny.
+  images:
+    - glob: "ghcr.io/evoila/meho:*"
+    - glob: "ghcr.io/evoila/meho@*"
+    - glob: "ghcr.io:443/evoila/meho:*"
+    - glob: "ghcr.io:443/evoila/meho@*"
+  authorities:
+    - name: meho-release-workflow
+      signatureFormat: bundle
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subjectRegExp: ^https://github\.com/evoila/meho/\.github/workflows/image\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$
+      attestations:
+        - name: sbom
+          predicateType: https://spdx.dev/Document
