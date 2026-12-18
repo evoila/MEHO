@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-powershell-script-from-params
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options:
+      # Only string building carries a value into the script. A helper
+      # that builds the script (and quotes it) is trusted.
+      taint_assume_safe_functions: true
+      taint_assume_safe_indexes: true
+    message: >-
+      A value from the operation's params goes into a PowerShell script
+      without quoting. A value with a quote, $(...) or ; then runs its own
+      PowerShell on the host. Wrap each value in ps_single_quote(...), or
+      turn it into a number with int(...). A secret goes on stdin, never in
+      the script.
+    metadata:
+      category: security
+      cwe: "CWE-94: Improper Control of Generation of Code"
+    paths:
+      include:
+        - "/backend/src/**"
+    pattern-sources:
+      - pattern-either:
+          - pattern: params
+          - pattern: params.get(...)
+          - pattern: params.pop(...)
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: ps_single_quote(...)
+          - pattern: int(...)
+          - pattern: float(...)
+          - pattern: len(...)
+      # A value checked against a fixed list, or checked to be an int, before
+      # use. The check must raise when the value is not allowed.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if $X not in $ALLOWED:
+                      raise $ERR
+                  ...
+              - pattern-inside: |
+                  if <... not isinstance($X, int) ...>:
+                      raise $ERR
+                  ...
+          - pattern: $X
+    pattern-propagators:
+      - pattern: $TO = $TEMPLATE.format(..., $FROM, ...)
+        from: $FROM
+        to: $TO
+      - pattern: $TO = $TEMPLATE.format(..., $KEY=$FROM, ...)
+        from: $FROM
+        to: $TO
+      - pattern: $TO = $SEP.join($FROM)
+        from: $FROM
+        to: $TO
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: pwsh_run($CONN, $TARGET, $SCRIPT, ...)
+              - pattern-inside: pwsh_run($CONN, $TARGET, script=$SCRIPT, ...)
+              - pattern-inside: encode_pwsh_command($SCRIPT)
+          - focus-metavariable: $SCRIPT
+      - patterns:
+          - pattern-either:
+              - pattern-inside: pwsh_run($CONN, $TARGET, $TEMPLATE.format(..., $VALUE, ...), ...)
+              - pattern-inside: pwsh_run($CONN, $TARGET, $TEMPLATE.format(..., $KEY=$VALUE, ...), ...)
+              - pattern-inside: pwsh_run($CONN, $TARGET, $SEP.join($VALUE), ...)
+          - focus-metavariable: $VALUE

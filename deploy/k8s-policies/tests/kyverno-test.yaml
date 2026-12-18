@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# `kyverno test deploy/k8s-policies/tests` runs this file in CI
+# (.github/workflows/k8s-policies.yml). It needs the network.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: meho-verify-image-signature
+policies:
+  - ../kyverno/verify-meho-image.yaml
+resources:
+  - pods.yaml
+results:
+  - policy: meho-verify-image-signature
+    kind: Pod
+    resources:
+      - meho-release
+      - meho-release-with-sidecar
+      - other-image
+    result: pass
+  - policy: meho-verify-image-signature
+    kind: Pod
+    resources:
+      - meho-main-build
+      - meho-main-build-in-init-container
+      - meho-main-build-capital-registry
+      - meho-tag-without-digest
+    result: fail
+  # The image cannot be read. Kyverno reports an error, and with
+  # failurePolicy: Fail the API server refuses the pod.
+  - policy: meho-verify-image-signature
+    kind: Pod
+    resources:
+      - meho-missing-image
+    result: error

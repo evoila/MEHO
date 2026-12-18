@@ -46,6 +46,7 @@ from sqlalchemy import func, select
 import meho_backplane.connectors.bind9  # noqa: F401 -- registers the connector at import
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.bind9 import Bind9Connector
+from meho_backplane.connectors.bind9.ops_record import ZoneResolutionError
 from meho_backplane.connectors.bind9.ops_record_delete_preview import (
     _bind9_record_remove_preview,
 )
@@ -356,12 +357,13 @@ async def test_preview_absent_name_is_empty_children_not_decline() -> None:
     assert preview["blast_radius"]["match_count"] == 0
 
 
-async def test_preview_declines_on_unmanaged_zone() -> None:
+async def test_preview_raises_on_unmanaged_zone() -> None:
+    """No zone here owns the name: the preview raises, so the refusal says why."""
     recorder = _RecordingBind9Connector(checkconf=_CHECKCONF_OTHER)
-    preview = await _bind9_record_remove_preview(
-        _preview_ctx(recorder, params={"fqdn": "web.example.test"})
-    )
-    assert preview is None
+    with pytest.raises(ZoneResolutionError, match="no writable bind9 zone"):
+        await _bind9_record_remove_preview(
+            _preview_ctx(recorder, params={"fqdn": "web.example.test"})
+        )
 
 
 async def test_preview_declines_without_connector_instance() -> None:

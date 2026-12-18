@@ -262,7 +262,12 @@ def _fake_run_command(
 
 
 def _bind9(monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]) -> Connector:
-    """``named-checkconf -p`` names the zone; ``cat`` gives a zonefile with the record."""
+    """``named-checkconf -p`` names the zone; only the sudo read gives the zonefile.
+
+    A plain ``cat`` as the sign-in user is refused, as on a server whose
+    zone files only root and the ``bind`` group can read. The delete reads
+    the file with sudo, so its preview must too.
+    """
     checkconf = 'zone "example.com" {\n\ttype master;\n\tfile "/etc/bind/db.example.com";\n};\n'
     host = str(params["fqdn"]).removesuffix(".example.com")
     zonefile = (
@@ -277,11 +282,18 @@ def _bind9(monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]) -> Connector
     def answer(cmd: str) -> str:
         if cmd.startswith("named-checkconf"):
             return checkconf
-        if cmd.startswith("cat "):
-            return zonefile
         raise AssertionError(f"unexpected bind9 command {cmd!r}")
 
+    async def resolve_secret(_self: Any, _target: Any, _operator: Any = None) -> dict[str, str]:
+        return {"username": "dns-admin", "password": "made-up-sudo-value"}  # NOSONAR
+
+    async def remote_bash_with_sudo(_self: Any, _target: Any, script: str, **_kw: Any) -> Any:
+        assert "flock -s" in script, f"unexpected bind9 sudo script {script!r}"
+        return _proc(zonefile)
+
     _fake_run_command(monkeypatch, Bind9Connector, answer)
+    monkeypatch.setattr(Bind9Connector, "_resolve_secret", resolve_secret)
+    monkeypatch.setattr(Bind9Connector, "_remote_bash_with_sudo", remote_bash_with_sudo)
     return Bind9Connector()
 
 

@@ -322,6 +322,7 @@ def test_with_two_copies_the_drawer_offers_no_risk_or_approval_edit_and_refuses_
 
     for text in bodies.values():
         assert "data-op-policy-every-copy" in text
+        assert text.count("are not changed in this view") == 1
         assert 'name="safety_level"' not in text
         assert 'name="requires_approval"' not in text
         assert 'name="is_enabled"' in text
