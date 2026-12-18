@@ -506,7 +506,11 @@ a gap. The executor brackets the mutation at the one seam that performs it:
 the handler returns, only for a `REMOTE_WRITE` item with a chain provided (a
 `safe` read records nothing). Records forward with the result report on
 `POST /gateway/{runner}/result` (`GatewayResultBody.effect_records`), preserving
-the push-only boundary (#2877).
+the push-only boundary (#2877). One report holds at most 1,000 records
+(`EFFECT_RECORDS_PER_REPORT_MAX`); MEHO answers a longer list with 422 and the
+command stays unused. MEHO cleans the `result` and `error` of the report before
+it stores them on `gateway_command` (`runner/result_clean.py::clean_answer` and
+`clean_error_text`, in `operations/gateway_commands.py::accept_command_result`).
 
 **Central ingest + chain verification** (`gateway/effect_ingest.py`). The centre
 ingests each record into `audit_log` (`method='GATEWAY'`,
@@ -721,7 +725,8 @@ marker + audit trail only; the flip is observable on the
 
 Off by default. The switch changes the input of the MCP tool
 `meho_sensor_create`, so `GET /version` lists it under `agent_switches`.
-Off: `POST /api/v1/checks/results` only stores the rows, the
+Off: `POST /api/v1/checks/results` only stores the rows (each answer
+cleaned by `clean_result` first, and the error text cut to its error class), the
 runner's list holds only the hand-written items, a dead runner flips only
 `stale_at`, and `runner_name` is refused on a Sensor create.
 
@@ -810,9 +815,13 @@ On, a Sensor with `runner_name = <runner>` is a check of that runner:
   like a central answer (`runner/result_clean.py::clean_result`:
   `apply_connector_boundary_redaction`, then the default view
   `hide_secret_values`; the error text through `_sanitize_free_text`,
-  redacted, then cut to 256 characters). The runner cleans the result of a
-  Sensor item before it posts it or writes it to its retry file; MEHO cleans
-  it again before it stores the row. MEHO reads the Sensor's assertion on
+  redacted, then cut to 256 characters). The runner cleans the answer and
+  error text of every handler call (Sensor items, hand-written items and
+  gateway commands) before it posts it or writes it to its retry file or
+  its file of run commands; MEHO cleans it again before it stores the row.
+  One batch holds at most 1,000 results (`wire.RESULTS_PER_BATCH_MAX`);
+  MEHO answers a longer list with 422, and the runner splits the results of
+  a tick into batches of that size, in order. MEHO reads the Sensor's assertion on
   the stored, cleaned answer. For a stored assertion that does not fit the
   rule format, the check result holds only an error code and the error
   class, for example `extra_forbidden: ValidationError`, as for a central

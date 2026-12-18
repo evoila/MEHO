@@ -96,26 +96,7 @@ def _result(
     error: str | None,
     error_code: str | None = None,
 ) -> RunnerResult:
-    """Build the result of *item*.
-
-    The result of a check that MEHO counts (it has a ``next_due_at``) is
-    cleaned of secret values here, so neither the retry file nor the post
-    holds them.
-    """
-    result = _raw_result(item, status, payload=payload, error=error, error_code=error_code)
-    if item.next_due_at is None:
-        return result
-    return clean_result(result, connector_id=None, tenant=str(item.principal.tenant_id))
-
-
-def _raw_result(
-    item: RunnerWorkItem,
-    status: str,
-    *,
-    payload: dict[str, Any] | list[Any] | None,
-    error: str | None,
-    error_code: str | None,
-) -> RunnerResult:
+    """Build the result of *item*."""
     return RunnerResult(
         result_uid=uuid.uuid4().hex,
         check_ref=item.check_ref,
@@ -126,6 +107,16 @@ def _raw_result(
         produced_at=datetime.now(UTC),
         error_code=error_code,
     )
+
+
+def _cleaned(item: RunnerWorkItem, result: RunnerResult) -> RunnerResult:
+    """*result* of the handler call with secret values taken out.
+
+    The answer and the error text of the call come from the vendor, so they
+    are cleaned before they go anywhere: the retry file, the file of run
+    commands and the post never hold a secret value.
+    """
+    return clean_result(result, connector_id=None, tenant=str(item.principal.tenant_id))
 
 
 def _screen_item(item: RunnerWorkItem) -> str | None:
@@ -319,15 +310,18 @@ async def _invoke(handler: Callable[..., Awaitable[Any]], item: RunnerWorkItem) 
             error_type=type(exc).__name__,
             error=clean_error_text(error if redirect else str(exc)),
         )
-        return _result(
+        return _cleaned(
             item,
-            "error",
-            payload=None,
-            error=error,
-            error_code=AUTH_FAILED_ERROR_CODE if _is_refused_login(exc) else None,
+            _result(
+                item,
+                "error",
+                payload=None,
+                error=error,
+                error_code=AUTH_FAILED_ERROR_CODE if _is_refused_login(exc) else None,
+            ),
         )
     if isinstance(payload, dict) or (isinstance(payload, list) and item.next_due_at is not None):
-        return _result(item, "ok", payload=payload, error=None)
+        return _cleaned(item, _result(item, "ok", payload=payload, error=None))
     return _result(
         item, "error", payload=None, error=f"handler returned non-dict {type(payload).__name__}"
     )

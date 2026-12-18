@@ -58,7 +58,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from sqlalchemy import select, update
@@ -105,6 +105,7 @@ from meho_backplane.operations.approval_queue import (
     find_remote_write_approval,
 )
 from meho_backplane.operations.switch_params import schema_for_checks
+from meho_backplane.runner.result_clean import clean_answer, clean_error_text
 from meho_backplane.runner.satellite_tier import (
     SatelliteMintTier,
     classify_satellite_tier,
@@ -1146,9 +1147,18 @@ async def accept_command_result(
     started = time.monotonic()
     # Win the consumption latch first — a replayed result never reaches the
     # record / audit writes (raises AlreadyConsumed).
-    await consume_command(
+    consumed = await consume_command(
         session, tenant_id=operator.tenant_id, runner_id=runner_id, command_id=command_id
     )
+    # Clean the answer and the error text before they are stored, like the
+    # answer of a central call. An older runner sends them as they came.
+    if result is not None:
+        result = cast(
+            "dict[str, Any]",
+            clean_answer(consumed.op_id, result, connector_id=None, tenant=str(operator.tenant_id)),
+        )
+    if error:
+        error = clean_error_text(error)
     row = await record_result(
         session,
         tenant_id=operator.tenant_id,

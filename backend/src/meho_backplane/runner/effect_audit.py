@@ -86,6 +86,10 @@ class EffectChainStateError(Exception):
 #: real sha256 digest.
 GENESIS_PREV_HASH: str = "0" * 64
 
+#: The most effect records one result report may carry: 1,000. MEHO refuses a
+#: report with more (422). A write command makes two records.
+EFFECT_RECORDS_PER_REPORT_MAX = 1000
+
 
 class EffectPhase(StrEnum):
     """The two records the runner writes per executed write item.
