@@ -2138,6 +2138,12 @@ audit `path` and `payload.uri`. The substitution runs only after the
 URI matches a registered template, so an unmatched URI (404) still
 records the attempted value.
 
+The answer wraps each hit's `body` in the untrusted-text envelope and
+carries `data_notice`. It stays under
+`RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`: when the hits do not all fit, the
+lowest-ranked are left out, `delivery` is `partial` and `omitted_hits` says
+how many (`mcp/wire_trim.py`).
+
 Correlatability is preserved through the `audit_*` contextvar
 convention: the retrieve handler binds `audit_query_hash` (the
 SHA-256 of the decoded query, byte-for-byte identical to the
@@ -2408,8 +2414,15 @@ The read checks no agent grant.
   1. the switch;
   2. extra inputs (`-32602`);
   3. a bad id (`-32602`);
-  4. the request is the caller's own, in its tenant
-     (`approval_request_not_found`);
+  4. the request is the caller's own, in its tenant, and was asked under
+     the same MCP tool profile with a connector list as this session
+     (`approval_request_not_found`). This is the rule of an async `run_id`
+     and of a stored result (`result_profile_scope`): a session of such a
+     profile reads only requests asked under it, and a session without one
+     never reads them. The profile comes from the record of who asked on
+     the request. A request with no recorded profile counts as asked under
+     none. A `run_id` that is a request id of another profile gets the plain
+     `unknown_run` answer;
   5. under an agent's connector list, the request's connector and stored
      target are inside the list (`connector_not_allowed`);
   6. `connector_id` and `op_id` are the ones of the request

@@ -142,7 +142,7 @@ async def test_results_handler_returns_items() -> None:
     """The handler returns the {items, next_cursor} envelope, oldest-first."""
     sensor_id = await _seed_sensor_with_results(count=3)
     result = await _sensor_tools._results_handler(_operator(), {"sensor_id": str(sensor_id)})
-    assert set(result.keys()) == {"items", "next_cursor"}
+    assert set(result.keys()) == {"items", "next_cursor", "delivery", "data_notice"}
     assert [item["value"] for item in result["items"]] == [0, 1, 2]
 
 
