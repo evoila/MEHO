@@ -9,6 +9,6 @@ metadata:
   # The Deployment's `checksum/config` restarts the pod when the data
   # changes. The migration Job runs before Helm creates release objects,
   # so it reads the hook copy `<release>-migrate-config` with the same
-  # data (templates/migration-job.yaml).
+  # data (templates/migrate-configmap.yaml).
 data:
 {{- include "meho.configData" . }}

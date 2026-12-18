@@ -3,7 +3,7 @@ The data of the ConfigMap <release>-config, the settings of MEHO. Two
 objects carry it: the ConfigMap itself (templates/configmap.yaml), a normal
 object of the release, and, with your own PostgreSQL only, the copy
 <release>-migrate-config that the migration Job reads before Helm creates
-the release objects (templates/migration-job.yaml).
+the release objects (templates/migrate-configmap.yaml).
 */}}
 {{- define "meho.configData" }}
   # Non-secret env vars consumed by the backplane via `envFrom` in the

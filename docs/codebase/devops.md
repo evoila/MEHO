@@ -544,7 +544,8 @@ Deployment expects — a separate migration image would drift.
 The backplane ConfigMap `<release>-config` is a normal release object,
 so `helm upgrade --no-hooks` changes it too and `helm uninstall` deletes
 it. The Job runs before Helm creates or changes release objects, so it
-reads `<release>-migrate-config`: a hook copy with the same data
+reads `<release>-migrate-config` (`templates/migrate-configmap.yaml`): a
+hook copy with the same data
 (`meho.configData` in `templates/_config.tpl`), made just before the Job.
 `helm uninstall` leaves that copy in place.
 

@@ -2164,7 +2164,7 @@ metadata:
   # The Deployment's `checksum/config` restarts the pod when the data
   # changes. The migration Job runs before Helm creates release objects,
   # so it reads the hook copy `<release>-migrate-config` with the same
-  # data (templates/migration-job.yaml).
+  # data (templates/migrate-configmap.yaml).
 data:
   # Non-secret env vars consumed by the backplane via `envFrom` in the
   # Deployment. Keys follow `backend/src/meho_backplane/settings.py`'s
@@ -3013,7 +3013,7 @@ spec:
         # means any change to what the pod consumes — config.*, memory.*,
         # topology.*, or the derived MCP/backplane values — forces a rollout,
         # while an unchanged render leaves the checksum stable (no churn).
-        checksum/config: de8b08c68929e84cf5f9b43624cd452a38ec72964ee55579abea007ed1606d4b
+        checksum/config: e07cc0be02f656a49553522473d11f791bc5a067807abf2558949dadba916cde
         # Roll the pod when the chart-made metrics token changes, so the
         # token the pod checks is the one the Secret holds. On a cluster
         # `lookup` keeps the value and the checksum stays stable.

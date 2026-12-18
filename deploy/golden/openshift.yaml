@@ -146,7 +146,7 @@ metadata:
   # The Deployment's `checksum/config` restarts the pod when the data
   # changes. The migration Job runs before Helm creates release objects,
   # so it reads the hook copy `<release>-migrate-config` with the same
-  # data (templates/migration-job.yaml).
+  # data (templates/migrate-configmap.yaml).
 data:
   # Non-secret env vars consumed by the backplane via `envFrom` in the
   # Deployment. Keys follow `backend/src/meho_backplane/settings.py`'s
@@ -610,7 +610,7 @@ spec:
         # means any change to what the pod consumes — config.*, memory.*,
         # topology.*, or the derived MCP/backplane values — forces a rollout,
         # while an unchanged render leaves the checksum stable (no churn).
-        checksum/config: 9eac3d97414e6ca1d4d21190751626aaa7476bb4d5e516cf30f2ee022bab13e9
+        checksum/config: 7100fe0fa691a15503d15616f1838c71ddcb1e2831b37631ad843be734b86817
         # Roll the pod when the chart-made metrics token changes, so the
         # token the pod checks is the one the Secret holds. On a cluster
         # `lookup` keeps the value and the checksum stays stable.
@@ -811,7 +811,7 @@ spec:
                 port:
                   number: 8000
 ---
-# Source: meho-chart/templates/migration-job.yaml
+# Source: meho-chart/templates/migrate-configmap.yaml
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -823,9 +823,9 @@ metadata:
     app.kubernetes.io/version: "0.1.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: migrate
-  # The Job below runs before Helm creates the release objects, so the
-  # ConfigMap <release>-config may not exist yet (first install) or may
-  # still hold the old settings (upgrade). This hook copy has the same data
+  # The migration Job (templates/migration-job.yaml) runs before Helm
+  # creates the release objects, so the ConfigMap <release>-config may not
+  # exist yet (first install) or may still hold the old settings (upgrade). This hook copy has the same data
   # and comes first (weight -20 before the Job's -10). `helm uninstall`
   # leaves it, as it leaves the failed Job; `kubectl delete cm
   # <release>-migrate-config` removes it.
@@ -1308,8 +1308,8 @@ spec:
           # cannot accidentally pin to an intermediate revision).
           command: ["python", "-m", "meho_backplane.db.migrate"]
           envFrom:
-            # The hook copy of the backplane's ConfigMap (same data, see
-            # above), so any Alembic-relevant env vars (pool sizes,
+            # The hook copy of the backplane's ConfigMap (same data,
+            # templates/migrate-configmap.yaml), so any Alembic-relevant env vars (pool sizes,
             # timeouts) stay in lock-step. The runner ignores the
             # FastAPI-only keys.
             - configMapRef:
