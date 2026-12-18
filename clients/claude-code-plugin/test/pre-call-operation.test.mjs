@@ -5,7 +5,8 @@
 // hook. It keeps a once-per-session marker under TMPDIR. These tests pin
 // that the marker dir is private to the user (mode 0700, user id in the
 // name) and that the hook writes nothing into a dir it cannot trust (wide
-// rights, or a link to somewhere else). Each test gets its own TMPDIR.
+// rights, a link, a dir owned by someone else, or a parent dir others can
+// swap it in). Each test gets its own TMPDIR.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -17,6 +18,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -34,11 +36,11 @@ function freshTmp(t) {
   return dir;
 }
 
-function runHook(tmp, input) {
+function runHook(tmp, input, env = { TMPDIR: tmp }) {
   const res = spawnSync("sh", [HOOK], {
     input,
     encoding: "utf8",
-    env: { PATH: "/usr/bin:/bin", TMPDIR: tmp },
+    env: { PATH: "/usr/bin:/bin", ...env },
   });
   assert.equal(res.status, 0, res.stderr);
   return res.stdout;
@@ -119,4 +121,71 @@ test("a file planted at the dir name does not break the hook", (t) => {
   spawnSync("sh", ["-c", `: > "${stateDir}"`]);
   assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}')), true);
   assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}')), true);
+});
+
+// A stand-in `id` on PATH lets a test act as another user without root.
+function fakeId(t, script) {
+  const bin = freshTmp(t);
+  writeFileSync(join(bin, "id"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  return `${bin}:/usr/bin:/bin`;
+}
+
+test("a dir with group rights (0750) is not trusted", (t) => {
+  const tmp = freshTmp(t);
+  const stateDir = join(tmp, `meho-plugin-hooks-${UID}`);
+  mkdirSync(stateDir);
+  chmodSync(stateDir, 0o750);
+  assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}')), true);
+  assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}')), true);
+  assert.deepEqual(readdirSync(stateDir), []);
+});
+
+test("a dir owned by another user is not trusted, even under a sticky parent", (t) => {
+  const tmp = freshTmp(t);
+  chmodSync(tmp, 0o1777);
+  const other = UID + 1;
+  const stateDir = join(tmp, `meho-plugin-hooks-${other}`);
+  mkdirSync(stateDir, { mode: 0o700 });
+  const env = { TMPDIR: tmp, PATH: fakeId(t, `echo ${other}`) };
+  assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}', env)), true);
+  assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}', env)), true);
+  assert.deepEqual(readdirSync(stateDir), []);
+});
+
+test("a parent dir owned by another user without the sticky bit is not trusted", (t) => {
+  const tmp = freshTmp(t);
+  chmodSync(tmp, 0o777);
+  const other = UID + 1;
+  const env = { TMPDIR: tmp, PATH: fakeId(t, `echo ${other}`) };
+  assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}', env)), true);
+  assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}', env)), true);
+  assert.deepEqual(readdirSync(join(tmp, `meho-plugin-hooks-${other}`)), []);
+});
+
+test("no user id: no dir is made and the reminder shows on every call", (t) => {
+  const tmp = freshTmp(t);
+  const env = { TMPDIR: tmp, PATH: fakeId(t, "exit 1") };
+  assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}', env)), true);
+  assert.equal(reminded(runHook(tmp, '{"session_id":"s-1"}', env)), true);
+  assert.deepEqual(readdirSync(tmp), []);
+});
+
+test("without TMPDIR the marker dir goes under XDG_RUNTIME_DIR", (t) => {
+  const runtime = freshTmp(t);
+  const env = { XDG_RUNTIME_DIR: runtime };
+  assert.equal(reminded(runHook(runtime, '{"session_id":"s-1"}', env)), true);
+  assert.equal(reminded(runHook(runtime, '{"session_id":"s-1"}', env)), false);
+  const stateDir = join(runtime, `meho-plugin-hooks-${UID}`);
+  assert.equal(statSync(stateDir).mode & 0o777, 0o700);
+  assert.deepEqual(readdirSync(stateDir), ["s-1.reminded"]);
+});
+
+test("a very long session id is cut so the marker can still be made", (t) => {
+  const tmp = freshTmp(t);
+  const sid = "a".repeat(300);
+  const input = `{"session_id":"${sid}"}`;
+  assert.equal(reminded(runHook(tmp, input)), true);
+  assert.equal(reminded(runHook(tmp, input)), false);
+  const stateDir = join(tmp, `meho-plugin-hooks-${UID}`);
+  assert.deepEqual(readdirSync(stateDir), [`${"a".repeat(128)}.reminded`]);
 });

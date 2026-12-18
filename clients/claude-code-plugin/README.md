@@ -337,11 +337,13 @@ server. Add a `.*` suffix (`mcp__plugin_meho_meho__.*`) when a server-wide
 match is wanted; the matcher here targets the one exact tool name.
 
 Session state (`reminded`) lives in a per-session marker under
-`${TMPDIR:-/tmp}/meho-plugin-hooks-<user id>`, keyed by `session_id`, so the
-`PreToolUse` reminder fires at most once per session. The hook makes that dir
-with mode `0700` and uses it only when it is a real dir owned by the same user
-with mode `0700`. If not (for example, another user made it first), the hook
-writes no marker and shows the reminder on every call.
+`${TMPDIR:-${XDG_RUNTIME_DIR:-/tmp}}/meho-plugin-hooks-<user id>`, keyed by
+`session_id`, so the `PreToolUse` reminder fires at most once per session.
+The hook makes that dir with mode `0700` and uses it only when its parent dir
+is owned by the same user or has the sticky bit, and the dir itself is a real
+dir (not a link) owned by the same user with mode exactly `0700` and no ACL.
+If not (for example, another user made it first), the hook writes no marker
+and shows the reminder on every call.
 
 ## Out of scope
 
