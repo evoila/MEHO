@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 import httpx
 
 from meho_backplane.connectors.base import ConnectorResourceNotFoundError, ConnectorUpstreamError
-from meho_backplane.connectors.gcloud.paging import all_pages
+from meho_backplane.connectors.gcloud.paging import all_pages, json_object
 from meho_backplane.connectors.gcloud.session import GcloudTargetLike, gcp_project
 
 if TYPE_CHECKING:
@@ -183,7 +183,7 @@ async def _send_json_abs(
         target, method, abs_url, operator=operator, json_body=json_body
     )
     resp.raise_for_status()
-    return resp.json() if resp.content else {}
+    return json_object(resp) if resp.content else {}
 
 
 async def _list_all(

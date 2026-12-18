@@ -702,7 +702,7 @@ NET_PROBE_ALLOWLIST: Final[str] = (
 )
 
 
-def _fake_google_login(_self: GcloudConnector, _target: object) -> tuple[str, object]:
+def _fake_google_login(_self: GcloudConnector, _sa: str) -> tuple[str, object]:
     return "fake-token", SimpleNamespace(token="fake-token", valid=True, expired=False)
 
 

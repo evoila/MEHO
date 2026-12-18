@@ -109,13 +109,12 @@ from meho_backplane.connectors.adapters.http import (
     last_send_of_a_change,
 )
 from meho_backplane.connectors.gcloud.backup_bucket import BackupBucketOps
-from meho_backplane.connectors.gcloud.paging import all_pages
+from meho_backplane.connectors.gcloud.paging import all_pages, json_object
 from meho_backplane.connectors.gcloud.session import (
     GcloudCredentialsLoader,
     GcloudTargetLike,
     _contains_sa_key_fields,
     allowed_impersonate_sa,
-    gcp_impersonate_sa,
     gcp_project,
     load_credentials_from_vault,
 )
@@ -362,6 +361,10 @@ class GcloudConnector(
         self._token_cache: dict[tuple[str, str], str] = {}
         # google.auth.impersonated_credentials.Credentials
         self._creds_cache: dict[tuple[str, str], Any] = {}
+        # The service account (lower case) each cached token was built for.
+        # A cached token is used only for that same account, so a target
+        # that now names another account gets a new token.
+        self._sa_cache: dict[tuple[str, str], str] = {}
         self._token_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     # ------------------------------------------------------------------
@@ -492,28 +495,34 @@ class GcloudConnector(
         await self._gate_sa_key_refusal(target, operator)
         # The tenant check runs before the cache too, so a token cached
         # earlier is not used once the account is no longer allowed.
-        allowed_impersonate_sa(target)
+        sa = allowed_impersonate_sa(target)
 
         cache_key = target_cache_key(target)
         # Fast path: cached and valid
-        cached_token = self._token_cache.get(cache_key)
+        cached_token = self._cached_token(cache_key, sa)
         if cached_token is not None:
-            creds = self._creds_cache.get(cache_key)
-            if creds is not None and getattr(creds, "valid", False):
-                return cached_token
+            return cached_token
 
         lock = self._token_locks.setdefault(cache_key, asyncio.Lock())
         async with lock:
             # Re-check under lock in case another coroutine fetched first.
-            cached_token = self._token_cache.get(cache_key)
+            cached_token = self._cached_token(cache_key, sa)
             if cached_token is not None:
-                creds = self._creds_cache.get(cache_key)
-                if creds is not None and getattr(creds, "valid", False):
-                    return cached_token
+                return cached_token
 
-            return await self._fetch_token(target)
+            return await self._fetch_token(target, sa)
 
-    async def _fetch_token(self, target: GcloudTargetLike) -> str:
+    def _cached_token(self, cache_key: tuple[str, str], sa: str) -> str | None:
+        """The cached token, if it is still valid and was built for *sa*."""
+        if self._sa_cache.get(cache_key) != sa.lower():
+            return None
+        cached_token = self._token_cache.get(cache_key)
+        creds = self._creds_cache.get(cache_key)
+        if cached_token is None or creds is None or not getattr(creds, "valid", False):
+            return None
+        return cached_token
+
+    async def _fetch_token(self, target: GcloudTargetLike, sa: str) -> str:
         """Build impersonated credentials and fetch the initial bearer token.
 
         Runs in a thread pool executor because ``google.auth.default()`` and
@@ -521,23 +530,20 @@ class GcloudConnector(
         under the hood (``google.auth.transport.requests.Request``).
         """
         loop = asyncio.get_running_loop()
-        token, creds = await loop.run_in_executor(None, self._fetch_token_sync, target)
+        token, creds = await loop.run_in_executor(None, self._fetch_token_sync, sa)
         cache_key = target_cache_key(target)
         self._token_cache[cache_key] = token
         self._creds_cache[cache_key] = creds
-        _log.info(
-            "gcloud_token_fetched",
-            target=target.name,
-            sa=gcp_impersonate_sa(target),
-        )
+        self._sa_cache[cache_key] = sa.lower()
+        _log.info("gcloud_token_fetched", target=target.name, sa=sa)
         return token
 
-    def _fetch_token_sync(self, target: GcloudTargetLike) -> tuple[str, Any]:
+    def _fetch_token_sync(self, sa: str) -> tuple[str, Any]:
         """Synchronous token fetch — runs in a thread pool executor.
 
         Calls ``google.auth.default()`` to obtain ADC source credentials,
         wraps them with ``google.auth.impersonated_credentials.Credentials``
-        targeting ``target.gcp_impersonate_sa``, then calls
+        targeting *sa* (already checked by :func:`allowed_impersonate_sa`), then calls
         ``creds.refresh(Request())`` to materialise the bearer token.
 
         Returns ``(token_string, creds_object)``.
@@ -551,7 +557,7 @@ class GcloudConnector(
 
         creds = google.auth.impersonated_credentials.Credentials(  # type: ignore[no-untyped-call]
             source_credentials=source_credentials,
-            target_principal=allowed_impersonate_sa(target),
+            target_principal=sa,
             target_scopes=[_GCP_CLOUD_PLATFORM_SCOPE],
             lifetime=_IMPERSONATION_LIFETIME,
         )
@@ -568,14 +574,20 @@ class GcloudConnector(
         Called by :meth:`_get_json_abs` on a 401 response. Acquires the
         per-target token lock, calls ``creds.refresh()`` in the executor,
         updates the cache, and returns the new token.
+
+        The tenant check runs first, so a refresh never builds a token for
+        an account that is no longer allowed. When the cached credentials
+        were built for another account than the target names now, a new
+        token is built for the current account instead of a refresh.
         """
+        sa = allowed_impersonate_sa(target)
         loop = asyncio.get_running_loop()
         cache_key = target_cache_key(target)
         lock = self._token_locks.setdefault(cache_key, asyncio.Lock())
         async with lock:
             creds = self._creds_cache.get(cache_key)
-            if creds is None:
-                return await self._fetch_token(target)
+            if creds is None or self._sa_cache.get(cache_key) != sa.lower():
+                return await self._fetch_token(target, sa)
 
             def _refresh_sync() -> str:
                 import google.auth.transport.requests
@@ -586,11 +598,7 @@ class GcloudConnector(
 
             new_token = await loop.run_in_executor(None, _refresh_sync)
             self._token_cache[cache_key] = new_token
-            _log.info(
-                "gcloud_token_refreshed",
-                target=target.name,
-                sa=gcp_impersonate_sa(target),
-            )
+            _log.info("gcloud_token_refreshed", target=target.name, sa=sa)
             return new_token
 
     # ------------------------------------------------------------------
@@ -645,7 +653,7 @@ class GcloudConnector(
             resp = await _get(new_token)
 
         resp.raise_for_status()
-        return resp.json()  # type: ignore[no-any-return]
+        return json_object(resp)
 
     # ------------------------------------------------------------------
     # ABC methods
@@ -831,7 +839,7 @@ class GcloudConnector(
             target, "POST", abs_url, operator=operator, json_body=json_body or {}
         )
         resp.raise_for_status()
-        return resp.json()  # type: ignore[no-any-return]
+        return json_object(resp)
 
     async def _send_change_abs(
         self,
@@ -1303,6 +1311,7 @@ class GcloudConnector(
         async with lock:
             self._creds_cache.pop(cache_key, None)
             self._token_cache.pop(cache_key, None)
+            self._sa_cache.pop(cache_key, None)
 
     async def aclose(self) -> None:
         """Clear cached tokens and credentials, then tear down the httpx pool.
@@ -1313,5 +1322,6 @@ class GcloudConnector(
         """
         self._token_cache.clear()
         self._creds_cache.clear()
+        self._sa_cache.clear()
         self._token_locks.clear()
         await super().aclose()

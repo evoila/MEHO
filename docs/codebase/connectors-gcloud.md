@@ -382,13 +382,16 @@ gate lives there, not only in `auth_headers()`.
    MEHO from starting. `_fetch_token_sync` builds the credentials from the
    same checked account.
 4. **Token resolution** — `_ensure_token(target, operator)` continues:
-   - Fast path: cached token + `creds.valid` → return cached.
-   - Slow path (under per-target lock): calls `_fetch_token(target)` which:
-     - Runs `_fetch_token_sync(target)` in a thread pool executor.
+   - Fast path: cached token + `creds.valid` + built for the same account
+     (`_sa_cache`, lower case) → return cached. A target that now names
+     another account gets a new token.
+   - Slow path (under per-target lock): calls `_fetch_token(target, sa)` which:
+     - Runs `_fetch_token_sync(sa)` in a thread pool executor.
      - `_fetch_token_sync` calls `google.auth.default()` for ADC source
        credentials, wraps with `impersonated_credentials.Credentials`,
        calls `creds.refresh(Request())`, returns `(token, creds)`.
-     - Stores token + creds in `_token_cache` / `_creds_cache`.
+     - Stores token, creds and account in `_token_cache` / `_creds_cache` /
+       `_sa_cache`.
 5. `auth_headers()` returns `{"Authorization": "Bearer <token>"}`; operations
    build the header inline from the same token.
 
@@ -409,8 +412,11 @@ SA-JSON-key fields therefore surfaces `reachable=False` (fingerprint) /
 GCP REST APIs return HTTP 401 when a bearer token has expired.
 `_get_json_abs(target, abs_url, *, operator)`:
 - Issues the GET with the current bearer token.
-- On 401: calls `refresh_token(target)` (acquires per-target lock, calls
-  `creds.refresh()` in executor, updates cache) and retries once.
+- On 401: calls `refresh_token(target)` and retries once. `refresh_token`
+  runs the tenant check first, so an account removed from
+  `GCLOUD_IMPERSONATION_BY_TENANT` gets no new token. Under the per-target
+  lock it calls `creds.refresh()` in the executor, or builds new
+  credentials when the cached ones were built for another account.
 - Any subsequent non-2xx → `httpx.HTTPStatusError`.
 
 ### Bounded answers and paging
@@ -419,11 +425,14 @@ Every GET in `_get_json_abs` reads the answer with the shared byte cap
 (`_read_capped_json_response`, `MEHO_CONNECTOR_MAX_RESPONSE_BYTES`, 100 MiB
 by default). Changes go through `HttpConnector._send_traced`, which uses the
 same capped read. An answer over the cap raises `ResponseTooLargeError`;
-`probe()` and `fingerprint()` show it as not reachable.
+`probe()` and `fingerprint()` show it as not reachable. A body that is
+valid JSON but not a JSON object (`[]`, `null`, a string, a number) raises
+`ValueError` (`paging.json_object`), on reads and on changes.
 
 Every list loop reads its pages through `paging.all_pages`. It follows
 `nextPageToken` to the end, for at most `MAX_PAGES` (100) pages. More
-pages, or a page token that repeats or is not text, raise
+pages, or a page token that repeats or is not text (`0`, `false`, `[]` and
+`{}` too; only a missing or empty token ends the list), raise
 `GcloudListIncompleteError`, so the caller never gets a part of a list
 that looks complete.
 

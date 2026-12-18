@@ -3248,7 +3248,15 @@ class Settings(BaseModel):
                 continue
             key, sep, sa = chunk.partition("=")
             sa = sa.strip()
-            if not sep or "@" not in sa or any(ch.isspace() for ch in sa):
+            local, _at, domain = sa.partition("@")
+            if (
+                not sep
+                or not local
+                or "." not in domain.strip(".")
+                or sa.count("@") != 1
+                or "=" in sa
+                or any(ch.isspace() for ch in sa)
+            ):
                 raise ValueError(
                     "GCLOUD_IMPERSONATION_BY_TENANT entries must be "
                     f"'<tenant-uuid>=<service-account-email>'; got {chunk!r}"
