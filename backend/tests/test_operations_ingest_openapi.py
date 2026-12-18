@@ -22,6 +22,7 @@ import socket
 import tracemalloc
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import httpx
@@ -45,7 +46,9 @@ from meho_backplane.operations.ingest.openapi import (
     _INLINE_SPEC_ONRAMP_REMEDIATION,
     _MAX_REDIRECTS,
     _assert_fetchable_remote_url,
+    _collect_component_schema_closure,
     _decode_spec,
+    _json_chars,
     _pin_fetch_addresses,
     _screen_fetch_host,
     _server_base_path,
@@ -2800,16 +2803,18 @@ def test_spec_response_with_stacked_content_codings_is_refused(
 ) -> None:
     """Two codings would let one wire chunk expand twice before the size cap runs."""
     body = gzip.compress(gzip.compress(PETSTORE_31_YAML.read_bytes()))
+    stream = _ChunkStream(body, 65536)
     with respx.mock(assert_all_called=False) as router:
         router.get(f"{_FIXTURE_HOST}/stacked.yaml").mock(
             return_value=httpx.Response(
                 200,
-                stream=_ChunkStream(body, 65536),
+                stream=stream,
                 headers=[("content-type", "application/yaml"), *headers],
             )
         )
         with pytest.raises(InvalidSpecError, match=r"2 content codings.*at most one"):
             parse_openapi(f"{_FIXTURE_HOST}/stacked.yaml")
+    assert stream.sent == 0
 
 
 def test_spec_response_shows_only_plain_coding_names() -> None:
@@ -3000,6 +3005,8 @@ def test_reserved_header_parameters_are_left_out_of_the_stored_schema() -> None:
         "        - {name: cookie, in: header, schema: {type: string}}\n"
         "        - {name: HOST, in: header, schema: {type: string}}\n"
         "        - {name: Content-Length, in: header, schema: {type: integer}}\n"
+        "        - {name: Upgrade, in: header, schema: {type: string}}\n"
+        "        - {name: te, in: header, schema: {type: string}}\n"
         "        - {name: X-Request-Id, in: header, schema: {type: string}}\n"
         "        - {name: host, in: query, schema: {type: string}}\n"
         "      responses: {'200': {description: ok}}\n"
@@ -3011,3 +3018,139 @@ def test_reserved_header_parameters_are_left_out_of_the_stored_schema() -> None:
     assert props["host"]["x-meho-param-loc"] == "query"
     assert "required" not in row.parameter_schema
     assert row.parameter_schema["additionalProperties"] is False
+
+
+# ---------------------------------------------------------------------------
+# One operation that repeats a large shared schema in many parameters
+# ---------------------------------------------------------------------------
+
+
+def _many_params_spec(*, param_count: int, big_schema: str) -> str:
+    """One operation whose *param_count* query parameters all name one shared schema."""
+    params = "".join(
+        f"        - {{name: p{i}, in: query, schema: {{$ref: '#/components/schemas/Big'}}}}\n"
+        for i in range(param_count)
+    )
+    return _SPEC_HEAD + (
+        "paths:\n"
+        "  /items:\n"
+        "    get:\n"
+        "      parameters:\n"
+        f"{params}"
+        "      responses: {'200': {description: ok}}\n"
+        "components:\n"
+        "  schemas:\n"
+        f"    Big: {big_schema}\n"
+    )
+
+
+_LONG_TEXT_SCHEMA = "{type: string, description: '" + "d" * 200_000 + "'}"
+_MANY_KEYS_SCHEMA = (
+    "{type: object, properties: {"
+    + ", ".join(f"k{i}: {{type: string}}" for i in range(10_000))
+    + "}}"
+)
+
+
+@pytest.mark.parametrize(
+    "big_schema",
+    [
+        pytest.param(_LONG_TEXT_SCHEMA, id="long-text"),
+        pytest.param(_MANY_KEYS_SCHEMA, id="many-keys"),
+    ],
+)
+def test_one_operation_with_many_parameters_naming_a_large_schema_is_refused_early(
+    big_schema: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each parameter copies the shared schema; the operation is refused as they add up.
+
+    The refusal comes while the parameters are added, before the whole
+    parameter schema is walked or encoded as one JSON text.
+    """
+    content = _many_params_spec(param_count=2_000, big_schema=big_schema)
+    longest: list[int] = []
+    real_dumps = json.dumps
+
+    def counting_dumps(value: object, *args: Any, **kwargs: Any) -> str:
+        text = real_dumps(value, *args, **kwargs)
+        longest.append(len(text))
+        return text
+
+    monkeypatch.setattr("meho_backplane.operations.ingest.openapi.json.dumps", counting_dumps)
+    walked = []
+    real_closure = _collect_component_schema_closure
+    monkeypatch.setattr(
+        "meho_backplane.operations.ingest.openapi._collect_component_schema_closure",
+        lambda *a, **k: walked.append(1) or real_closure(*a, **k),
+    )
+    with pytest.raises(InvalidSpecError, match=r"GET:/items: .*characters of schema text"):
+        parse_openapi("many-params.yaml", content=content)
+    assert not walked
+    assert max(longest) < 2 * len(content)
+
+
+def test_one_operation_with_a_few_parameters_naming_a_large_schema_still_parses() -> None:
+    """A few parameters that name one large shared schema stay below the cap."""
+    content = _many_params_spec(param_count=5, big_schema=_LONG_TEXT_SCHEMA)
+    [row] = parse_openapi("few-params.yaml", content=content)
+    assert {f"p{i}" for i in range(5)} == set(row.parameter_schema["properties"])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {},
+        [],
+        "",
+        None,
+        {"a": 1, "b": [1, 2], "c": {"d": {"e": {"f": 'x\u00e9"y'}}}},
+        {1: "x", False: None, 2.5: {}},
+        {"properties": {f"p{i}": {"type": "string"} for i in range(3)}},
+    ],
+)
+def test_measured_json_length_matches_the_encoded_text(value: object) -> None:
+    """Measuring in parts gives the same length as ``json.dumps``."""
+    seen: list[int] = []
+    assert _json_chars(value, check=seen.append) == len(json.dumps(value))
+    assert seen == sorted(seen)
+
+
+def test_measured_json_length_refuses_keys_json_cannot_hold() -> None:
+    """A key that ``json.dumps`` refuses is refused while measuring too."""
+    with pytest.raises(TypeError):
+        _json_chars({("a",): 1}, check=lambda n: None)
+
+
+@pytest.mark.parametrize("length", ["20971521", " 99999999999 "])
+def test_spec_response_with_an_oversize_content_length_is_refused_unread(length: str) -> None:
+    """An honest ``Content-Length`` over the cap is refused before the body is read."""
+    stream = _ChunkStream(b"openapi: 3.0.0\n", 4)
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{_FIXTURE_HOST}/huge.yaml").mock(
+            return_value=httpx.Response(
+                200,
+                stream=stream,
+                headers={"content-type": "application/yaml", "content-length": length},
+            )
+        )
+        with pytest.raises(InvalidSpecError, match=r"size limit \(Content-Length\)"):
+            parse_openapi(f"{_FIXTURE_HOST}/huge.yaml")
+    assert stream.sent == 0
+
+
+@pytest.mark.parametrize("length", ["", "abc", "1e9", "-1", "1" * 30])
+def test_spec_response_with_an_odd_content_length_is_left_to_the_wire_cap(length: str) -> None:
+    """A missing or odd ``Content-Length`` is not trusted; the body still parses."""
+    headers = {"content-type": "application/yaml"}
+    if length:
+        headers["content-length"] = length
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{_FIXTURE_HOST}/odd-length.yaml").mock(
+            return_value=httpx.Response(
+                200,
+                stream=_ChunkStream(PETSTORE_31_YAML.read_bytes(), 4096),
+                headers=headers,
+            )
+        )
+        rows = parse_openapi(f"{_FIXTURE_HOST}/odd-length.yaml")
+    assert {r.op_id for r in rows} == {"GET:/vets", "POST:/vets"}

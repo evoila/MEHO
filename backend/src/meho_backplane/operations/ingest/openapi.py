@@ -684,15 +684,23 @@ class _StoredSchemaBudget:
     limit: int
     used: int = 0
 
-    def spend(self, *, op_id: str, chars: int) -> None:
-        """Count *chars* of stored schema text; refuse the spec past the limit."""
-        self.used += chars
-        if self.used > self.limit:
+    def check(self, *, op_id: str, chars: int) -> None:
+        """Refuse the spec if *chars* more characters would pass the limit."""
+        if self.used + chars > self.limit:
             raise InvalidSpecError(
                 f"{op_id}: the operations of this spec store more than {self.limit} "
                 "characters of schema text (too many $ref copies of shared schemas "
                 "for its size)"
             )
+
+    def checker(self, op_id: str) -> Callable[[int], None]:
+        """Return :meth:`check` for the operation *op_id*."""
+        return lambda chars: self.check(op_id=op_id, chars=chars)
+
+    def spend(self, *, op_id: str, chars: int) -> None:
+        """Count *chars* of stored schema text; refuse the spec past the limit."""
+        self.check(op_id=op_id, chars=chars)
+        self.used += chars
 
 
 def read_spec_info_version(spec_path_or_uri: str, *, content: str | None = None) -> str | None:
@@ -1031,6 +1039,7 @@ def _download_spec_bytes(spec_path_or_uri: str) -> bytes:
                     content_type=response.headers.get("content-type"),
                 )
                 _reject_stacked_spec_codings(response)
+                _reject_oversize_content_length(response)
                 # Count the bytes on the wire before httpx decodes them, and
                 # cap the decoded size as it streams in, so neither a large
                 # body nor a small compressed one can exhaust pod memory.
@@ -1074,6 +1083,20 @@ def _reject_stacked_spec_codings(response: httpx.Response) -> None:
         raise InvalidSpecError(
             f"spec response names {len(codings)} content codings ({shown}); "
             "MEHO accepts at most one"
+        )
+
+
+def _reject_oversize_content_length(response: httpx.Response) -> None:
+    """Refuse a spec answer whose ``Content-Length`` is over the size cap.
+
+    The body is not read at all then. A missing or wrong length is left
+    to the cap on bytes on the wire (:class:`_WireCappedSpecStream`).
+    """
+    length = response.headers.get("content-length", "").strip()
+    if re.fullmatch(r"[0-9]{1,20}", length) and int(length) > _MAX_SPEC_BYTES:
+        raise InvalidSpecError(
+            f"spec response exceeds the {_MAX_SPEC_BYTES // (1024 * 1024)} MiB size limit"
+            " (Content-Length)"
         )
 
 
@@ -1402,11 +1425,44 @@ def _iter_operations(
             )
 
 
-def _assert_json_serializable(*, op_id: str, field: str, schema: object) -> int:
+def _json_chars(value: object, *, check: Callable[[int], None], depth: int = 3) -> int:
+    """Return the length of ``json.dumps(value)``, encoding it in parts.
+
+    A mapping is measured entry by entry, *depth* levels down: an
+    operation schema, its ``properties`` and ``components``, and each
+    parameter or shared schema in them. So no single JSON text is longer
+    than one parameter or one shared schema, even when an operation
+    repeats a large shared schema in many parameters. *check* gets the
+    running length after each part and raises to stop early.
+    """
+    if not isinstance(value, dict) or not value or depth == 0:
+        chars = len(json.dumps(value))
+        check(chars)
+        return chars
+    # The braces, and ", " between entries.
+    chars = 2 + 2 * (len(value) - 1)
+    for key, item in value.items():
+        # The key text and ": " (``{key: null}`` encodes the key the same
+        # way, and refuses a key JSON cannot hold).
+        chars += len(json.dumps({key: None})) - 6
+        chars += _json_chars(item, check=_after(check, chars), depth=depth - 1)
+    return chars
+
+
+def _after(check: Callable[[int], None], done: int) -> Callable[[int], None]:
+    """Return *check* for a part that starts after *done* measured characters."""
+    return lambda n: check(done + n)
+
+
+def _assert_json_serializable(
+    *, op_id: str, field: str, schema: object, check: Callable[[int], None]
+) -> int:
     """Fail closed at parse time when a proto schema can't be JSON-encoded.
 
     Returns the length of the JSON text, so the caller can count it
-    against the spec's :class:`_StoredSchemaBudget`.
+    against the spec's :class:`_StoredSchemaBudget`. *check* gets the
+    running length as the text is measured (:func:`_json_chars`), so a
+    schema over the budget is refused before all of it is encoded.
 
     ``parameter_schema`` / ``response_schema`` are persisted verbatim
     into the JSON(B) descriptor columns, so a value stdlib ``json.dumps``
@@ -1420,7 +1476,9 @@ def _assert_json_serializable(*, op_id: str, field: str, schema: object) -> int:
     leg and a false green on the other.
     """
     try:
-        return len(json.dumps(schema))
+        return _json_chars(schema, check=check)
+    except InvalidSpecError:
+        raise
     except (TypeError, ValueError) as exc:
         raise InvalidSchemaError(
             f"{op_id}: {field} carries a value that is not JSON-serializable "
@@ -1484,9 +1542,12 @@ def _build_proto(
             f"got {type(op_params).__name__}"
         )
 
+    op_id = f"{method}:{path}"
     parameter_schema = _build_parameter_schema(
         path=path,
         method=method,
+        op_id=op_id,
+        budget=budget,
         path_level_params=path_level_params,
         op_level_params=op_params,
         request_body=operation.get("requestBody"),
@@ -1516,14 +1577,19 @@ def _build_proto(
     if spec_source is not None:
         tags.append(spec_source)
 
-    op_id = f"{method}:{path}"
     stored_chars = _assert_json_serializable(
-        op_id=op_id, field="parameter_schema", schema=parameter_schema
+        op_id=op_id,
+        field="parameter_schema",
+        schema=parameter_schema,
+        check=budget.checker(op_id),
     )
     if response_schema is not None:
         _bundle_response_components(response_schema, component_schemas)
         stored_chars += _assert_json_serializable(
-            op_id=op_id, field="response_schema", schema=response_schema
+            op_id=op_id,
+            field="response_schema",
+            schema=response_schema,
+            check=_after(budget.checker(op_id), stored_chars),
         )
     budget.spend(op_id=op_id, chars=stored_chars)
     _assert_parameter_schema_standalone(op_id=op_id, parameter_schema=parameter_schema)
@@ -1613,6 +1679,8 @@ def _build_parameter_schema(
     *,
     path: str,
     method: str,
+    op_id: str,
+    budget: _StoredSchemaBudget,
     path_level_params: list[Any],
     op_level_params: list[Any],
     request_body: Any,
@@ -1693,6 +1761,8 @@ def _build_parameter_schema(
         component_schemas=component_schemas,
         path=path,
         method=method,
+        op_id=op_id,
+        budget=budget,
     )
 
     body_property = _build_body_property(request_body, component_schemas, component_request_bodies)
@@ -1769,6 +1839,8 @@ def _populate_param_properties(
     component_schemas: dict[str, Any],
     path: str,
     method: str,
+    op_id: str,
+    budget: _StoredSchemaBudget,
 ) -> None:
     """Add one JSON-Schema property per merged parameter, keyed on its name.
 
@@ -1805,8 +1877,15 @@ def _populate_param_properties(
     ``Authorization``, ``Cookie``, ``Host`` ...) gets no property, so a call
     that names it is refused as an undeclared parameter. MEHO sets these
     headers itself.
+
+    Each property is a copy of the parameter's schema, and many parameters
+    can name one large shared schema. So the length of each property is
+    checked against the spec's :class:`_StoredSchemaBudget` as it is added,
+    and an operation over the budget is refused before the next steps walk
+    or encode all of its properties.
     """
     path_bare_names: set[str] = set()
+    stored_chars = 0
     for (name, location), param in merged.items():
         if location == "header" and name.strip().lower() in RESERVED_CALL_HEADERS:
             # MEHO sets this header itself (sign-in, cookie, target address,
@@ -1815,6 +1894,12 @@ def _populate_param_properties(
             continue
         prop_schema = _build_param_property(param, component_schemas)
         prop_schema["x-meho-param-loc"] = location
+        stored_chars += _assert_json_serializable(
+            op_id=op_id,
+            field="parameter_schema",
+            schema=prop_schema,
+            check=_after(budget.checker(op_id), stored_chars),
+        )
         prop_name = name
         if location == "path":
             _operator, prop_name = split_path_operator(name)

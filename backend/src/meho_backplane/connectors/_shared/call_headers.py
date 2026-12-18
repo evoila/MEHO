@@ -19,8 +19,9 @@ from collections.abc import Mapping
 __all__ = ["RESERVED_CALL_HEADERS", "merge_call_headers"]
 
 #: Header names (lower case) a call never sets. MEHO sets them itself: the
-#: sign-in, the session cookie, the target address, and the framing of the
-#: request body.
+#: sign-in, the session cookie, the target address, the framing of the
+#: request body, and the connection headers that apply to one hop only
+#: (RFC 9110 section 7.6.1).
 RESERVED_CALL_HEADERS: frozenset[str] = frozenset(
     {
         "authorization",
@@ -30,6 +31,11 @@ RESERVED_CALL_HEADERS: frozenset[str] = frozenset(
         "content-length",
         "transfer-encoding",
         "connection",
+        "keep-alive",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "upgrade",
     }
 )
 
@@ -53,7 +59,8 @@ def merge_call_headers(
     if clashes:
         raise ValueError(
             f"header parameters {clashes} may not be set by a call: MEHO sets these "
-            "headers itself (sign-in, session cookie, target address, or body framing)"
+            "headers itself (sign-in, session cookie, target address, body framing, "
+            "or connection)"
         )
     merged.update(call_headers)
     return merged

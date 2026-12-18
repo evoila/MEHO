@@ -1118,7 +1118,8 @@ twin can't shadow the op into being undispatchable).
 
 An `in: header` parameter whose name is reserved (any case:
 `Authorization`, `Proxy-Authorization`, `Cookie`, `Host`, `Content-Length`,
-`Transfer-Encoding`, `Connection` —
+`Transfer-Encoding`, and the one-hop connection headers `Connection`,
+`Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade` —
 `connectors/_shared/call_headers.RESERVED_CALL_HEADERS`) gets no property in
 the stored parameter schema, so `additionalProperties: false` refuses a call
 that names it. MEHO sets these headers itself; OpenAPI also says an
@@ -3878,6 +3879,14 @@ activity:
    about 50 times its size; GitHub's stores 0.6 times and Kubernetes
    `apps/v1` about 13 times. The budget is spent as each operation is
    built, so the refusal comes at the first operation past the limit.
+   Inside one operation, each parameter is checked as it is added, so
+   many parameters that name one large shared schema are refused before
+   the operation is walked or encoded whole. The text is measured in
+   parts (`_json_chars`: one parameter or one shared schema at a time),
+   so no JSON text longer than one part is built just to measure it.
+
+   An answer whose `Content-Length` is over 20 MiB is refused before its
+   body is read (`_reject_oversize_content_length`).
 
 6. **Oracle-free error messages that name the inline remedy.** Error
    messages never echo the operator-supplied URI, the resolved IP /

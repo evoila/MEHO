@@ -2776,7 +2776,19 @@ def _header_descriptor(method: str, header_names: list[str]) -> Any:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name",
-    ["Authorization", "authorization", " AUTHORIZATION ", "Cookie", "Host", "Proxy-Authorization"],
+    [
+        "Authorization",
+        "authorization",
+        " AUTHORIZATION ",
+        "Cookie",
+        "Host",
+        "Proxy-Authorization",
+        "Upgrade",
+        "TE",
+        "keep-alive",
+        "Proxy-Connection",
+        "Trailer",
+    ],
 )
 @pytest.mark.parametrize("method", ["GET", "POST"])
 async def test_call_header_with_a_reserved_name_is_refused_before_any_request(
@@ -2811,7 +2823,7 @@ async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name
     conn = _ApiKeyHttpConnector()
     async with respx.mock(base_url="https://vcenter.example.com", assert_all_called=False) as mock:
         route = mock.get("/api/items").respond(200, json={})
-        with pytest.raises(ValueError, match="may not be set by a call"):
+        with pytest.raises(ValueError, match="may not be set by a call") as get_error:
             await conn._request_json(
                 _make_target(),
                 "GET",
@@ -2819,7 +2831,7 @@ async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name
                 operator=_make_operator("tok"),
                 extra_headers={name: _FORGED_SECRET},
             )
-        with pytest.raises(ValueError, match="may not be set by a call"):
+        with pytest.raises(ValueError, match="may not be set by a call") as post_error:
             await conn._post_json(
                 _make_target(),
                 "/api/items",
@@ -2827,6 +2839,9 @@ async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name
                 extra_headers={name: _FORGED_SECRET},
             )
     assert not route.called
+    for error in (get_error, post_error):
+        assert _FORGED_SECRET not in str(error.value)
+        assert "key-tok" not in str(error.value)
     await conn.aclose()
 
 
