@@ -47,6 +47,18 @@ var serverTextRenderers = map[string]func(s string) string{
 		})
 		return b.String()
 	},
+	"describe auth model only": func(s string) string {
+		var b bytes.Buffer
+		printTargetSummary(&b, &api.Target{Name: "t", AuthModel: api.AuthModel(s)})
+		return b.String()
+	},
+	"describe high-risk source only": func(s string) string {
+		var b bytes.Buffer
+		highRisk := true
+		source := api.TargetHighRiskSource(s)
+		printTargetSummary(&b, &api.Target{Name: "t", HighRisk: &highRisk, HighRiskSource: &source})
+		return b.String()
+	},
 	"probe": func(s string) string {
 		var b bytes.Buffer
 		extras := map[string]interface{}{"note": s}
@@ -74,6 +86,13 @@ var serverTextRenderers = map[string]func(s string) string{
 	"list": func(s string) string {
 		var b bytes.Buffer
 		printTargetsTable(&b, []api.TargetSummary{{Name: s, Aliases: []string{s}, Product: s, Host: s}})
+		return b.String()
+	},
+	"list high-risk source only": func(s string) string {
+		var b bytes.Buffer
+		highRisk := true
+		source := api.TargetSummaryHighRiskSource(s)
+		printTargetsTable(&b, []api.TargetSummary{{Name: "t", HighRisk: &highRisk, HighRiskSource: &source}})
 		return b.String()
 	},
 }

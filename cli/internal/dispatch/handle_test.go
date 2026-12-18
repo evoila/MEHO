@@ -232,3 +232,23 @@ func TestWriteResultHandleWritesNothingWithoutHandle(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderShowsControlCharactersInHandleAndAuditIDAsEscapes — a handle
+// id and an audit id from the server with ESC, BEL, C1 or bidi
+// characters print them as visible escapes, never raw.
+func TestRenderShowsControlCharactersInHandleAndAuditIDAsEscapes(t *testing.T) {
+	hostile := `a\u001b[2Kb\u0007\u009b\u202e`
+	body := strings.Replace(reducedReply("complete"), reducedHandleID, hostile, 1)
+	body = strings.Replace(body, "11111111-2222-3333-4444-555555555555", hostile, 1)
+	r := callReduced(t, body)
+	var out bytes.Buffer
+	WriteResultHandle(&out, r.Handle, r.Delivery)
+	WriteAuditReceipt(&out, r.AuditID)
+	got := out.String()
+	if strings.Count(got, `\x1b`) != 3 {
+		t.Errorf("want the escape in both handle lines and the receipt, got %q", got)
+	}
+	if strings.ContainsAny(got, "\x1b\a\u009b\u202e") {
+		t.Errorf("raw ESC, BEL, C1 or bidi character in %q", got)
+	}
+}

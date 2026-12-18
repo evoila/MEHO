@@ -1195,8 +1195,10 @@ lines (indented JSON, an error message) and keeps the line breaks.
   characters (U+0080 to U+009F) and bidi controls as they are, so the
   pretty-printed JSON goes through `SafeLines` too. The tests also check
   the one-byte C1 form of ESC [ (U+009B) and the right-to-left override
-  (U+202E). `--json` and `targets discover --import-yaml` print the
-  data unchanged.
+  (U+202E). The connector kind, a target's sign-in model and who set
+  its high-risk mark, the result handle id and the `audit receipt:`
+  line are escaped too. `--json` and `targets discover --import-yaml`
+  print the data unchanged.
 - Commands not named here may print text from a server, a target or an
   API description as it is.
 

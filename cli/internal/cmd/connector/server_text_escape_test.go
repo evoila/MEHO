@@ -41,6 +41,12 @@ var serverTextRenderers = map[string]func(s string) string{
 		})
 		return b.String()
 	},
+	"review kind only": func(s string) string {
+		var b bytes.Buffer
+		kind := api.ConnectorReviewPayloadKind(s)
+		printReviewTable(&b, &api.ConnectorReviewPayload{ConnectorId: "c", Kind: &kind})
+		return b.String()
+	},
 	"groups": func(s string) string {
 		var b bytes.Buffer
 		printGroupsTable(&b, &api.ImportedGroupsResponse{
