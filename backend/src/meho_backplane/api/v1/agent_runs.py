@@ -56,7 +56,7 @@ from __future__ import annotations
 import contextlib
 import json
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Iterator
 from datetime import datetime
 from typing import Annotated, Final
 
@@ -65,6 +65,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from fastapi import status as http_status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.types import Send
 
 from meho_backplane.agent.invocation import (
     RUN_INPUT_MAX_CHARS,
@@ -595,22 +596,52 @@ async def _events_generator(
     name: str,
     inputs: str,
     work_ref: str | None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str]:
     """SSE generator: drive a fresh run inline, yield one frame per event.
 
-    A client disconnect propagates as :class:`asyncio.CancelledError` into
-    the pending iteration; the underlying loop's ``async with agent.iter``
-    cleanup cancels the run, and the cancellation re-raises so the task tree
-    unwinds per asyncio's contract (Sonar S7497).
+    The generator closes the invoker's stream itself when it ends, also
+    when its reader closes it early (the client went away) or its task is
+    cancelled. That close ends the run: the runtime's stream and the
+    heartbeat stop, and the run row gets its end state. A cancellation
+    re-raises, so the task tree unwinds per asyncio's contract (Sonar S7497).
 
-    The work_ref binding (#1662) is held for the whole stream so the run row
-    the stream creates inherits the change ticket; it resets when the
+    The work_ref binding is held for the whole stream so the run row the
+    stream creates inherits the change ticket; it resets when the
     generator finalises (stream end, client disconnect, cancel).
     """
     invoker = get_agent_invoker()
     with _bound_work_ref(work_ref):
-        async for run_id, event in invoker.stream_events(operator, name, inputs):
-            yield _format_event(run_id, event)
+        async with contextlib.aclosing(invoker.stream_events(operator, name, inputs)) as events:
+            async for run_id, event in events:
+                yield _format_event(run_id, event)
+
+
+class _RunEventsResponse(StreamingResponse):
+    """The event stream of one run. It closes its frame generator when the sending ends.
+
+    The sending ends when the run gave its last frame, when a send fails,
+    or when the request is cancelled because the client went away. The
+    close runs here, in the task that read the generator, and not later in
+    the garbage collector. So the run has its end state when the request
+    ends.
+    """
+
+    def __init__(self, frames: AsyncGenerator[str]) -> None:
+        super().__init__(
+            frames,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "X-Accel-Buffering": "no",
+            },
+        )
+        self._frames = frames
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            await self._frames.aclose()
 
 
 @router.post("/{name}/run/events")
@@ -626,7 +657,10 @@ async def run_agent_events(
     ``tool_result`` / ``final`` / ``error`` events as they happen. The run
     is recorded on a durable ``agent_run`` row, so a consumer can poll the
     run's recorded outcome after the stream ends (the ``data:`` field of
-    every frame carries the ``run_id``). A cross-tenant / absent name is
+    every frame carries the ``run_id``). When the client goes away before
+    the run gave its ``final`` or ``error`` event, the run stops and its
+    row is ``cancelled``, with the reason in ``error``, when the request
+    ends. A cross-tenant / absent name is
     404; a disabled definition is 409 — resolved before the stream opens so
     the error is a normal HTTP status, not a torn stream.
     """
@@ -663,11 +697,6 @@ async def run_agent_events(
             status_code=http_status.HTTP_429_TOO_MANY_REQUESTS,
             detail={"error": "budget_exceeded", "reason": exc.reason},
         ) from exc
-    return StreamingResponse(
-        _events_generator(operator, name, body.input, _header_work_ref(meho_work_ref)),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "X-Accel-Buffering": "no",
-        },
+    return _RunEventsResponse(
+        _events_generator(operator, name, body.input, _header_work_ref(meho_work_ref))
     )

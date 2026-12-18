@@ -554,6 +554,57 @@ def _record_cost(row: AgentRunRow, cost: Decimal | None) -> None:
         row.cost = Decimal(0)
 
 
+#: The ``error`` of a streamed run that was cancelled because its event stream
+#: was closed before the run gave its last event.
+CLIENT_GONE_RUN_TEXT: Final = "the client of the event stream went away before the run ended"
+
+
+@dataclass(slots=True)
+class _StreamedRunEnd:
+    """What the events of a streamed run say about how the run ended."""
+
+    #: From the ``final`` event. It also carries the run's usage, which is
+    #: charged to the person's spend cap like a run that is not streamed.
+    output: dict[str, object] | None = None
+    usage: TokenUsage | None = None
+    request_usages: tuple[TokenUsage, ...] = ()
+    #: From the ``error`` event, or the error that ended the stream.
+    error: str | None = None
+    #: One per ``turn`` event, so the same count as a run that is not streamed.
+    turns: int = 0
+    #: True once the runtime's stream has ended by itself.
+    ended: bool = False
+
+    def note(self, event: AgentRunEvent) -> None:
+        if event.kind is AgentRunEventKind.FINAL:
+            self.output = _project_output(event.data.get("output"))
+            self.usage = event.usage
+            self.request_usages = event.request_usages
+        elif event.kind is AgentRunEventKind.ERROR:
+            self.error = str(event.data.get("error"))
+        elif event.kind is AgentRunEventKind.TURN:
+            self.turns += 1
+
+    @property
+    def closed_early(self) -> bool:
+        """The stream was closed or cancelled before the run gave a terminal event.
+
+        Nobody reads such a run any more: it ends as ``cancelled``.
+        """
+        return not self.ended and self.error is None and self.output is None
+
+
+async def _close_stream(stream: AsyncIterator[AgentRunEvent] | None) -> None:
+    """Close the runtime's event stream now, in the task that read it.
+
+    A generator that is only dropped is closed later by the garbage
+    collector, in another task. Closing it here ends the model and tool
+    work of the run before the run row gets its end state.
+    """
+    if isinstance(stream, AsyncGenerator):
+        await stream.aclose()
+
+
 async def _finish_despite_cancel(work: Awaitable[None]) -> None:
     """Run the final accounting of a run to its end, also when the caller is cancelled.
 
@@ -992,17 +1043,28 @@ class AgentInvoker:
         run_id: uuid.UUID,
         *,
         request_usages: tuple[TokenUsage, ...],
+        cancel_reason: str | None = None,
     ) -> None:
         """Charge a cancelled run for the model calls it made, leaving its status alone.
 
         The cancel already wrote the terminal row. A run that is cancelled
         by a worker shutdown is not terminal; its row is left to the reaper.
+
+        With *cancel_reason* the run is first ended as ``cancelled`` with
+        that text in ``error``, in the same transaction: nobody reads its
+        event stream any more. A run that already has an end state (a person
+        stopped it) keeps that state.
         """
         sessionmaker = get_sessionmaker()
         async with sessionmaker() as session:
             row = await run_lifecycle.get_run(session, run_id)
             if row is None:  # pragma: no cover - row created moments earlier
                 return
+            if cancel_reason is not None:
+                with contextlib.suppress(run_lifecycle.IllegalTransitionError):
+                    await run_lifecycle.cancel_run_without_client(
+                        session, row, reason=cancel_reason
+                    )
             cost: Decimal | None = None
             if request_usages:
                 tenant_price = await tenant_model_prices.price_for_model(
@@ -1023,6 +1085,33 @@ class AgentInvoker:
                     cost=cost,
                 )
             await session.commit()
+
+    async def _end_streamed_run(
+        self,
+        run_id: uuid.UUID,
+        end: _StreamedRunEnd,
+        finished_usages: list[TokenUsage],
+    ) -> None:
+        """Store the end state of a streamed run: what its events said, else ``cancelled``.
+
+        *finished_usages* is the usage of the requests the run finished, so
+        a run that ends by an error or a closed stream is still charged.
+        """
+        if end.closed_early:
+            await self._charge_cancelled_run(
+                run_id,
+                request_usages=tuple(finished_usages),
+                cancel_reason=CLIENT_GONE_RUN_TEXT,
+            )
+            return
+        await self._finalize_run(
+            run_id,
+            output=end.output,
+            error=end.error,
+            usage=end.usage,
+            turns=end.turns,
+            request_usages=end.request_usages or tuple(finished_usages),
+        )
 
     async def _record_loop_failure(
         self,
@@ -1821,7 +1910,7 @@ class AgentInvoker:
         operator: Operator,
         name: str,
         inputs: str,
-    ) -> AsyncIterator[tuple[uuid.UUID, AgentRunEvent]]:
+    ) -> AsyncGenerator[tuple[uuid.UUID, AgentRunEvent]]:
         """Run an agent inline and yield ``(run_id, event)`` for SSE.
 
         Drives the seam's :meth:`~meho_backplane.agent.run.AgentRun.stream_events`
@@ -1830,6 +1919,13 @@ class AgentInvoker:
         handle. The terminal event (``final`` / ``error``) is also written
         to the run row, so a consumer that streamed a run can still poll its
         recorded outcome afterward.
+
+        The caller closes the stream (``aclose``) when it stops reading. A
+        stream that is closed, or whose task is cancelled, before the run
+        gave its terminal event ends the run as ``cancelled`` with
+        :data:`CLIENT_GONE_RUN_TEXT` in ``error``. The close stops the
+        runtime's stream and the heartbeat, and stores that state, before it
+        returns.
 
         Raises:
             AgentNotFoundError / AgentDisabledError: same as :meth:`run`.
@@ -1892,15 +1988,7 @@ class AgentInvoker:
             yield run_id, AgentRunEvent(kind=AgentRunEventKind.ERROR, data={"error": outcome.error})
             return
 
-        terminal_output: dict[str, object] | None = None
-        terminal_error: str | None = None
-        # The FINAL event carries the run's usage; finalize charges it to the
-        # person's spend cap, the same as :meth:`_run_loop_to_completion`.
-        usage: TokenUsage | None = None
-        request_usages: tuple[TokenUsage, ...] = ()
-        # Tally ``TURN`` events (one per model-request node, so == the
-        # non-streamed ``request_count``) to persist at finalize (#2743).
-        turns = 0
+        end = _StreamedRunEnd()
         # Bind the lineage contextvar so an ``invoke_agent`` call inside the
         # streamed run records its child against this run (G11.1-T7 #1067). The
         # stream runs inline in the SSE response coroutine, so the token reset
@@ -1925,6 +2013,7 @@ class AgentInvoker:
         # Usage of the requests the run finished, kept current by the runtime,
         # so a run that ends by an error or a closed stream is still charged.
         usage_sink: list[TokenUsage] = []
+        stream: AsyncIterator[AgentRunEvent] | None = None
         try:
             with without_tenant_role_source():
                 stream = self._runtime.stream_events(
@@ -1945,36 +2034,26 @@ class AgentInvoker:
                     try:
                         event = await anext(stream)
                     except StopAsyncIteration:
+                        end.ended = True
                         break
-                    if event.kind is AgentRunEventKind.FINAL:
-                        terminal_output = _project_output(event.data.get("output"))
-                        usage = event.usage
-                        request_usages = event.request_usages
-                    elif event.kind is AgentRunEventKind.ERROR:
-                        terminal_error = str(event.data.get("error"))
-                    elif event.kind is AgentRunEventKind.TURN:
-                        turns += 1
+                    end.note(event)
                     await events.save_event(event)
                 yield run_id, event
         except Exception as exc:
             # The runtime failed, also at its start: the run ends as failed.
-            terminal_error = str(exc)
+            end.error = str(exc)
             raise
         finally:
-            await heartbeat.close()
-            agent_run_audit_meta_var.reset(meta_token)
-            agent_session_id_var.reset(session_token)
-            current_agent_run_id_var.reset(run_token)
-            await _finish_despite_cancel(
-                self._finalize_run(
-                    run_id,
-                    output=terminal_output,
-                    error=terminal_error,
-                    usage=usage,
-                    turns=turns,
-                    request_usages=request_usages or tuple(usage_sink),
-                )
-            )
+            try:
+                # A step of the run, like the read of an event: no role note.
+                with without_tenant_role_source():
+                    await _close_stream(stream)
+            finally:
+                await heartbeat.close()
+                agent_run_audit_meta_var.reset(meta_token)
+                agent_session_id_var.reset(session_token)
+                current_agent_run_id_var.reset(run_token)
+                await _finish_despite_cancel(self._end_streamed_run(run_id, end, usage_sink))
 
 
 async def _resolve_child_definition(

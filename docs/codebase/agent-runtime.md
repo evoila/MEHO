@@ -765,6 +765,13 @@ persisted definition (T2 `AgentDefinitionService`), and the durable run row
   loop and is not an event of the run (for example a runtime that fails at
   the start of its stream) is stored as the run's error: the run ends as
   failed, and the error goes on to the caller.
+  The caller closes the stream (`aclose`) when it stops reading. A stream
+  that is closed, or whose task is cancelled, before the run gave its
+  `final` or `error` event ends the run as `cancelled`, with the reason in
+  `error` (`CLIENT_GONE_RUN_TEXT`). The close stops the seam's stream and
+  the heartbeat task, charges the model calls the run finished, and stores
+  the end state before it returns. A run that had given its `final` or
+  `error` event keeps that outcome.
 
 ### Whose identity a direct run uses (#4237)
 
@@ -864,6 +871,36 @@ The `final` event also carries the run's usage (`usage` and
 `request_usages`, with the requests of child runs), outside `data`. The
 invoker passes it to `_finalize_run`, so a streamed run gets its cost and
 is charged to the person's spend cap like a run that is not streamed.
+
+A reader that stops early closes the generator with `aclose`. The
+framework's run (`Agent.iter`) does not end on `GeneratorExit`, so the
+generator leaves it with an error of its own (`_StreamClosedError`),
+handles that error itself and gives no more events. The `final` event is
+given after the framework's run has ended.
+
+### When the client of the event stream goes away
+
+`POST /api/v1/agents/{name}/run/events` answers with `_RunEventsResponse`
+(`api/v1/agent_runs.py`). It closes its frame generator in a `finally`, in
+the task that read it, when the sending ends for any reason: the last
+frame was sent, a `send` failed, or the request was cancelled because the
+server reported the lost client. The close goes down the chain:
+`_events_generator` closes `AgentInvoker.stream_events`, which closes
+`_stream_delegated_run`, which closes the seam's stream. So when the
+request ends:
+
+- no generator of the stream is open, and none is left to the garbage
+  collector;
+- the heartbeat task of the run is done;
+- the run row is `cancelled`, with `error` set to "the client of the event
+  stream went away before the run ended", and has its cost;
+- the audit row of the request is stored, with the same fields as for a
+  client that stays.
+
+A client that asks for the run later (`GET /api/v1/agents/runs/{run_id}`)
+reads `status: cancelled`, that `error` text and no `output`. A run that
+gave its `final` or `error` event before the client went away reads
+`succeeded` or `failed`, as for a client that stays.
 
 ### Fronts
 

@@ -10260,7 +10260,7 @@
           "agents"
         ],
         "summary": "Run Agent Events",
-        "description": "Stream a fresh run's events for the named agent as Server-Sent Events.\n\nDrives a new run inline and emits ``turn`` / ``tool_call`` /\n``tool_result`` / ``final`` / ``error`` events as they happen. The run\nis recorded on a durable ``agent_run`` row, so a consumer can poll the\nrun's recorded outcome after the stream ends (the ``data:`` field of\nevery frame carries the ``run_id``). A cross-tenant / absent name is\n404; a disabled definition is 409 \u2014 resolved before the stream opens so\nthe error is a normal HTTP status, not a torn stream.",
+        "description": "Stream a fresh run's events for the named agent as Server-Sent Events.\n\nDrives a new run inline and emits ``turn`` / ``tool_call`` /\n``tool_result`` / ``final`` / ``error`` events as they happen. The run\nis recorded on a durable ``agent_run`` row, so a consumer can poll the\nrun's recorded outcome after the stream ends (the ``data:`` field of\nevery frame carries the ``run_id``). When the client goes away before\nthe run gave its ``final`` or ``error`` event, the run stops and its\nrow is ``cancelled``, with the reason in ``error``, when the request\nends. A cross-tenant / absent name is\n404; a disabled definition is 409 \u2014 resolved before the stream opens so\nthe error is a normal HTTP status, not a torn stream.",
         "operationId": "run_agent_events_api_v1_agents__name__run_events_post",
         "parameters": [
           {

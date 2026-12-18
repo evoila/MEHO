@@ -103,6 +103,7 @@ __all__ = [
     "RunNotOwnedCancellationError",
     "UnauthorizedCancellationError",
     "cancel_run",
+    "cancel_run_without_client",
     "claim_lease",
     "create_run",
     "fail_run",
@@ -987,3 +988,34 @@ async def cancel_run(
         raise RunNotOwnedCancellationError(operator_sub=operator.sub, role=role)
 
     return await _end(session, row, AgentRunStatus.CANCELLED)
+
+
+async def cancel_run_without_client(
+    session: AsyncSession,
+    row: AgentRun,
+    *,
+    reason: str,
+) -> AgentRun:
+    """Transition a run to ``cancelled`` because nobody reads its event stream any more.
+
+    MEHO itself ends the run here, so there is no role check: the caller is
+    the code that ran the stream, not a person's request. ``error`` gets
+    *reason*, so a later read of the run says why it was cancelled. A run
+    that a person cancels through :func:`cancel_run` has no ``error``.
+
+    Args:
+        session: Open :class:`AsyncSession`; flushed, not committed.
+        row: The non-terminal :class:`AgentRun`.
+        reason: Why the run was cancelled, in words a person can read.
+
+    Returns:
+        The mutated, flushed row.
+
+    Raises:
+        IllegalTransitionError: The run is already terminal. The row is
+            left as it was.
+    """
+    await _end(session, row, AgentRunStatus.CANCELLED)
+    row.error = reason
+    await session.flush()
+    return row
