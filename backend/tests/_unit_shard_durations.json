@@ -507,6 +507,7 @@
   "tests/test_connectors_bind9_served_check.py": 1.4,
   "tests/test_connectors_bind9_write_lock.py": 4.33,
   "tests/test_connectors_bind9_write_script.py": 3.67,
+  "tests/test_connectors_call_headers.py": 2.5,
   "tests/test_connectors_caller_address_ops.py": 0.28,
   "tests/test_connectors_credential_backend.py": 0.47,
   "tests/test_connectors_dial_guard.py": 2.65,
