@@ -13,13 +13,20 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Only the ingress controller's namespace may reach the backplane.
-    # The selector matches RKE2's `ingress-nginx` namespace by default;
-    # override `networkPolicy.ingressControllerNamespace` per environment.
+    # Only the ingress controller may reach the backplane, chosen by the
+    # name of its namespace (`networkPolicy.ingressControllerNamespace`).
+    # With `global.openshift: true` the rule chooses OpenShift's router by
+    # the label OpenShift sets for it instead. In a data center the router
+    # runs on the host network, so its traffic does not come from the
+    # `openshift-ingress` namespace, but this label still matches it.
     - from:
         - namespaceSelector:
             matchLabels:
+              {{- if and .Values.global .Values.global.openshift }}
+              policy-group.network.openshift.io/ingress: ""
+              {{- else }}
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressControllerNamespace }}
+              {{- end }}
       ports:
         - port: 8000
           protocol: TCP
@@ -146,6 +153,24 @@ spec:
         - port: 6379
           protocol: TCP
     {{- end }}
+    {{- if and .Values.global .Values.global.openshift }}
+    # DNS on OpenShift. Without this rule every other egress rule above
+    # fails on name resolution. OpenShift's DNS pods carry the label of
+    # their operator and answer on port 5353, UDP and TCP. The rule sees
+    # the pod's port, not the port 53 of the Service in front of them.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+          podSelector:
+            matchLabels:
+              dns.operator.openshift.io/daemonset-dns: default
+      ports:
+        - port: 5353
+          protocol: UDP
+        - port: 5353
+          protocol: TCP
+    {{- else }}
     # DNS — UDP/53 to kube-dns / CoreDNS. Without this rule every other
     # egress rule above fails on name resolution. The selector matches the
     # standard `k8s-app: kube-dns` label CoreDNS ships with by default.
@@ -157,6 +182,7 @@ spec:
       ports:
         - port: 53
           protocol: UDP
+    {{- end }}
     {{- with .Values.networkPolicy.ingressControllerEgress.podLabels }}
     # The backplane's own console address (#6612): the first-start
     # `certificate` check connects to it. The host port or Service in front

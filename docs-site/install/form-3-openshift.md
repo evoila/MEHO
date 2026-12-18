@@ -403,9 +403,10 @@ This file:
 - names the Secret `meho-core-tls` for the certificate, the one the
   install makes when you bring none. Your `values.yaml` below sets the
   same name with your release name, `$REL-core-tls`;
-- turns the network rules off (#4050). In a data center the router runs
-  on the host network, so the rules would block it. MEHO can then reach
-  every network the cluster can reach.
+- turns every network rule on (#4050). The router reaches MEHO and
+  Keycloak by the label OpenShift sets for it, also when it runs on the
+  host network. MEHO itself may reach only its own parts and DNS, so you
+  list the systems it manages below.
 
 `values.yaml` holds your install's own values. The command fills in the
 host and makes a new tenant id, a UUID you keep for the life of the
@@ -472,13 +473,23 @@ coreVault:
 EOF
 ```
 
-**Targets on private addresses.** MEHO refuses a target on a private
-address (for example `192.168.x.x` or `10.x.x.x`) by default, also
-though the network rules are off here. List only the networks of the
-systems MEHO manages, separated by commas. Never `0.0.0.0/0`:
+**The systems MEHO manages.** MEHO may reach only its own parts and
+DNS. List every system MEHO must reach in `networkPolicy.extraEgress`,
+one rule for each network and port. MEHO also refuses a target on a
+private address (for example `192.168.x.x` or `10.x.x.x`) by default, so
+list the same networks in `config.targetSsrfAllowlist`, separated by
+commas. Never `0.0.0.0/0`:
 
 ```bash
 cat > values-targets.yaml <<EOF
+networkPolicy:
+  extraEgress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32
+      ports:
+        - port: 443
+          protocol: TCP
 config:
   targetSsrfAllowlist: "192.0.2.0/24"
 EOF
