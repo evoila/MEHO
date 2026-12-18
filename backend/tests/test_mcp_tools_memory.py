@@ -65,7 +65,7 @@ from meho_backplane.memory.snippet import SNIPPET_MAX_CHARS
 from meho_backplane.operations.delivery_budget import measure_delivered_wire_bytes
 from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import RESULT_COMPLETE_RESPONSE_WIRE_MIN_BYTES, get_settings
-from meho_backplane.untrusted_text import BLOCK_END, BLOCK_START, wrap_untrusted_text
+from meho_backplane.untrusted_text import BLOCK_END, BLOCK_START, DATA_NOTICE, wrap_untrusted_text
 from tests.mcp_test_fixtures import (
     client_with_operator,  # noqa: F401 — pytest-discovered fixture
     isolated_registry,  # noqa: F401 — pytest-discovered autouse fixture
@@ -307,6 +307,7 @@ async def test_tools_call_search_memory_returns_ranked_hits(
     assert payload["delivery"] == "complete"
     assert payload["omitted_hits"] == 0
     assert payload["snippet_max_chars"] == SNIPPET_MAX_CHARS
+    assert payload["data_notice"] == DATA_NOTICE
     # Text block and structuredContent carry the same object.
     assert body["result"]["structuredContent"] == payload
     hit = payload["hits"][0]
@@ -431,7 +432,21 @@ def test_search_memory_drops_low_ranked_hits_over_wire_limit(
     assert payload["omitted_hits"] == len(hits) - len(kept)
     assert [h["rank"] for h in kept] == list(range(1, len(kept) + 1))
     assert "limit" in payload["remediation"]
+    # The notice is part of the measured answer, so it never pushes it over.
+    assert payload["data_notice"] == DATA_NOTICE
     assert measure_delivered_wire_bytes(payload) <= max_bytes
+
+
+@pytest.mark.parametrize("client_with_operator", [TenantRole.OPERATOR], indirect=True)
+def test_search_memory_with_no_hits_still_carries_the_data_notice(
+    client_with_operator: tuple[TestClient, Operator],  # noqa: F811
+) -> None:
+    """An empty search is complete, has no hits, and still says its text is data."""
+    client, _op = client_with_operator
+    payload = _search(client, [], "nothing matches")
+    assert payload["hits"] == []
+    assert payload["delivery"] == "complete"
+    assert payload["data_notice"] == DATA_NOTICE
 
 
 @pytest.mark.parametrize(

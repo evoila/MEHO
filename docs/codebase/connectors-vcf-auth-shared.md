@@ -78,7 +78,11 @@ The test is `backend/tests/test_connectors_vcf_shared_auth.py`.
   raises `SessionLoginError` naming the target. The 401-retry-once loop
   around downstream calls stays in the consuming connector; only the
   login round trip is shared. `request_extensions` carries the target's
-  TLS settings for the login request.
+  TLS settings for the login request. The answer is read with the same
+  byte cap and one-coding rule as an operation answer
+  (`_read_capped_json_response`), so an answer over the cap, or one that
+  names more than one `Content-Encoding` coding, raises
+  `ResponseTooLargeError`.
 - **`session_establish_auth_error(exc, *, message, target=None,
   target_name=None)`** — turns an `httpx.HTTPStatusError` from a login into
   a `ConnectorAuthError` when the status is 401 or 403, else returns `None`.
