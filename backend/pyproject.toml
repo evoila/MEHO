@@ -185,6 +185,13 @@ docs = [
     "mkdocs-material>=9.7.7",
     "mike>=2.2.0",
 ]
+# API fuzz test (tests/fuzz/api_fuzz.py, nightly only). Schemathesis brings
+# jsonschema-rs; the OpenAPI import builds its own jsonschema validator, so it
+# answers the same with or without it. The nightly workflow uses
+# `uv sync --locked --group fuzz`; a plain `uv sync` does not install it.
+fuzz = [
+    "schemathesis>=4.35",
+]
 # Build backend, pinned into the lock so the image build fetches it through
 # uv's reliable locked-download path (direct wheel URLs) instead of a fresh
 # build-isolation resolution. That fresh resolve — an index query plus a PEP

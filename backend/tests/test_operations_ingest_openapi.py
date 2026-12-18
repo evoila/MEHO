@@ -2663,6 +2663,75 @@ def test_yaml_spec_with_a_recursive_alias_in_a_mapping_is_refused(content: bytes
         _decode_spec(content)
 
 
+_SPEC_HEAD = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\n"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("[" * 100_000 + "]" * 100_000, id="json"),
+        pytest.param(_SPEC_HEAD + "paths: " + "[" * 100_000 + "]" * 100_000, id="yaml"),
+    ],
+)
+def test_spec_nested_too_deep_is_refused_as_invalid(content: str) -> None:
+    """Deep nesting is a clean refusal (400), not a RecursionError (500).
+
+    The ingest pipeline reads ``info.version`` first, so that read must refuse it too.
+    """
+    with pytest.raises(InvalidSpecError, match="nested too deep"):
+        parse_openapi("fuzz.yaml", content=content)
+    with pytest.raises(InvalidSpecError, match="nested too deep"):
+        read_spec_info_version("fuzz.yaml", content=content)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param('{"openapi": "3.0.3", "x": ' + "1" * 5000 + "}", id="json"),
+        pytest.param(_SPEC_HEAD + "paths: {}\nx: " + "1" * 5000 + "\n", id="yaml"),
+    ],
+)
+def test_spec_with_a_number_too_long_to_read_is_refused_as_invalid(content: str) -> None:
+    """Python refuses to read a number with more than 4300 digits (ValueError, a 500)."""
+    for read in (parse_openapi, read_spec_info_version):
+        with pytest.raises(InvalidSpecError, match="value that cannot be read"):
+            read("fuzz.yaml", content=content)
+
+
+def test_spec_with_malformed_json_still_raises_the_decode_error() -> None:
+    """Only the errors above become InvalidSpecError; a JSON syntax error keeps its type."""
+    with pytest.raises(json.JSONDecodeError):
+        read_spec_info_version("fuzz.json", content='{"openapi": ')
+
+
+def test_spec_with_an_unquoted_response_code_is_refused_with_the_fix() -> None:
+    """YAML reads ``200:`` as a number; the refusal says to quote it."""
+    content = _SPEC_HEAD + "paths:\n  /a:\n    get:\n      responses:\n"
+    content += "        200: {description: ok}\n"
+    with pytest.raises(InvalidSpecError, match="Put the key in quotes"):
+        parse_openapi("fuzz.yaml", content=content)
+    quoted = content.replace("200:", "'200':")
+    assert [proto.op_id for proto in parse_openapi("fuzz.yaml", content=quoted)]
+
+
+def test_metaschema_refusal_keeps_its_shape_when_jsonschema_rs_is_picked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """openapi-spec-validator can switch to jsonschema-rs; MEHO's check does not.
+
+    jsonschema-rs comes with the ``fuzz`` dependency group. Its errors have no
+    ``json_path``, and a number key raises ``ValueError``: both were a 500.
+    """
+    monkeypatch.setenv("OPENAPI_SPEC_VALIDATOR_SCHEMA_VALIDATOR_BACKEND", "jsonschema-rs")
+    with pytest.raises(InvalidSpecError, match="metaschema") as excinfo:
+        parse_openapi("docs:widgets/spec.yaml", content=METASCHEMA_INVALID_RESPONSES_30.read_text())
+    assert "$.paths['/widgets'].get.responses" in str(excinfo.value)
+    content = _SPEC_HEAD + "paths:\n  /a:\n    get:\n      responses:\n"
+    content += "        200: {description: ok}\n"
+    with pytest.raises(InvalidSpecError, match="Put the key in quotes"):
+        parse_openapi("fuzz.yaml", content=content)
+
+
 def test_yaml_spec_with_a_shared_anchor_is_not_recursive() -> None:
     """An anchor used in several places, but not inside itself, still loads."""
     parsed = _decode_spec(

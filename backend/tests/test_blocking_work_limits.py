@@ -406,6 +406,28 @@ def test_loader_reads_plain_yaml_like_safe_load() -> None:
     assert load_yaml_no_alias(text) == yaml.safe_load(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("a: 2001-02-30\n", id="date-that-does-not-exist"),
+        pytest.param("a: !!timestamp\n", id="empty-timestamp"),
+        pytest.param("[" * 5_000 + "]" * 5_000, id="nested-too-deep"),
+    ],
+)
+def test_loader_gives_a_yaml_error_for_text_it_cannot_read(text: str) -> None:
+    # The safe loader raises ValueError, AttributeError or RecursionError
+    # here; the import routes catch only yaml.YAMLError.
+    with pytest.raises(yaml.YAMLError, match="cannot be read as YAML"):
+        load_yaml_no_alias(text)
+
+
+def test_both_imports_give_the_parse_error_for_a_date_that_does_not_exist() -> None:
+    with pytest.raises(ImportParseError, match="parse YAML"):
+        _parse_targets_yaml("targets:\n  - name: t1\n    added: 2001-02-30\n")
+    with pytest.raises(BulkParseError, match="could not parse"):
+        parse_bulk_rows("edges:\n  - since: 2001-02-30\n")
+
+
 def test_targets_import_gives_the_parse_error_for_an_alias_file() -> None:
     text = "targets:\n  - name: t1\n    product: p\n    host: h\n    x: &e {k: v}\n    y: *e\n"
     with pytest.raises(ImportParseError, match="parse YAML"):
