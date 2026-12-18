@@ -426,6 +426,15 @@ def test_networkpolicy_off_removes_both_rules() -> None:
     assert not _login_rules(*off)
 
 
+def test_networkpolicy_set_to_null_keeps_both_rules_on(tmp_path: Path) -> None:
+    # Helm fills a null block back in from the subchart default, so an empty
+    # setting must not open Keycloak to every pod.
+    values = tmp_path / "null.yaml"
+    values.write_text("coreKeycloak:\n  networkPolicy: null\n")
+    assert "NetworkPolicy" in _keycloak_docs("-f", str(values))
+    assert len(_login_rules("-f", str(values))) == 1
+
+
 def test_no_login_rule_without_the_built_in_keycloak() -> None:
     assert not [d for d in _render() if _is_login_rule(d)]
 
