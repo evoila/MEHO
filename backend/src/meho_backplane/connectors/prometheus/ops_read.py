@@ -150,6 +150,44 @@ def _augment_numeric_samples(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+#: The PromQL result types and whether each one's ``result`` is a list of series.
+_RESULT_TYPES = {"vector": True, "matrix": True, "scalar": False, "string": False}
+
+
+def _success_data(payload: Any, what: str) -> Any:
+    """Return the ``data`` of a ``status: success`` answer, or raise.
+
+    The error names only what was wrong, never the answer's text.
+    """
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        raise RuntimeError(f"{what}: the Prometheus answer is not a success answer")
+    return payload.get("data")
+
+
+def _check_query_answer(payload: Any, what: str) -> None:
+    """Raise unless *payload* is a query answer with a known result type and shape."""
+    data = _success_data(payload, what)
+    result_type = data.get("resultType") if isinstance(data, dict) else None
+    if result_type not in _RESULT_TYPES:
+        raise RuntimeError(f"{what}: the Prometheus answer has no known result type")
+    result = data.get("result")
+    if _RESULT_TYPES[result_type]:
+        if not isinstance(result, list) or not all(isinstance(row, dict) for row in result):
+            raise RuntimeError(f"{what}: the {result_type} result is not a list of series")
+    elif not (isinstance(result, list) and len(result) == 2):
+        raise RuntimeError(f"{what}: the {result_type} result is not a [time, value] pair")
+
+
+def _check_list_answer(payload: Any, what: str, field: str | None, row_type: type) -> None:
+    """Raise unless the answer's ``data`` (or ``data[field]``) is a list of *row_type*."""
+    data = _success_data(payload, what)
+    if field is not None:
+        data = data.get(field) if isinstance(data, dict) else None
+    name = f"data.{field}" if field is not None else "data"
+    if not isinstance(data, list) or not all(isinstance(row, row_type) for row in data):
+        raise RuntimeError(f"{what}: '{name}' in the Prometheus answer is not a list")
+
+
 _TARGET_HEALTH_STATES = ("up", "down", "unknown")
 
 
@@ -281,6 +319,7 @@ class PrometheusReadOps(_Base):
             if value is not None:
                 query[key] = value
         payload = await self._api_get(target, "/api/v1/query", operator=operator, params=query)
+        _check_query_answer(payload, "prometheus.query")
         return _augment_numeric_samples(payload)
 
     async def query_range(
@@ -306,6 +345,7 @@ class PrometheusReadOps(_Base):
         payload = await self._api_get(
             target, "/api/v1/query_range", operator=operator, params=query
         )
+        _check_query_answer(payload, "prometheus.query_range")
         return _augment_numeric_samples(payload)
 
     async def series(
@@ -322,7 +362,9 @@ class PrometheusReadOps(_Base):
             value = params.get(key)
             if value is not None:
                 query[key] = value
-        return await self._api_get(target, "/api/v1/series", operator=operator, params=query)
+        payload = await self._api_get(target, "/api/v1/series", operator=operator, params=query)
+        _check_list_answer(payload, "prometheus.series", None, dict)
+        return payload
 
     async def labels(
         self, operator: Operator, target: Any, params: dict[str, Any]
@@ -336,9 +378,11 @@ class PrometheusReadOps(_Base):
             value = params.get(key)
             if value is not None:
                 query[key] = value
-        return await self._api_get(
+        payload = await self._api_get(
             target, "/api/v1/labels", operator=operator, params=query or None
         )
+        _check_list_answer(payload, "prometheus.labels", None, str)
+        return payload
 
     async def targets(
         self, operator: Operator, target: Any, params: dict[str, Any]
@@ -351,6 +395,9 @@ class PrometheusReadOps(_Base):
         payload = await self._api_get(
             target, "/api/v1/targets", operator=operator, params=query or None
         )
+        # Prometheus always sends ``activeTargets`` (``[]`` for state=dropped),
+        # so a missing list is a broken answer, not "no targets are down".
+        _check_list_answer(payload, "prometheus.targets", "activeTargets", dict)
         return _augment_target_health(payload)
 
     async def rules(
@@ -361,14 +408,20 @@ class PrometheusReadOps(_Base):
         rule_type = params.get("type")
         if rule_type is not None:
             query["type"] = rule_type
-        return await self._api_get(target, "/api/v1/rules", operator=operator, params=query or None)
+        payload = await self._api_get(
+            target, "/api/v1/rules", operator=operator, params=query or None
+        )
+        _check_list_answer(payload, "prometheus.rules", "groups", dict)
+        return payload
 
     async def alerts(
         self, operator: Operator, target: Any, params: dict[str, Any]
     ) -> dict[str, Any]:
         """``prometheus.alerts`` -- ``GET /api/v1/alerts``."""
         del params  # declared empty in schema
-        return await self._api_get(target, "/api/v1/alerts", operator=operator)
+        payload = await self._api_get(target, "/api/v1/alerts", operator=operator)
+        _check_list_answer(payload, "prometheus.alerts", "alerts", dict)
+        return payload
 
     async def raw_get(
         self, operator: Operator, target: Any, params: dict[str, Any]

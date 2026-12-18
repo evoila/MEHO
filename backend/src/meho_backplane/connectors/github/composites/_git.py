@@ -298,6 +298,12 @@ async def git_tree_view_composite(
         _TREE_PATH, params={"recursive": "1"} if recursive else None, tree=tree
     )
     raw_entries = payload.get("tree")
+    truncated = payload.get("truncated")
+    # A broken answer must not read as an empty tree, nor as a whole one.
+    if not isinstance(raw_entries, list) or not all(isinstance(e, dict) for e in raw_entries):
+        raise RuntimeError("GitHub's tree answer has no list of entries")
+    if not isinstance(truncated, bool):
+        raise RuntimeError("GitHub's tree answer does not say whether it is truncated")
     entries = [
         {
             "path": entry.get("path"),
@@ -306,13 +312,12 @@ async def git_tree_view_composite(
             "sha": entry.get("sha"),
             "size": entry.get("size"),
         }
-        for entry in (raw_entries if isinstance(raw_entries, list) else [])
-        if isinstance(entry, dict)
+        for entry in raw_entries
     ]
     return {
         "sha": payload.get("sha"),
         "recursive": recursive,
-        "truncated": bool(payload.get("truncated", False)),
+        "truncated": truncated,
         "entry_count": len(entries),
         "entries": entries,
     }

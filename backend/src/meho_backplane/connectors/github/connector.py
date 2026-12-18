@@ -484,9 +484,24 @@ class GitHubRestConnector(HttpConnector):
         ``error_code`` from the T11 envelope (when one fired) is
         surfaced separately under ``extras['error_code']``.
         """
+        from meho_backplane.connectors.github.composites._names import check_github_name
+
         probed_at = datetime.now(UTC)
         eff_operator = operator if operator is not None else synthesise_system_operator()
         repo_path = _extract_repo_path(target.host)
+        if repo_path is not None and any(
+            check_github_name(part) is not None for part in repo_path.split("/")
+        ):
+            # ``owner/..`` would send the probe and the workflow reads to
+            # another API path. Refuse before any request.
+            return unreachable_fingerprint(
+                ValueError("the target's host does not name a plain owner/repo"),
+                vendor="github",
+                product="gh",
+                probe_method="GET /repos/{owner}/{repo}",
+                probed_at=probed_at,
+                reason="other",
+            )
         if repo_path is None:
             probe_method = "GET /user/installations"
             path = "/user/installations"

@@ -44,12 +44,24 @@ Every dispatched request flows through `_api_get`, which calls
    (TSDB-delete, clean-tombstones, snapshot) is POST-only, so the GET
    gate already neutralises it; the path is blocklisted too so "admin is
    unreachable" holds by construction.
-4. **traversal guard** — a `..` segment is rejected so a crafted path
-   cannot climb out of the prefix.
+4. **plain parts only** — every part after `/api/v1/` may hold only
+   letters, digits, `_`, `-`, `.` and `:`. An empty, `.` or `..` part is
+   refused, and so are `%`, `?`, `#`, `\`, spaces and control
+   characters. So `/api/v1//admin/...`, `/api/v1/%61dmin/...` and
+   `/api/v1/../-/reload` cannot get past the checks above. Query values
+   go in the `query` object, never in the path.
 
 The gate runs on the API-relative `logical_path` (the op's declared
 path), *before* the per-target mount prefix is applied — so the allowlist
 is checked against the caller's intent, not the wire path.
+
+Every typed read checks the answer before it returns it: `status` must be
+`success`, and `data` must have the shape of that read (a known
+`resultType` with a matching `result` for `query` / `query_range`, a list
+for `series` / `labels`, a list of objects in `activeTargets`, `groups` or
+`alerts`). Any other answer raises, so a broken `targets` answer never
+reads as "0 targets down". A failed probe's `reason` is only the error
+class and HTTP status, never the error text.
 
 ## Ops
 

@@ -142,6 +142,10 @@ configured). `Version` (e.g. `"v3.3.9+abc1234"`) becomes the canonical
 are the gRPC-gateway-serialized proto field names (PascalCase) from
 `server/version/version.proto`.
 
+`route_path` refuses an empty, `.` or `..` name, and a name with a control
+character, before any request: the URL encoding keeps dots, and the HTTP
+client resolves `..`, so `app.delete` of `..` would reach another path.
+
 On transport or status error, returns `FingerprintResult(reachable=False,
 extras={"error": "<ExcType>: <message>"})`.
 
@@ -205,7 +209,10 @@ When a value is missing, empty, or not a string, the column is the lowercase
 `_augment_app_health` in `connector.py` changes the parsed body in place and
 leaves the raw `status` / `metadata` objects byte-identical. A body without an
 `items` list (ArgoCD sends `items: null` when there are no apps) is returned
-unchanged. This is the same in-place shape as the Prometheus
+unchanged. Every list read (`app.list`, `appproject.list`, `repo.list`,
+`cluster.list`) first checks the answer with `_checked_list`: it must be an
+object whose `items` is null, missing, or a list of objects. Any other answer
+raises and never reads as "no apps". This is the same in-place shape as the Prometheus
 `_augment_numeric_samples` helper (see
 [`connectors-prometheus.md`](connectors-prometheus.md)).
 

@@ -318,6 +318,7 @@ ISSUE_VIEW_RESPONSE_SCHEMA: dict[str, Any] = {
         "assignees",
         "parent",
         "sub_issues",
+        "sub_issues_complete",
         "comment_count",
         "comments",
     ],
@@ -356,6 +357,13 @@ ISSUE_VIEW_RESPONSE_SCHEMA: dict[str, Any] = {
             "description": "The direct sub-issues, in GitHub's order.",
             "items": _LINKED_ISSUE_SCHEMA,
         },
+        "sub_issues_complete": {
+            "type": "boolean",
+            "description": (
+                "False when the issue has more sub-issues than MEHO reads "
+                "(10 pages of 100); sub_issues then holds the first 1,000."
+            ),
+        },
         "comment_count": {"type": "integer", "description": "The number of comments."},
         "comments": {
             "type": "array",
@@ -379,7 +387,7 @@ ISSUE_VIEW_LLM_INSTRUCTIONS: dict[str, Any] = {
         "{number, id, node_id, title, body, state, state_reason, labels, assignees, "
         "author, created_at, updated_at, closed_at, html_url, is_pull_request, parent: "
         "{number, id, title, state, repository, html_url} | null, sub_issues: [...], "
-        "comment_count, comments: [{id, author, created_at, body, html_url}]}."
+        "sub_issues_complete, comment_count, comments: [{id, author, created_at, body, html_url}]}."
     ),
     "next_step": (
         "A 404 means the issue does not exist or the connector cannot see it. Use id with "

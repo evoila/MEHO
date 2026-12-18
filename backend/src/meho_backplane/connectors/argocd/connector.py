@@ -182,6 +182,24 @@ def _nested_str(obj: Any, *keys: str) -> str:
     return obj if isinstance(obj, str) and obj else _MISSING
 
 
+def _checked_list(payload: Any, what: str) -> dict[str, Any]:
+    """Return *payload* when it is an ArgoCD list answer, else raise.
+
+    ArgoCD sends ``{"items": [...], "metadata": {...}}``, with
+    ``items: null`` (or no ``items``) when the list is empty. Any other
+    shape, or an item that is not an object, is a broken answer and must
+    not read as "nothing there". The error names only the shape.
+    """
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"{what}: the ArgoCD answer is not an object")
+    items = payload.get("items")
+    if items is not None and (
+        not isinstance(items, list) or not all(isinstance(item, dict) for item in items)
+    ):
+        raise RuntimeError(f"{what}: 'items' in the ArgoCD answer is not a list of objects")
+    return payload
+
+
 def _augment_app_health(payload: dict[str, Any]) -> dict[str, Any]:
     """Attach flat ``health_status`` / ``sync_status`` / ``name`` to each app.
 
@@ -557,11 +575,10 @@ class ArgoCdConnector(HttpConnector):
         selector = params.get("selector")
         if selector:
             query["selector"] = selector
-        return _augment_app_health(
-            await self._get_json(
-                target, route_path(APP_LIST_ROUTE), operator=operator, params=query or None
-            )
+        payload = await self._get_json(
+            target, route_path(APP_LIST_ROUTE), operator=operator, params=query or None
         )
+        return _augment_app_health(_checked_list(payload, "argocd.app.list"))
 
     async def app_get(
         self,
@@ -634,7 +651,8 @@ class ArgoCdConnector(HttpConnector):
         ``destinations`` / resource allow- and deny-lists).
         """
         del params  # schema declares the param object empty
-        return await self._get_json(target, route_path(PROJECT_LIST_ROUTE), operator=operator)
+        payload = await self._get_json(target, route_path(PROJECT_LIST_ROUTE), operator=operator)
+        return _checked_list(payload, "argocd.appproject.list")
 
     async def repo_list(
         self,
@@ -658,7 +676,9 @@ class ArgoCdConnector(HttpConnector):
         """
         del params  # schema declares the param object empty
         payload = await self._get_json(target, route_path(REPO_LIST_ROUTE), operator=operator)
-        redacted: dict[str, Any] = redact_argocd_credentials(payload)
+        redacted: dict[str, Any] = redact_argocd_credentials(
+            _checked_list(payload, "argocd.repo.list")
+        )
         return redacted
 
     async def cluster_list(
@@ -683,12 +703,12 @@ class ArgoCdConnector(HttpConnector):
         broad-RBAC token makes ``argocd-server`` include it.
         """
         del params  # schema declares the param object empty
-        payload = await self._get_json(target, route_path(CLUSTER_LIST_ROUTE), operator=operator)
-        items = payload.get("items")
-        if isinstance(items, list):
-            for item in items:
-                if isinstance(item, dict):
-                    item.pop("config", None)
+        payload = _checked_list(
+            await self._get_json(target, route_path(CLUSTER_LIST_ROUTE), operator=operator),
+            "argocd.cluster.list",
+        )
+        for item in payload.get("items") or []:
+            item.pop("config", None)
         return payload
 
     # ------------------------------------------------------------------

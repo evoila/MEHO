@@ -165,7 +165,11 @@ async def ticket_event_workflow_check(
     try:
         files = await _list_workflow_files(connector, target, operator, repo_path)
     except (httpx.HTTPError, OSError, RuntimeError) as exc:
-        return _unknown(f"reading {_WORKFLOWS_DIR} failed: {type(exc).__name__}: {exc}")
+        # The error class (and HTTP status) only: the error text can echo GitHub's answer.
+        status = (
+            f" HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else ""
+        )
+        return _unknown(f"reading {_WORKFLOWS_DIR} failed: {type(exc).__name__}{status}")
     if files is None:
         return _unknown(f"GitHub's answer for {_WORKFLOWS_DIR} is not a folder listing")
 

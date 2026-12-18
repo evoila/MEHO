@@ -191,8 +191,14 @@ def _linked(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _rows(payload: object) -> list[dict[str, Any]]:
-    return [row for row in payload if isinstance(row, dict)] if isinstance(payload, list) else []
+def _rows(payload: object, what: str) -> list[dict[str, Any]]:
+    """Return the rows of a list answer, or raise when it is not a list of objects.
+
+    A broken answer must not read as "no issues". The error names only the shape.
+    """
+    if not isinstance(payload, list) or not all(isinstance(row, dict) for row in payload):
+        raise RuntimeError(f"GitHub's {what} answer is not a list of objects")
+    return payload
 
 
 def _repo(
@@ -230,7 +236,7 @@ async def _list_issues(
     hits: list[dict[str, Any]] = []
     page = 1
     while True:
-        rows = _rows(await repo.get(_ISSUES_PATH, params={**query, "page": page}))
+        rows = _rows(await repo.get(_ISSUES_PATH, params={**query, "page": page}), "issue list")
         hits.extend(
             _hit(row, suggestion=False)
             for row in rows
@@ -262,8 +268,14 @@ async def _search(repo: GitRepo, q: str, *, mode: str, limit: int | None) -> dic
     incomplete = False
     for page in range(1, SEARCH_RESULT_LIMIT // page_size + 1):
         payload = await repo.get(_SEARCH_PATH, params={**query, "page": page})
-        rows = _rows(payload.get("items"))
-        total_count = int(payload.get("total_count") or 0)
+        if not isinstance(payload, dict):
+            raise RuntimeError("GitHub's search answer is not an object")
+        rows = _rows(payload.get("items"), "search")
+        raw_total = payload.get("total_count")
+        # Without a usable total the answer cannot say it is complete.
+        if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
+            raise RuntimeError("GitHub's search answer has no usable total_count")
+        total_count = raw_total
         incomplete = incomplete or bool(payload.get("incomplete_results"))
         hits.extend(_hit(row, suggestion=ranked) for row in rows)
         if ranked or len(rows) < page_size or len(hits) >= total_count:
@@ -359,18 +371,27 @@ async def current_parent(repo: GitRepo, number: str) -> dict[str, Any] | None:
     return _linked(payload) if isinstance(payload, dict) and payload else None
 
 
-async def _sub_issues(repo: GitRepo, number: str) -> list[dict[str, Any]]:
+async def _sub_issues(repo: GitRepo, number: str) -> tuple[list[dict[str, Any]], bool]:
+    """The direct sub-issues, and whether that list holds all of them.
+
+    A pull request has no sub-issues: GitHub answers 404, read as none.
+    The list is not complete when the last page read was still full.
+    """
     found: list[dict[str, Any]] = []
     for page in range(1, _MAX_SUB_ISSUE_PAGES + 1):
-        rows = _rows(
-            await _get_or_none(
-                repo, _SUB_ISSUES_PATH, number, {"per_page": _PAGE_SIZE, "page": page}
+        try:
+            payload = await repo.get(
+                _SUB_ISSUES_PATH, params={"per_page": _PAGE_SIZE, "page": page}, number=number
             )
-        )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404 and page == 1:
+                return [], True
+            raise
+        rows = _rows(payload, "sub-issue list")
         found.extend(_linked(row) for row in rows)
         if len(rows) < _PAGE_SIZE:
-            break
-    return found
+            return found, True
+    return found, False
 
 
 async def _newest_comments(repo: GitRepo, number: str, count: int, limit: int) -> list[Any]:
@@ -389,7 +410,8 @@ async def _newest_comments(repo: GitRepo, number: str, count: int, limit: int) -
         page_rows = _rows(
             await repo.get(
                 _COMMENTS_PATH, params={"per_page": _PAGE_SIZE, "page": page}, number=number
-            )
+            ),
+            "comment list",
         )
         rows = page_rows + rows
     return [
@@ -420,6 +442,7 @@ async def issue_view_composite(
     number = str(int(params["issue_number"]))
     issue = await repo.get(_ISSUE_PATH, number=number)
     comment_count = int(issue.get("comments") or 0)
+    sub_issues, sub_issues_complete = await _sub_issues(repo, number)
     return {
         "number": issue.get("number"),
         "id": issue.get("id"),
@@ -437,7 +460,8 @@ async def issue_view_composite(
         "html_url": issue.get("html_url"),
         "is_pull_request": "pull_request" in issue,
         "parent": await current_parent(repo, number),
-        "sub_issues": await _sub_issues(repo, number),
+        "sub_issues": sub_issues,
+        "sub_issues_complete": sub_issues_complete,
         "comment_count": comment_count,
         "comments": await _newest_comments(
             repo, number, comment_count, int(params.get("comments_limit", 0))

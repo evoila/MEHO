@@ -72,6 +72,7 @@ from meho_backplane.settings import get_settings
 from tests.conftest import MehoLogs
 
 _HOST = "prometheus.test.invalid"
+_EMPTY_VECTOR = {"status": "success", "data": {"resultType": "vector", "result": []}}
 _BASE = f"https://{_HOST}"
 
 
@@ -211,7 +212,7 @@ async def test_query_bearer_token_sends_authorization() -> None:
         return {"token": "s3cr3t-bearer\n"}
 
     route = respx.get(f"{_BASE}/api/v1/query").mock(
-        return_value=httpx.Response(200, json={"status": "success", "data": {}})
+        return_value=httpx.Response(200, json=_EMPTY_VECTOR)
     )
     connector = PrometheusConnector(secret_loader=_loader)
     await connector.query(_operator(), _target(secret_ref="kv/prom"), {"query": "up"})
@@ -226,7 +227,7 @@ async def test_query_basic_auth_sends_authorization() -> None:
         return {"username": "u", "password": "p"}
 
     route = respx.get(f"{_BASE}/api/v1/query").mock(
-        return_value=httpx.Response(200, json={"status": "success", "data": {}})
+        return_value=httpx.Response(200, json=_EMPTY_VECTOR)
     )
     connector = PrometheusConnector(secret_loader=_loader)
     await connector.query(_operator(), _target(secret_ref="kv/prom"), {"query": "up"})
@@ -243,7 +244,7 @@ async def test_query_basic_auth_sends_authorization() -> None:
 @respx.mock
 async def test_path_prefix_applied_to_wire_but_gate_checks_logical() -> None:
     route = respx.get(f"{_BASE}/prometheus/api/v1/query").mock(
-        return_value=httpx.Response(200, json={"status": "success", "data": {}})
+        return_value=httpx.Response(200, json=_EMPTY_VECTOR)
     )
     connector = PrometheusConnector()
     target = _target(extras={"path_prefix": "/prometheus", "flavour": "mimir"})

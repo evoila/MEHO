@@ -286,7 +286,12 @@ Two guards make "safe" true:
 - `workflow_check_error`: why the check is incomplete or unknown.
 
 A missing folder (404) means no workflows. Any other failed read is
-`unknown`, never "no workflows".
+`unknown`, never "no workflows". Its `workflow_check_error` names only the
+error class and HTTP status, never the error text.
+
+The fingerprint refuses a target whose `host` names an `owner/repo` that is
+not two plain GitHub names (for example `acme/..`): it answers
+`reachable: false` with reason `other` and sends no request.
 
 **End-to-end acceptance.**
 `backend/tests/test_github_board_composite_flow.py` drives the full
@@ -388,7 +393,7 @@ response schemas, agent guidance and one example each) live in
 | Operation | What it does | Vendor calls | Risk level |
 |---|---|---|---|
 | `gh.composite.git_ref_view` | The commit a branch or tag points to. Takes `owner`, `repo`, `name` and `kind` (`branch`, the default, or `tag`). MEHO builds the ref (`heads/<name>` or `tags/<name>`) itself. A missing branch or tag answers `found: false`, not an error. | `GET /repos/{owner}/{repo}/git/ref/{ref}` | `safe`, runs at once |
-| `gh.composite.git_tree_view` | The files and folders of a tree: path, type, mode, SHA-1 and size. One level by default; every file with its full path when `recursive` is true. `tree` takes a branch name, a tag name, a commit SHA or a tree SHA. A long list comes back behind a result handle; the agent reads it with `result_query`. `truncated: true` means GitHub cut the list. | `GET /repos/{owner}/{repo}/git/trees/{tree_sha}` (`recursive=1` when asked) | `safe`, runs at once |
+| `gh.composite.git_tree_view` | The files and folders of a tree: path, type, mode, SHA-1 and size. One level by default; every file with its full path when `recursive` is true. `tree` takes a branch name, a tag name, a commit SHA or a tree SHA. A long list comes back behind a result handle; the agent reads it with `result_query`. `truncated: true` means GitHub cut the list. An answer with no `tree` list or no true/false `truncated` raises. | `GET /repos/{owner}/{repo}/git/trees/{tree_sha}` (`recursive=1` when asked) | `safe`, runs at once |
 | `gh.composite.branch_commit_files` | Write one or more text files to an existing branch as one new commit on top of `base_sha`. Takes `owner`, `repo`, `branch`, `base_sha` (the sha `git_ref_view` returned), `message` and `files` (`path` + full `content`). | `GET .../git/ref/heads/{branch}`, `GET /repos/{owner}/{repo}` (node id), `GET .../git/commits/{sha}`, `POST .../git/trees`, `POST .../git/commits`, then the GraphQL `updateRefs` mutation with `beforeOid: base_sha` and `force: false` | `dangerous`, `requires_approval: true`: every call waits for approval |
 
 **How the write stays safe.**
@@ -500,7 +505,11 @@ A refused value raises a `ValueError`; GitHub is not called.
 
 **`issue_view` details.** A 404 from `/parent` means the issue has no
 parent (`parent: null`). A 404 from `/sub_issues` (for example on a pull
-request) means no sub-issues. GitHub lists comments oldest first, so MEHO
+request) means no sub-issues. MEHO reads at most 10 pages of 100
+sub-issues; `sub_issues_complete` is false when the last page read was
+full. An issue list, search, sub-issue or comment answer in the wrong
+shape raises, never reads as "none", and a search answer with no usable
+`total_count` raises too. GitHub lists comments oldest first, so MEHO
 reads the last page and, if needed, the page before it, and returns the
 newest `comments_limit` comments (0 to 50), oldest of them first.
 

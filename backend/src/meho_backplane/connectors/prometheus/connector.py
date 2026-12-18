@@ -60,6 +60,7 @@ minimalism -- no unreliable heuristic sniffing.
 from __future__ import annotations
 
 import base64
+import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -114,6 +115,11 @@ _ALLOWED_PATH_PREFIX = "/api/v1/"
 #: answer a GET there.
 _BLOCKED_PATH_PREFIXES = ("/api/v1/admin/",)
 
+#: One part of an allowed path: letters, digits, ``_``, ``-``, ``.`` and ``:``.
+#: No ``%``, so an encoded ``/`` or ``.`` cannot reach the server, and no
+#: ``?`` or ``#``: query values go in the ``query`` object.
+_PATH_PART = re.compile(r"[A-Za-z0-9_.:-]+")
+
 #: Valid ``flavour`` hints. One connector serves all three; the operator
 #: asserts which backend a target is via ``target.extras["flavour"]``.
 _VALID_FLAVOURS = frozenset({"prometheus", "thanos", "mimir"})
@@ -164,29 +170,42 @@ def _enforce_read_only(method: str, logical_path: str) -> None:
     The gate is deliberately structural: GET-only **and** a
     ``/api/v1/`` path-allowlist. ``logical_path`` is the API-relative
     path (before any per-target prefix is applied), compared against the
-    allowlist minus its query string. A leading traversal segment
-    (``..``) is rejected too, so a crafted ``/api/v1/../-/reload`` cannot
-    escape the prefix check.
+    allowlist. Every part after it must be plain (:data:`_PATH_PART`), and
+    an empty, ``.`` or ``..`` part is refused, so ``/api/v1/../-/reload``,
+    ``/api/v1//admin/...`` or ``/api/v1/%61dmin/...`` cannot get past the
+    prefix and admin checks.
     """
     if method.upper() != "GET":
         raise PrometheusReadOnlyError(
             f"prometheus connector is read-only: method {method!r} is not permitted (GET only)"
         )
-    path_only = logical_path.split("?", 1)[0]
-    if not path_only.startswith(_ALLOWED_PATH_PREFIX):
+    if not logical_path.startswith(_ALLOWED_PATH_PREFIX):
         raise PrometheusReadOnlyError(
             f"prometheus connector is read-only: path {logical_path!r} is outside the "
             f"{_ALLOWED_PATH_PREFIX!r} allowlist"
         )
-    if any(path_only.startswith(blocked) for blocked in _BLOCKED_PATH_PREFIXES):
+    parts = logical_path.split("/")[1:]
+    if ".." in parts or "." in parts:
+        raise PrometheusReadOnlyError(
+            f"prometheus connector rejects path traversal in {logical_path!r}"
+        )
+    if not all(_PATH_PART.fullmatch(part) for part in parts):
+        raise PrometheusReadOnlyError(
+            f"prometheus connector rejects path {logical_path!r}: each part may hold only "
+            "letters, digits, '_', '-', '.' and ':', and no part may be empty"
+        )
+    if any(logical_path.startswith(blocked) for blocked in _BLOCKED_PATH_PREFIXES):
         raise PrometheusReadOnlyError(
             f"prometheus connector is read-only: path {logical_path!r} is on the admin "
             f"blocklist (admin / TSDB-delete endpoints are unreachable by construction)"
         )
-    if ".." in path_only.split("/"):
-        raise PrometheusReadOnlyError(
-            f"prometheus connector rejects path traversal in {logical_path!r}"
-        )
+
+
+def _error_reason(exc: BaseException) -> str:
+    """The error class, plus the HTTP status of a refused answer. Never the text."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{type(exc).__name__}: HTTP {exc.response.status_code}"
+    return type(exc).__name__
 
 
 class PrometheusConnector(PrometheusReadOps, HttpConnector):
@@ -513,7 +532,8 @@ class PrometheusConnector(PrometheusReadOps, HttpConnector):
 
         Returns ``ok=True`` when buildinfo is fetched. Any transport,
         status, auth, or gate failure maps to ``ok=False`` with the
-        exception class + message as ``reason`` -- the probe never raises
+        exception class (and HTTP status) as ``reason``, never the error
+        text, which can echo a server's answer -- the probe never raises
         (#986). Runs under the synthesised system operator; an
         unauthenticated target needs no credential.
         """
@@ -531,7 +551,7 @@ class PrometheusConnector(PrometheusReadOps, HttpConnector):
         ) as exc:
             return ProbeResult(
                 ok=False,
-                reason=f"{type(exc).__name__}: {exc}",
+                reason=_error_reason(exc),
                 latency_ms=(time.monotonic() - start) * 1000.0,
                 probed_at=probed_at,
             )

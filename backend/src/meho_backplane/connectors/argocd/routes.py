@@ -84,6 +84,9 @@ CLUSTER_LIST_ROUTE = "GET:/api/v1/clusters"
 #: any non-brace run.
 _PLACEHOLDER_RE = re.compile(r"\{[^{}]+\}")
 
+#: A control character (C0, DEL or C1), never part of a resource name.
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
 
 def route_method(route: str) -> str:
     """The HTTP verb a route constant declares (``"POST:/x"`` → ``"POST"``)."""
@@ -100,14 +103,19 @@ def route_path(route: str, *, name: str | None = None) -> str:
     placeholder-less template (or omitting it when the template has
     one) raises :exc:`ValueError`: every call site states exactly the
     shape its route carries, so a route edit that changes the template
-    arity fails loudly at dispatch instead of issuing a wrong path.
+    arity fails loudly at dispatch instead of issuing a wrong path. An
+    empty, ``.`` or ``..`` name, or one with a control character, raises
+    too: the encoding keeps dots, and the HTTP client resolves ``..``, so
+    ``app.delete`` of ``..`` would go to another path.
     """
     template = route.partition(":")[2]
     if name is None:
         if _PLACEHOLDER_RE.search(template):
             raise ValueError(f"route {route!r} has a placeholder but no name was given")
         return template
-    filled, substitutions = _PLACEHOLDER_RE.subn(quote(str(name), safe=""), template)
+    if not isinstance(name, str) or name in ("", ".", "..") or _CONTROL_RE.search(name):
+        raise ValueError(f"route {route!r}: the name must be one plain path part")
+    filled, substitutions = _PLACEHOLDER_RE.subn(quote(name, safe=""), template)
     if substitutions != 1:
         raise ValueError(
             f"route {route!r} has {substitutions} placeholders; route_path(name=...) "
