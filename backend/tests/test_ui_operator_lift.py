@@ -31,7 +31,7 @@ from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.ui import roles
 from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.auth.refresh import SESSION_EXPIRED_DETAIL
-from meho_backplane.ui.auth.tenant import TenantChangedError
+from meho_backplane.ui.auth.tenant import TenantChangedError, TenantRemovedError
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, set_csrf_cookie
 
 _SUB = "person-a"
@@ -152,34 +152,63 @@ async def test_lift_mismatch_keeps_the_token_out_of_the_error_and_the_log() -> N
 
 
 @pytest.mark.parametrize(
-    ("session", "verify"),
+    "verify",
     [
-        pytest.param(None, _operator(), id="session-gone"),
-        pytest.param(_ROW, _operator(sub="person-b"), id="other-person"),
-        pytest.param(_ROW, _operator(tenant_id=_TENANT_B), id="second-tenant"),
-        pytest.param(
-            object(), HTTPException(status_code=401, detail="bad_signature"), id="bad-token"
-        ),
-        pytest.param(_ROW, RuntimeError("jwks unreachable"), id="jwks-down"),
+        pytest.param(RuntimeError("jwks unreachable"), id="jwks-down"),
+        pytest.param(HTTPException(status_code=503, detail="jwks_unavailable"), id="check-503"),
+        pytest.param(HTTPException(status_code=401, detail="bad_signature"), id="bad-token"),
     ],
 )
-async def test_soft_lift_returns_none_instead_of_raising(session: Any, verify: Any) -> None:
-    load, check = _lift_with(session=session, verify=verify)
+async def test_soft_lift_returns_none_when_the_check_fails(verify: Any) -> None:
+    load, check = _lift_with(verify=verify)
     with load, check:
         assert await roles.resolve_ui_operator(_ctx()) is None
 
 
-async def test_soft_lift_reraises_a_dead_session() -> None:
-    expired = HTTPException(status_code=401, detail=SESSION_EXPIRED_DETAIL)
-    load, check = _lift_with(verify=expired)
+@pytest.mark.parametrize(
+    ("session", "verify", "detail"),
+    [
+        pytest.param(None, _operator(), "ui_session_required", id="session-gone"),
+        pytest.param(
+            _ROW, _operator(sub="person-b"), "ui_session_identity_mismatch", id="other-person"
+        ),
+        pytest.param(
+            _ROW,
+            _operator(tenant_id=_TENANT_B, role=TenantRole.TENANT_ADMIN),
+            "ui_session_identity_mismatch",
+            id="second-tenant",
+        ),
+        pytest.param(
+            _ROW,
+            HTTPException(status_code=401, detail=SESSION_EXPIRED_DETAIL),
+            SESSION_EXPIRED_DETAIL,
+            id="dead-session",
+        ),
+    ],
+)
+async def test_soft_lift_passes_a_dead_gone_or_swapped_session_on(
+    session: Any, verify: Any, detail: str
+) -> None:
+    """These fail closed; they never look like a viewer with no rights."""
+    load, check = _lift_with(session=session, verify=verify)
     with load, check, pytest.raises(HTTPException) as caught:
         await roles.resolve_ui_operator(_ctx())
-    assert caught.value is expired
+    assert caught.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert caught.value.detail == detail
 
 
-async def test_soft_lift_reraises_a_tenant_change() -> None:
-    load, check = _lift_with(verify=TenantChangedError())
-    with load, check, pytest.raises(TenantChangedError):
+async def test_soft_lift_401_keeps_the_token_out_of_the_error_and_the_log() -> None:
+    load, check = _lift_with(verify=_operator(sub="person-b"))
+    with capture_logs() as logs, load, check, pytest.raises(HTTPException) as caught:
+        await roles.resolve_ui_operator(_ctx())
+    assert _FAKE_TOKEN not in str(caught.value.detail)
+    assert _FAKE_TOKEN not in repr(logs)
+
+
+@pytest.mark.parametrize("error", [TenantChangedError, TenantRemovedError])
+async def test_soft_lift_reraises_a_tenant_change(error: type[Exception]) -> None:
+    load, check = _lift_with(verify=error())
+    with load, check, pytest.raises(error):
         await roles.resolve_ui_operator(_ctx())
 
 
@@ -240,7 +269,7 @@ def _ui_sources() -> list[tuple[Path, str]]:
 
 
 def test_only_csrf_module_sets_the_csrf_cookie() -> None:
-    hand_rolled = re.compile(r"set_cookie\(\s*(?:key=)?CSRF_COOKIE_NAME")
+    hand_rolled = re.compile(r"set_cookie\(\s*(?:key=)?(?:CSRF_COOKIE_NAME|[\"']meho_csrf[\"'])")
     offenders = [
         str(path.relative_to(_UI_ROOT))
         for path, text in _ui_sources()

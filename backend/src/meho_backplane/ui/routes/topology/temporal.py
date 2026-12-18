@@ -33,7 +33,7 @@ RBAC + the audit footgun (load-bearing)
 All three reads are **``operator``** at the REST layer; the BFF mirrors that
 (``require_ui_operator`` answers ``403 operator_required`` for a ``read_only``
 session, then the handler reconstructs the operator via
-:func:`~meho_backplane.ui.routes.connectors.operator.lift_ui_operator`).
+:func:`~meho_backplane.ui.roles.lift_ui_operator`).
 
 The three REST routes bind ``audit_op_class="audit_query"`` (NOT ``read``)
 so the broadcast event carries **row-count only, never the per-row payload**

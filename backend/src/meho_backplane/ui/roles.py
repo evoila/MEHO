@@ -16,10 +16,10 @@ This module is the one place that does it:
   gone, when the token check fails, or when the token's ``sub`` / tenant
   differs from the session row. Write routes and tenant-scoped reads use it.
 * :func:`resolve_ui_operator` -- soft. Returns ``None`` instead of raising,
-  so a read page that only hides a button keeps rendering. It still
-  re-raises a tenant change and a dead session (``session_expired``), so
-  the browser is sent to sign in again instead of seeing a silently
-  reduced page.
+  so a read page that only hides a button keeps rendering when the token
+  check does not pass. It still re-raises a tenant change, a dead session
+  (``session_expired``), a gone session row and a token of another person
+  or tenant, so those never look like a valid read-only viewer.
 * :class:`OperatorRoleProbe` / :func:`role_probe` -- the two role flags
   the list and detail templates read.
 """
@@ -52,6 +52,9 @@ __all__ = [
 ]
 
 log = structlog.get_logger(__name__)
+
+_SESSION_GONE_DETAIL = "ui_session_required"
+_IDENTITY_MISMATCH_DETAIL = "ui_session_identity_mismatch"
 
 
 @dataclass(frozen=True)
@@ -103,7 +106,7 @@ async def lift_ui_operator(session_ctx: UISessionContext) -> Operator:
         log.info("ui_session_gone", session_ref=session_ref(session_ctx.session_id))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_required",
+            detail=_SESSION_GONE_DETAIL,
         )
     _refreshed, operator = await verify_access_token_with_refresh(
         decrypted,
@@ -120,37 +123,48 @@ async def lift_ui_operator(session_ctx: UISessionContext) -> Operator:
         )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_identity_mismatch",
+            detail=_IDENTITY_MISMATCH_DETAIL,
         )
     return operator
 
 
-def _is_session_expired(exc: Exception) -> bool:
+#: 401 codes the soft lift passes on: the session is dead or gone, or the
+#: token is not the session's. Any other token-check 401 means no rights.
+_FAIL_CLOSED_DETAILS: frozenset[str] = frozenset(
+    {SESSION_EXPIRED_DETAIL, _SESSION_GONE_DETAIL, _IDENTITY_MISMATCH_DETAIL}
+)
+
+
+def _must_pass_on(exc: Exception) -> bool:
     return (
         isinstance(exc, HTTPException)
         and exc.status_code == status.HTTP_401_UNAUTHORIZED
-        and exc.detail == SESSION_EXPIRED_DETAIL
+        and exc.detail in _FAIL_CLOSED_DETAILS
     )
 
 
 async def resolve_ui_operator(session_ctx: UISessionContext) -> Operator | None:
-    """:func:`lift_ui_operator`, but ``None`` instead of most errors.
+    """:func:`lift_ui_operator`, but ``None`` when the token check fails.
 
-    For read pages that only hide or show a control. A gone session row,
-    a JWKS hiccup, or an identity mismatch returns ``None`` -- the caller
+    For read pages that only hide or show a control. A JWKS hiccup or a
+    token-check 401 such as a bad signature returns ``None`` -- the caller
     treats the request as having no extra rights. A read page must never
     5xx because the role lift could not finish.
 
-    Two errors still pass through: a tenant change (the page must reload
-    in the new tenant) and ``session_expired`` (the session is dead; the
-    browser must sign in again rather than see a reduced page, #143).
+    These still pass through:
+
+    * a tenant change (the page must reload in the new tenant);
+    * ``session_expired`` -- the browser signs in again (#143);
+    * ``ui_session_required`` -- the session row is gone;
+    * ``ui_session_identity_mismatch`` -- the token's person or tenant is
+      not the session's, a swapped token.
     """
     try:
         return await lift_ui_operator(session_ctx)
     except (TenantChangedError, TenantRemovedError):
         raise
     except Exception as exc:
-        if _is_session_expired(exc):
+        if _must_pass_on(exc):
             raise
         log.info(
             "ui_role_lift_unavailable",
