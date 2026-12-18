@@ -1508,7 +1508,6 @@
   "tests/test_scheduler_admin.py": 4.15,
   "tests/test_scheduler_credentials.py": 2.55,
   "tests/test_scheduler_vault_credentials.py": 3.19,
-  "tests/test_scripts_annotate_github_write_ops.py": 0.49,
   "tests/test_scripts_soak_harness.py": 1.09,
   "tests/test_search_clear_lead.py": 0.68,
   "tests/test_search_docs_fanout_rrf.py": 0.71,
