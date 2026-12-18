@@ -402,9 +402,7 @@ class PrometheusReadOps(_Base):
             value = params.get(key)
             if value is not None:
                 query[key] = value
-        payload = await self._api_get(
-            target, "/api/v1/labels", operator=operator, params=query
-        )
+        payload = await self._api_get(target, "/api/v1/labels", operator=operator, params=query)
         _check_list_answer(payload, "prometheus.labels", None, str)
         return payload
 
@@ -416,9 +414,7 @@ class PrometheusReadOps(_Base):
         state = params.get("state")
         if state is not None:
             query["state"] = state
-        payload = await self._api_get(
-            target, "/api/v1/targets", operator=operator, params=query
-        )
+        payload = await self._api_get(target, "/api/v1/targets", operator=operator, params=query)
         # Prometheus always sends ``activeTargets`` (``[]`` for state=dropped),
         # so a missing list is a broken answer, not "no targets are down".
         _check_list_answer(payload, "prometheus.targets", "activeTargets", dict)
@@ -432,9 +428,7 @@ class PrometheusReadOps(_Base):
         rule_type = params.get("type")
         if rule_type is not None:
             query["type"] = rule_type
-        payload = await self._api_get(
-            target, "/api/v1/rules", operator=operator, params=query
-        )
+        payload = await self._api_get(target, "/api/v1/rules", operator=operator, params=query)
         _check_list_answer(payload, "prometheus.rules", "groups", dict, null_is_empty=True)
         return payload
 
