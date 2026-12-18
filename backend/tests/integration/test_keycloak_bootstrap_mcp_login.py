@@ -185,6 +185,8 @@ def _run_bootstrap(binary: Path, base_url: str, realm: str = _REALM, *extra: str
             "bootstrap-clients",
             "--keycloak-base-url",
             base_url,
+            # The test Keycloak listens on plain http on this machine.
+            "--insecure-allow-http",
             "--realm",
             realm,
             "--admin-username",

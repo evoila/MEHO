@@ -135,6 +135,11 @@ type BootstrapOptions struct {
 	// other than a read is answered in the process (dryRunTransport).
 	DryRun bool
 
+	// InsecureAllowHTTP true → a plain http:// KeycloakBaseURL is taken
+	// when its host is this machine (--insecure-allow-http). Any other
+	// http:// URL is refused; see checkKeycloakBaseURL.
+	InsecureAllowHTTP bool
+
 	// Out / Err are where structured progress lines go. nil → stdout
 	// / stderr.
 	Out io.Writer
@@ -197,6 +202,9 @@ func (o BootstrapOptions) withDefaults() BootstrapOptions {
 func (o BootstrapOptions) validate() error {
 	if o.KeycloakBaseURL == "" {
 		return errors.New("--keycloak-base-url is required")
+	}
+	if err := checkKeycloakBaseURL(o.KeycloakBaseURL, o.InsecureAllowHTTP); err != nil {
+		return err
 	}
 	if o.Realm == "" {
 		return errors.New("--realm is required")
@@ -742,6 +750,7 @@ func Bootstrap(
 	if httpClient == nil {
 		httpClient = defaultHTTPClient()
 	}
+	httpClient = withoutRedirects(httpClient)
 
 	if opts.DryRun {
 		fmt.Fprintln(out, "==> DRY RUN — reads the realm and changes nothing. "+

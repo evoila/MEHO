@@ -748,6 +748,7 @@ func runBootstrapOnce(t *testing.T, fake *fakeKeycloak, opts BootstrapOptions) (
 
 	var stdout bytes.Buffer
 	opts.KeycloakBaseURL = srv.URL
+	opts.InsecureAllowHTTP = true // httptest serves plain http on 127.0.0.1
 	opts.Out = &stdout
 	opts.Err = io.Discard
 

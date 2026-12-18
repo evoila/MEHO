@@ -51,6 +51,7 @@ func runDryRun(t *testing.T, fake *fakeKeycloak, opts BootstrapOptions) (*Result
 
 	var stdout bytes.Buffer
 	opts.KeycloakBaseURL = srv.URL
+	opts.InsecureAllowHTTP = true // httptest serves plain http on 127.0.0.1
 	opts.Out = &stdout
 	opts.DryRun = true
 	before := fake.fakeState(t)

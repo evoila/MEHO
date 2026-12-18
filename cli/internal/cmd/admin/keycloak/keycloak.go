@@ -109,6 +109,7 @@ func newBootstrapClientsCmd() *cobra.Command {
 		mcpWebOrigins         []string
 		keycloakCABundle      string
 		insecureSkipTLS       bool
+		insecureAllowHTTP     bool
 		dryRun                bool
 		cliOfflineSessionIdle int
 		mcpOfflineSessionIdle int
@@ -232,6 +233,7 @@ func newBootstrapClientsCmd() *cobra.Command {
 				MCPWebOrigins:                mcpWebOrigins,
 				MCPProfiles:                  mcpProfiles,
 				DryRun:                       dryRun,
+				InsecureAllowHTTP:            insecureAllowHTTP,
 				Out:                          cmd.OutOrStdout(),
 				Err:                          cmd.ErrOrStderr(),
 			}
@@ -337,6 +339,9 @@ func newBootstrapClientsCmd() *cobra.Command {
 		"escape hatch: skip TLS certificate AND hostname verification for every "+
 			"Keycloak request (sends the admin password + token over an unverified "+
 			"connection; prints a loud warning). Prefer --keycloak-ca-bundle")
+	cmd.Flags().BoolVar(&insecureAllowHTTP, "insecure-allow-http", false,
+		"allow a plain http:// --keycloak-base-url when its host is this machine "+
+			"(localhost, 127.0.0.1 or ::1), e.g. a port-forward. Any other http:// URL is refused")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
 		"read the realm and print each change a real run would make, without changing anything "+
 			"(needs the admin login, for the reads)")
