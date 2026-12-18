@@ -26,8 +26,10 @@ The card a person reads adds what the approved run is bound to:
   (:func:`~meho_backplane.connectors.keycloak.secret_move_target.check_approved_keycloak_target`).
   The agent's views leave these fields out (:func:`.move_preview.hide_target_cards`).
 * The import names its store target (``store``: id, name, host, port,
-  scheme, TLS check). The approved run refuses another one before it uses
-  the handoff (:func:`.handoff.store_target_card`).
+  scheme, TLS check), only when it is a Vault or OpenBao target. The
+  approved run refuses another one before it uses the handoff
+  (:func:`.handoff.store_target_card`). The agent's views leave ``store``
+  out.
 
 The agent's own ``preview_operation`` gets neither and looks up no target.
 
@@ -47,6 +49,7 @@ from meho_backplane.connectors.keycloak.secret_move_target import keycloak_side_
 from meho_backplane.connectors.secret.endpoints import parse_secret_ref
 from meho_backplane.connectors.secret.handoff import (
     EXPORT_REFUSED_SOURCE_KINDS,
+    STORE_PRODUCT,
     store_target_card,
 )
 from meho_backplane.connectors.secret.move_preview import (
@@ -59,6 +62,7 @@ from meho_backplane.operations._park_check import register_park_check
 from meho_backplane.operations._preview import (
     PreviewContext,
     register_agent_preview_filter,
+    register_person_only_preview_keys,
     register_preview_builder,
 )
 from meho_backplane.operations._validate import params_problem, register_params_check
@@ -121,10 +125,16 @@ async def build_secret_handoff_export_preview(ctx: PreviewContext) -> dict[str, 
 
 
 async def _store_card(ctx: PreviewContext, name: str) -> dict[str, str] | None:
-    """The store target *name* points to now, as the card shows it; ``None`` when not one."""
+    """The store target *name* points to now, as the card shows it.
+
+    ``None`` when the name finds no target, or one that is not a store the
+    import can use.
+    """
     try:
         async with get_sessionmaker()() as session:
             row = await resolve_target(session, ctx.operator.tenant_id, name)
+        if row.product != STORE_PRODUCT:
+            return None
         return store_target_card(row)
     except (TargetNotFoundError, AmbiguousTargetError, ValueError):
         return None
@@ -173,6 +183,8 @@ register_params_check("secret.handoff.export", check_secret_handoff_export_sourc
 register_park_check("secret.handoff.export", check_secret_move_realms)
 register_preview_builder("secret.handoff.export", build_secret_handoff_export_preview)
 register_preview_builder("secret.handoff.import", build_secret_handoff_import_preview)
+# The store target card is for the person who approves; a caller never reads it.
+register_person_only_preview_keys("secret.handoff.import", lambda: False, frozenset({"store"}))
 # An export from a ``keycloak:`` source reads a client secret: the same
 # change of rights as a ``secret.move`` from that source (:mod:`.move_preview`).
 register_agent_preview_filter("secret.handoff.export", hide_target_cards)

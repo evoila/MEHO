@@ -435,6 +435,31 @@ async def test_an_export_card_without_the_keycloak_target_does_not_run(
     assert _hosts(keycloak) == set()
 
 
+async def test_an_export_from_a_keycloak_name_of_another_tenant_does_not_run(
+    keycloak: respx.MockRouter, handoffs: _Handoffs
+) -> None:
+    """The second tenant has the Keycloak target name; this tenant does not.
+
+    The card names no target, and the approved run finds none: no Keycloak call.
+    """
+    await _seed("kc-other", product="keycloak", host=_KC_B, port=443, tenant=_OTHER_TENANT)
+    row = await _ask(
+        "secret.handoff.export", {"from": f"keycloak:kc-other/{_REALM}/clients/{_CLIENT_ID}#secret"}
+    )
+    assert _KC_CARD_KEYS.isdisjoint(_card(row)["source"])
+    # MEHO cannot tell the realm of a target it does not find: a platform admin approves.
+    with pytest.raises(ApprovalRoleFloorError):
+        await _approve(row.id, _ADMIN)
+    await _approve(row.id, _person("platform", platform_admin=True))
+
+    result = await run_once_for_requester(_REQUESTER, row.id, way="call")
+
+    assert result.status == "error", result
+    assert result.error == "connector_error: TargetNotFoundError"
+    assert handoffs.wrapped == []
+    assert _hosts(keycloak) == set()
+
+
 # -- import: the store target is bound -----------------------------------
 
 
@@ -516,7 +541,7 @@ async def test_an_import_whose_store_name_now_finds_another_target_does_not_run(
     assert fake.secrets.kv.v2.put_calls == []
 
 
-@pytest.mark.parametrize("key", ["target_id", "host", "port", "scheme", "tls"])
+@pytest.mark.parametrize("key", ["target_id", "target_name", "host", "port", "scheme", "tls"])
 async def test_an_import_card_without_a_store_field_does_not_run(
     key: str, monkeypatch: pytest.MonkeyPatch, handoffs: _Handoffs
 ) -> None:
@@ -530,6 +555,55 @@ async def test_an_import_card_without_a_store_field_does_not_run(
 
     assert result.status == "error", result
     assert "cannot tell what was approved" in _message(result)
+    assert handoffs.unwrapped == []
+
+
+async def test_an_import_card_without_the_store_block_does_not_run(
+    monkeypatch: pytest.MonkeyPatch, handoffs: _Handoffs
+) -> None:
+    install_fake_client(monkeypatch, secret={})
+    row = await _ask("secret.handoff.import", _IMPORT)
+    card = _card(row)
+    del card["store"]
+    await _set_card(row, card)
+
+    result = await _run_import(row)
+
+    assert result.status == "error", result
+    assert "cannot tell what was approved" in _message(result)
+    assert handoffs.unwrapped == []
+
+
+async def test_the_agent_view_of_an_import_request_has_no_store_card() -> None:
+    row = await _ask("secret.handoff.import", _IMPORT)
+    assert "store" in _card(row)
+
+    shown = proposed_effect_for_agent(
+        "secret.handoff.import",
+        dict(row.proposed_effect),
+        params=dict(row.params or {}),
+        connector_id="secret-broker-1.x",
+        tenant=str(_TENANT),
+    )
+
+    assert shown is not None
+    assert "store" not in shown["preview"]
+    assert shown["preview"]["store_target"] == _STORE
+    assert _STORE_HOST not in json.dumps(shown)
+
+
+async def test_a_store_name_that_is_not_a_vault_target_gets_no_card(
+    monkeypatch: pytest.MonkeyPatch, handoffs: _Handoffs
+) -> None:
+    install_fake_client(monkeypatch, secret={})
+    params = {**_IMPORT, "store": "kc-b"}
+    row = await _ask("secret.handoff.import", params)
+
+    assert "store" not in _card(row)
+    request = await _approve(row.id, _ADMIN)
+    result = await resume_dispatch_after_approval(operator=_ADMIN, request=request, params=params)
+
+    assert result.status == "error", result
     assert handoffs.unwrapped == []
 
 

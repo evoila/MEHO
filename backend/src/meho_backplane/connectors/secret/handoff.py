@@ -110,6 +110,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "EXPORT_REFUSED_SOURCE_KINDS",
+    "STORE_PRODUCT",
     "SecretHandoffDestinationBlockedError",
     "SecretHandoffDigestMismatchError",
     "SecretHandoffError",
@@ -149,7 +150,7 @@ _LOCAL_STORE: Final[str] = "this instance's secret store"
 
 #: Only a Vault-API target can be the store a handoff is unwrapped at.
 #: OpenBao speaks the same API and registers under the same product.
-_STORE_PRODUCT: Final[str] = "vault"
+STORE_PRODUCT: Final[str] = "vault"
 
 #: The fields of the import's approval card that name the store target.
 _STORE_CARD_KEYS: Final[tuple[str, ...]] = (
@@ -451,10 +452,10 @@ async def _resolve_remote_store(operator: Operator, name: str) -> _RemoteStore:
         row = await resolve_target(session, operator.tenant_id, name)
     label = f"store target {name!r}"
     _check_approved_store(label, row)
-    if row.product != _STORE_PRODUCT:
+    if row.product != STORE_PRODUCT:
         raise SecretHandoffStoreError(
             f"{label} has product {row.product!r}; a handoff can only be used at a "
-            f"'{_STORE_PRODUCT}' target (Vault or OpenBao). Point 'store' at such a target"
+            f"'{STORE_PRODUCT}' target (Vault or OpenBao). Point 'store' at such a target"
         )
     if row.tls_ca_pin:
         raise SecretHandoffStoreError(

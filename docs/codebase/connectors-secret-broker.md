@@ -328,7 +328,9 @@ do that, and nobody sees the value:
      `store` block of the approval card (id, name, host, port, scheme,
      TLS check, `store_target_card`). Another target, a changed field or
      a card without them refuses the run with
-     `SecretHandoffStoreChangedError`, and the handoff stays usable;
+     `SecretHandoffStoreChangedError`, and the handoff stays usable.
+     The card shows `store` only for a Vault or OpenBao target, and the
+     agent's views leave it out;
    - resolves the `store` target tenant-scoped and builds its URL
      (`https` unless `extras.scheme` says `http`; `verify_tls` is kept;
      a `tls_ca_pin` is refused for now);
