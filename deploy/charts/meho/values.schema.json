@@ -414,6 +414,7 @@
         },
         "gsmProject": {
           "type": "string",
+          "pattern": "^[^,\\s]*$",
           "description": "GCP project id the GSM credential backend + health federation proof read secrets under (Initiative #2227), rendered as `GSM_PROJECT`. Empty is correct for every Vault install (the field is harmless and unused). Optional: with `gsm.enabled` an empty value renders `gsm.project`, and a set value wins over `gsm.project`."
         },
         "gsmImpersonateSa": {
@@ -736,6 +737,7 @@
         },
         "project": {
           "type": "string",
+          "pattern": "^[^,\\s]*$",
           "description": "GCP project id hosting the MEHO target credentials and the `meho-test-federation` health-probe secret. Required (non-empty) when `config.credentialBackend: gsm`. Rendered as `GSM_PROJECT` unless `config.gsmProject` is set (that key wins), and the default of `allowedProjects`."
         },
         "allowedProjects": {
@@ -2078,7 +2080,7 @@
             "properties": {
               "config": {
                 "required": ["keycloakIssuerUrl"],
-                "properties": { "keycloakIssuerUrl": { "type": "string", "minLength": 1 } }
+                "properties": { "keycloakIssuerUrl": { "type": "string", "minLength": 1, "format": "uri" } }
               }
             }
           },
@@ -2111,6 +2113,20 @@
           }
         },
         "allOf": [
+          {
+            "if": {
+              "required": ["config"],
+              "properties": {
+                "config": {
+                  "required": ["keycloakIssuerUrl"],
+                  "properties": { "keycloakIssuerUrl": { "type": "string", "minLength": 1 } }
+                }
+              }
+            },
+            "then": {
+              "properties": { "config": { "properties": { "keycloakIssuerUrl": { "format": "uri" } } } }
+            }
+          },
           {
             "anyOf": [
               {

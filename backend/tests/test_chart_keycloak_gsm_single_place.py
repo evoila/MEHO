@@ -142,6 +142,18 @@ def test_empty_audience_everywhere_fails(audience: str) -> None:
     _fails(*_WITH_ISSUER, "--set", f"keycloak.audience={audience}")
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ["--set", "config.keycloakIssuerUrl=meho"],  # alone
+        ["--set", "config.keycloakIssuerUrl=meho", *_WITH_ISSUER],  # wins over a good issuer
+        ["--set", "keycloak.issuer=meho"],
+    ],
+)
+def test_issuer_that_is_not_a_url_fails(bad: list[str]) -> None:
+    _fails(*bad)
+
+
 def test_issuer_of_wrong_type_fails() -> None:
     _fails("--set", "keycloak.issuer=123", "--set-string", "config.keycloakIssuerUrl=")
     _fails("--set", "keycloak.issuer[0]=a")
@@ -217,6 +229,20 @@ def test_gsm_backend_without_a_project_still_fails() -> None:
 )
 def test_bad_allowed_projects_fail(bad: list[str]) -> None:
     _fails(*_WITH_ISSUER, *_GSM, *bad)
+
+
+@pytest.mark.parametrize("key", ["gsm.project", "config.gsmProject"])
+@pytest.mark.parametrize("project", ["proj-a\\,proj-b", "proj-a proj-b", " "])
+def test_gsm_project_with_comma_or_space_fails(key: str, project: str) -> None:
+    """One project only: a comma or space would widen the default allowed list."""
+    _fails(*_WITH_ISSUER, *_GSM, "--set-string", f"{key}={project}")
+
+
+@pytest.mark.parametrize("key", ["gsm.project", "config.gsmProject"])
+def test_template_refuses_a_comma_without_the_schema(key: str) -> None:
+    """The template checks the project too, for a render that skips the schema."""
+    err = _fails(*_WITH_ISSUER, *_GSM, "--skip-schema-validation", "--set", f"{key}=a\\,b")
+    assert "comma or a space" in err
 
 
 # --- Shipped examples -------------------------------------------------------

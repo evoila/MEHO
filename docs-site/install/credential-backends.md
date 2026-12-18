@@ -77,13 +77,15 @@ has the path shapes.
 - `config.credentialBackend: gsm`, plus `gsm.enabled: true` and
   `gsm.project` set to your project. The chart renders it as
   `GSM_PROJECT`. `config.gsmProject` is an optional override: when set,
-  it wins.
+  it wins. `vault.address` stays **blank** — the chart's schema requires
+  it only for the Vault backend.
 - MEHO reads `gsm:` secrets only from the projects in
   `gsm.allowedProjects` (rendered as `GSM_PARAM_ALLOWED_PROJECTS`). Left
   empty, it allows just your `gsm.project`. List more projects there if
   your targets' secrets live elsewhere; the list replaces the default.
-  `vault.address` stays **blank** — the chart's schema requires it only
-  for the Vault backend.
+  If several tenants share one Google Cloud project, set
+  `gsm.allowedProjects` yourself so the list says exactly which
+  projects MEHO may read.
 - An ambient Google identity for the Pod: on GKE, Workload Identity
   binding the Kubernetes ServiceAccount to a Google service account
   with `roles/secretmanager.secretAccessor` on MEHO's secrets. There

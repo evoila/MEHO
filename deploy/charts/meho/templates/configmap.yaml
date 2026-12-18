@@ -110,6 +110,9 @@ data:
   {{- if .Values.gsm.enabled }}
   {{- $gsmProject = .Values.config.gsmProject | default .Values.gsm.project }}
   {{- end }}
+  {{- if regexMatch "[,\\s]" $gsmProject }}
+  {{- fail (printf "the GSM project %q has a comma or a space: name one Google Cloud project in gsm.project (or config.gsmProject), and list more in gsm.allowedProjects." $gsmProject) }}
+  {{- end }}
   {{- $gsmAllowed := .Values.gsm.allowedProjects | default list }}
   {{- if and (not $gsmAllowed) .Values.gsm.enabled $gsmProject }}
   {{- $gsmAllowed = list $gsmProject }}

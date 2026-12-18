@@ -46,7 +46,6 @@ _ANSWERS: dict[str, dict[str, str]] = {
     "deploy/values-examples/values-bring-your-own-fixture.yaml": {},
     "deploy/values-examples/values-example-lab.yaml": {
         **_TAG,
-        "config.keycloakIssuerUrl": "meho",
         "keycloak.issuer": "meho",
         "keycloakAdmin.url": "meho",
         "networkPolicy.postgresCIDR": "10.0.1.0/24",
