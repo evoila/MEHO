@@ -351,7 +351,9 @@ def asked_by_name(row: ApprovalRequest) -> str:
     """
     name = row.principal_name
     if row.principal_kind == "agent":
-        return f"agent:{name}" if name else _service_agent_name(row)
+        if not name:
+            return _service_agent_name(row)
+        return name if name.startswith("agent:") else f"agent:{name}"
     return name or row.principal_sub
 
 

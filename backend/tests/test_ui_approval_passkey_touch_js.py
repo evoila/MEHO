@@ -10,8 +10,9 @@
   window.
 * The person closes the browser dialog: nothing is posted, a plain note.
 * MEHO refuses to start: MEHO's sentence is shown.
-* A browser without passkeys: the way through the sign-in page shows, and
-  nothing is asked.
+* A browser without passkeys: the way through the sign-in page shows when
+  the script loads, and nothing is asked.
+* The button works again after every try, also when htmx swaps nothing.
 * A refused touch (the header) is swapped in; any other error answer is not.
 
 Skipped where ``node`` is missing; CI runners have it.
@@ -135,6 +136,7 @@ const context = {
   URLSearchParams, FormData,
 };
 vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), context);
+out.fallbackHiddenAtLoad = fallback.hidden;
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const swapEvent = (header) => ({
@@ -204,6 +206,9 @@ def test_touch_posts_the_answer_into_the_approval_window(tmp_path: Path) -> None
         "userHandle": None,
     }
     assert out["fallbackHidden"] is True
+    assert out["fallbackHiddenAtLoad"] is True
+    # htmx answered and swapped nothing (an error answer): the button works again.
+    assert out["disabledAfter"] is False
 
 
 def test_a_closed_browser_dialog_posts_nothing(tmp_path: Path) -> None:
@@ -218,6 +223,7 @@ def test_a_refused_start_shows_meho_sentence(tmp_path: Path) -> None:
     assert out["asked"] is None
     assert out["ajax"] == []
     assert out["status"] == "This passkey step is not valid any more."
+    assert out["disabledAfter"] is False
 
 
 def test_a_browser_without_passkeys_shows_the_sign_in_page_way(tmp_path: Path) -> None:
@@ -225,6 +231,9 @@ def test_a_browser_without_passkeys_shows_the_sign_in_page_way(tmp_path: Path) -
     assert out["posts"] == []
     assert out["ajax"] == []
     assert out["fallbackHidden"] is False
+    # Shown when the script loads too: the card of a command-line link is
+    # on the page with no swap.
+    assert out["fallbackHiddenAtLoad"] is False
     assert out["status"] == "This browser cannot ask for a passkey here."
 
 

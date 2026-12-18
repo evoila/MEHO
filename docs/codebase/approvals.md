@@ -5304,7 +5304,9 @@ Code: `ui/routes/approvals/passkey_touch.py` (the two routes),
 
 * The person has a MEHO passkey in this tenant: "Touch to approve" asks
   the browser for it. The way through Keycloak shows only when the
-  browser cannot ask for a passkey ("Use the sign-in page").
+  browser cannot ask for a passkey ("Use the sign-in page"). The script
+  checks this when it loads too, so the card of a command-line link shows
+  that way at once.
 * The person has none: the card is as before, with the way through
   Keycloak, and a link to `/ui/account` to add a MEHO passkey.
 

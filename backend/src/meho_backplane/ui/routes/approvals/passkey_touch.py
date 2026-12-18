@@ -272,14 +272,17 @@ async def _finish(
         return await _refused(
             request, session, request_id, reason=reason, text=str(exc), status_code=409
         )
-    log.info(
-        "ui_approval_passkey_touch_done",
-        approval_request_id=str(request_id),
-        challenge_id=str(challenge.id),
-        passkey_id=str(passkey.id),
-        operator_sub=operator.sub,
-        session_ref=session_ref(session.session_id),
-    )
+    # A refused approve answers the detail card; only a saved decision
+    # carries the trigger of the outcome card.
+    if answer.headers.get("HX-Trigger") == "meho:approval-decided":
+        log.info(
+            "ui_approval_passkey_touch_done",
+            approval_request_id=str(request_id),
+            challenge_id=str(challenge.id),
+            passkey_id=str(passkey.id),
+            operator_sub=operator.sub,
+            session_ref=session_ref(session.session_id),
+        )
     return answer
 
 

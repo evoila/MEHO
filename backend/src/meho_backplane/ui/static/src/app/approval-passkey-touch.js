@@ -186,14 +186,17 @@
         return finish(form, credential);
       })
       .catch(function (error) {
-        if (button) {
-          button.disabled = false;
-        }
         // The person closed the browser dialog, or the device said no.
         if (error && error.name === "NotAllowedError") {
           say("No passkey was used. MEHO did not approve.");
         } else {
           say(error && error.message ? error.message : "That did not work. Try again.");
+        }
+      })
+      .finally(function () {
+        // An answer htmx did not swap leaves the button on the page.
+        if (button) {
+          button.disabled = false;
         }
       });
   }
@@ -216,6 +219,9 @@
   document.addEventListener("submit", onSubmit);
   document.body.addEventListener("htmx:beforeSwap", onBeforeSwap);
   document.body.addEventListener("htmx:afterSwap", revealFallback);
+  // The card can be on the page from the start (the page of a link from
+  // the command line), with no swap.
+  revealFallback();
 
   // Exposed so a test can drive the handlers with made-up events.
   window.mehoApprovalPasskeyTouch = {

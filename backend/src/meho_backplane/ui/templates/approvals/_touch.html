@@ -50,22 +50,13 @@
                      with the approval id, not by fetching the value
     account_url   -- str: the person's account page in Keycloak
     touch_required -- bool: ``APPROVAL_PRESENCE_TOUCH`` is ``required``
-    csrf_token    -- str: double-submit token for the two POSTs
+    csrf_token    -- str: double-submit token for the POSTs (a field of the
+                     passkey form too, for a submit without the script)
     as_page       -- bool: the page of a link from the command line
                      (#6217): the card is open, and the person types the
                      reason on it
 -#}
 {% from "_icons.html" import icon %}
-{%- macro reason_field() -%}
-        {% if as_page %}
-        <label class="mb-2 block w-full text-sm">
-          <span class="text-subtle">Reason (optional)</span>
-          <textarea name="reason" class="textarea textarea-bordered mt-1 w-full" rows="2" maxlength="2000" data-testid="approval-touch-reason"></textarea>
-        </label>
-        {% else %}
-        <input type="hidden" name="reason" value="{{ reason }}">
-        {% endif %}
-{%- endmacro -%}
 {#- The way through Keycloak: the sign-in page asks for the passkey. -#}
 {%- macro keycloak_form(button_class, action, label) -%}
       <form
@@ -77,7 +68,14 @@
         hx-disabled-elt="find button"
       >
         <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
-        {{ reason_field() }}
+        {% if as_page %}
+        <label class="mb-2 block w-full text-sm">
+          <span class="text-subtle">Reason (optional)</span>
+          <textarea name="reason" class="textarea textarea-bordered mt-1 w-full" rows="2" maxlength="2000" data-testid="approval-touch-reason"></textarea>
+        </label>
+        {% else %}
+        <input type="hidden" name="reason" value="{{ reason }}">
+        {% endif %}
         <button type="submit" class="btn btn-sm {{ button_class }} gap-1" data-action="{{ action }}">
           {{ icon("key-round", class="size-4") }}
           {{ label }}
@@ -183,8 +181,16 @@
         data-begin-url="/ui/approvals/{{ approval.id }}/passkey/begin"
         data-testid="approval-passkey-touch"
       >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
-        {{ reason_field() }}
+        {% if as_page %}
+        <label class="mb-2 block w-full text-sm">
+          <span class="text-subtle">Reason (optional)</span>
+          <textarea name="reason" class="textarea textarea-bordered mt-1 w-full" rows="2" maxlength="2000" data-testid="approval-touch-reason"></textarea>
+        </label>
+        {% else %}
+        <input type="hidden" name="reason" value="{{ reason }}">
+        {% endif %}
         <button type="submit" class="btn btn-sm btn-primary gap-1" data-action="touch-to-approve">
           {{ icon("key-round", class="size-4") }}
           Touch to approve

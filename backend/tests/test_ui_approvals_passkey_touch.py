@@ -30,11 +30,13 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import respx
+from fastapi.responses import HTMLResponse
 from sqlalchemy import select, update
+from structlog.testing import capture_logs
 
 from meho_backplane.auth import webauthn_service as svc
 from meho_backplane.auth.operator import PrincipalKind
@@ -43,6 +45,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalPresenceChallenge, ApprovalRequest, AuditLog
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.csrf import CSRF_HEADER_NAME
+from meho_backplane.ui.routes.approvals import routes as _approval_routes
 from meho_backplane.ui.routes.approvals.passkey_touch import (
     PASSKEY_REFUSED_HEADER,
     passkey_binding,
@@ -242,6 +245,12 @@ def test_the_card_names_who_asked_by_name_not_by_login_id() -> None:
     card, _c = _open_card(touch)
     assert 'data-testid="approval-touch-asked-by">agent:nightly-patcher<' in card.text
 
+    # A name that already starts with "agent:" gets no second one.
+    touch.rid = _seed_touch_request()
+    _run(_name(touch.rid, "agent:nightly-patcher", "agent"))
+    card, _c = _open_card(touch)
+    assert 'data-testid="approval-touch-asked-by">agent:nightly-patcher<' in card.text
+
     touch.rid = _seed_touch_request()
     _run(_name(touch.rid, None, None))
     card, _c = _open_card(touch)
@@ -350,6 +359,30 @@ def test_a_good_touch_approves_in_place_and_the_audit_row_names_the_passkey() ->
     assert raw_id not in json.dumps(_decision_rows())
     (used,) = _challenges()
     assert used.used_at is not None
+
+
+def test_the_touch_is_logged_as_done_only_when_the_approve_is_saved() -> None:
+    touch = _Touch()
+    device = SoftAuthenticator()
+    _add_passkey(device)
+    challenge, options = _touch_and_options(touch)
+    # The approve itself refuses (as for a request another person decided
+    # first): the detail card comes back with no outcome trigger.
+    refused = HTMLResponse("refused", status_code=409)
+    with (
+        patch.object(_approval_routes, "_decide", AsyncMock(return_value=refused)),
+        capture_logs() as events,
+    ):
+        answer = _finish(touch, challenge.id, device.assertion(options, origin=_ORIGIN))
+    assert answer.status_code == 409
+    assert "ui_approval_passkey_touch_done" not in [e["event"] for e in events]
+
+    touch.rid = _seed_touch_request()
+    challenge, options = _touch_and_options(touch)
+    with capture_logs() as events:
+        answer = _finish(touch, challenge.id, device.assertion(options, origin=_ORIGIN))
+    assert answer.status_code == 200, answer.text
+    assert "ui_approval_passkey_touch_done" in [e["event"] for e in events]
 
 
 def test_with_required_the_touch_is_the_proof_of_the_approve(

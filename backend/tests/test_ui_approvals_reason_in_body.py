@@ -341,16 +341,34 @@ def test_every_form_that_sends_a_typed_text_is_a_post() -> None:
         assert _HTML_POST.search(attrs), (
             f'a form of {name} sends a typed text and has no method="post": {attrs}'
         )
-        assert "hx-post=" in attrs, f"a form of {name} sends a typed text without a POST: {attrs}"
         assert "hx-get=" not in attrs, f"a form of {name} sends a typed text in the address"
+        if "data-passkey-touch" in attrs:
+            # The passkey touch: approval-passkey-touch.js posts it with
+            # the CSRF header; the hidden field covers a submit without it.
+            assert 'action="/ui/approvals/' in attrs, f"the passkey form of {name}: {attrs}"
+            continue
+        assert "hx-post=" in attrs, f"a form of {name} sends a typed text without a POST: {attrs}"
         assert "X-CSRF-Token" in attrs, f"a POST form of {name} sends no CSRF token"
-    # Deny, the touch card step, approve and the outcome check; the two
-    # forms of the card; the in-order approve.
+    # Deny, the touch card step, approve and the outcome check; the three
+    # forms of the card (the sign-in page, the passkey touch, without a
+    # passkey); the in-order approve.
     assert sorted(name for name, _attrs in forms) == [
         "approvals/_in_order.html",
         *["approvals/_modal.html"] * 4,
-        *["approvals/_touch.html"] * 2,
+        *["approvals/_touch.html"] * 3,
     ]
+
+
+def test_the_passkey_touch_form_carries_the_csrf_token() -> None:
+    """The passkey form sends the CSRF token as a field when the browser sends it itself."""
+    markup = _markup(_TEMPLATES / "_touch.html")
+    bodies = [
+        form.group("body")
+        for form in _FORM.finditer(markup)
+        if "data-passkey-touch" in form.group("attrs")
+    ]
+    assert len(bodies) == 1
+    assert '<input type="hidden" name="csrf_token" value="{{ csrf_token }}">' in bodies[0]
 
 
 @pytest.mark.parametrize(
