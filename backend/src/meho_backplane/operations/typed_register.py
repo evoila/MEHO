@@ -191,6 +191,7 @@ from meho_backplane.operations.level_fit import (
 )
 from meho_backplane.operations.secret_ref import declare_secret_ref_inputs
 from meho_backplane.operations.switch_registration import check_switch_names
+from meho_backplane.operations.targets_probe_upgrade import restore_targets_probe_defaults
 from meho_backplane.retrieval.embedding import EmbeddingService
 from meho_backplane.settings import get_settings
 from meho_backplane.version import build_git_sha
@@ -2498,6 +2499,10 @@ async def _register_in_session(
             parameter_schema=parameter_schema,
             safety_level=safety_level,
             requires_approval=requires_approval,
+        )
+        # The same for targets.probe, stored by release 0.50 as a change that waits.
+        restore_targets_probe_defaults(
+            existing, safety_level=safety_level, requires_approval=requires_approval
         )
         # The facts of what a call does follow the code on every start, also
         # when a later release takes one away: hard_to_undo, changes_rights,

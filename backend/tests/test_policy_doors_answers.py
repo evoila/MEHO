@@ -9,7 +9,8 @@ Each cell names the line of the owner's policy plan (29 November 2026,
 * A Reader is refused only for a change (L39). A read stays a read at any
   level (L63): ``vault.kv.read`` reads a secret value, so it is
   ``dangerous`` (L82) and waits for a person (L26), at every call door.
-  ``targets.probe`` declares a change, so a Reader is refused.
+  ``targets.probe`` is a ``safe`` read that stores what it found (a safe
+  write), so a Reader is refused.
 * A machine login below the role an operation needs waits for a person
   with that role, as on main (planning's decision for the switch); a person
   below it is refused (L39). An agent rule of the policy file does not
@@ -109,7 +110,7 @@ _READER_READS = [
     pytest.param(op_id, column, door, id=f"Reader_reads_above_safe-{op_id}-{column}-{door}-{lines}")
     for op_id, lines in (
         ("vault.kv.read", "L39+L63+L82+L26"),
-        # It declares a change, so a Reader is refused.
+        # It stores what it found (a safe write), so a Reader is refused.
         ("targets.probe", "L39"),
     )
     for column, door in (
@@ -307,6 +308,6 @@ def test_the_cells_use_the_stored_rows(built_in: dict[str, str]) -> None:
 
     assert asyncio.run(_levels()) == {
         "vault.kv.read": "dangerous",
-        "targets.probe": "caution",
+        "targets.probe": "safe",
         "spaces.assign": "caution",
     }

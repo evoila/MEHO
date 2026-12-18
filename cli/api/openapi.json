@@ -6227,6 +6227,57 @@
             }
           }
         }
+      },
+      "get": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "Get Connector Endpoint",
+        "description": "Return one connector of the caller's tenant or of the install.\n\n404 when the caller's list has no connector with this id.",
+        "operationId": "get_connector_endpoint_api_v1_connectors__connector_id__get",
+        "parameters": [
+          {
+            "name": "connector_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Connector Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorListItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/connectors/{connector_id}/groups/{group_key}/confirm-attributes": {

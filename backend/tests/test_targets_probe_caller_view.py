@@ -71,6 +71,7 @@ from tests._people_behind_helpers import give_known_person
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
+from ._probe_waits import make_the_probe_wait
 from ._targets_helpers import _insert_target
 
 pytestmark = pytest.mark.asyncio
@@ -155,6 +156,8 @@ async def _registered_op(_env: None) -> AsyncIterator[None]:
     service.encode.return_value = [[0.1] * 384]
     service.dimension = 384
     await register_targets_probe_operation(embedding_service=service)
+    # These tests run the approved run: the probe waits, as an admin can make it.
+    await make_the_probe_wait()
     yield
 
 

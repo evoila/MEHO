@@ -200,7 +200,7 @@ _LLM_INSTRUCTIONS: dict[str, Any] = {
         "The call waits for approval and then runs with the same params. "
         "The new target is not probed yet. Call targets.probe with its name, "
         "so MEHO detects the product and version and picks the right "
-        "connector implementation."
+        "connector implementation. The probe runs at once, with no approval."
     ),
 }
 
@@ -359,7 +359,8 @@ def _probe_next_step(name: str) -> str:
         f"Target {name!r} is not probed yet, so MEHO does not know its product "
         f"version. Probe it next: call_operation with connector_id "
         f"{TARGETS_REGISTRY_CONNECTOR_ID!r}, op_id 'targets.probe' and params "
-        f"{{'name': {name!r}}}, or `{cli_command}` in the CLI."
+        f"{{'name': {name!r}}}, or `{cli_command}` in the CLI. The probe "
+        "runs at once, with no approval."
     )
 
 

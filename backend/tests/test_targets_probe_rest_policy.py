@@ -105,13 +105,11 @@ async def test_a_machine_login_denied_on_the_target_gets_403(kind: str) -> None:
     assert asked == []
     assert await _stored_fingerprint(denied.id) == _LAST
 
-    # ``targets.probe`` is ``caution``: a machine login's call waits for a person,
-    # and this route starts no approval, so it answers 403 on the other target too.
-    waits = _rest_probe("other-system", sub=sub, kind=kind)
-    assert waits.status_code == 403, waits.text
-    assert "needs approval" in waits.json()["detail"]["message"]
-    assert asked == []
-    assert await _stored_fingerprint(other.id) is None
+    # ``targets.probe`` is ``safe``: the deny of one target does not stop the other.
+    runs = _rest_probe("other-system", sub=sub, kind=kind)
+    assert runs.status_code == 200, runs.text
+    assert asked == ["other-system"]
+    assert (await _stored_fingerprint(other.id) or {})["version"] == "2.4.1"
 
 
 async def test_a_person_probes_through_rest() -> None:
