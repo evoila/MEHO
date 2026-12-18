@@ -13,7 +13,8 @@ Three ``safe`` scalar reads of live host state:
   a service-state verdict (the #986 discipline).
 * ``linux.sysctl.read`` (group ``system``) -- ``sysctl -n <key>`` for one
   operator-named kernel parameter. Returns ``{key, value}`` (``value`` is
-  ``null`` for an unknown key).
+  ``null`` for an unknown key). Raises :class:`LinuxSysctlProbeError` when
+  ``sysctl`` fails for any other reason or gives no exit code.
 * ``linux.dns.lookup`` (group ``network``) -- ``getent ahosts <name>`` for
   one operator-named host name, through the host's own resolver. Returns
   ``{name, found, addresses, exit_code}``; a name the resolver cannot
@@ -49,6 +50,7 @@ __all__ = [
     "UNIT_NAME_PATTERN",
     "LinuxDnsLookupProbeError",
     "LinuxServiceStatusProbeError",
+    "LinuxSysctlProbeError",
     "build_dns_lookup_command",
     "build_service_status_command",
     "build_sysctl_read_command",
@@ -101,6 +103,11 @@ DNS_LOOKUP_TIMEOUT_S: float = 15.0
 #: failure of the probe itself.
 _GETENT_NOT_FOUND_EXIT: int = 2
 
+#: ``sysctl`` error text for a key that does not exist: procps prints
+#: "cannot stat /proc/sys/...: No such file or directory", BusyBox
+#: "... is an unknown key".
+_SYSCTL_UNKNOWN_KEY_RE = re.compile(r"No such file or directory|unknown key")
+
 
 class LinuxServiceStatusProbeError(RuntimeError):
     """The service-status probe could not run (no ``systemctl`` on the host).
@@ -108,6 +115,15 @@ class LinuxServiceStatusProbeError(RuntimeError):
     Distinct from any service-state verdict: the dispatcher maps it to a
     ``connector_error`` result (the #986 discipline) so a reachable
     non-systemd host is never served a fabricated ``inactive`` answer.
+    """
+
+
+class LinuxSysctlProbeError(RuntimeError):
+    """The sysctl read could not run, so there is no value to report.
+
+    Raised when ``sysctl`` gives no exit code (the command was killed) or
+    fails for a reason other than an unknown key (``sysctl`` absent, no
+    read right). An unknown key alone answers ``value=None``.
     """
 
 
@@ -183,8 +199,12 @@ def build_service_status_command(unit: str) -> str:
 
 
 def build_sysctl_read_command(key: str) -> str:
-    """Build the fixed ``sysctl -n <key>`` command for a validated key."""
-    return f"sysctl -n {shlex.quote(key)} 2>/dev/null"
+    """Build the fixed ``sysctl -n <key>`` command for a validated key.
+
+    ``LC_ALL=C`` keeps the error text in English, so an unknown key can be
+    told apart from any other failure.
+    """
+    return f"LC_ALL=C sysctl -n {shlex.quote(key)}"
 
 
 def build_dns_lookup_command(name: str) -> str:
@@ -235,16 +255,29 @@ def parse_service_status_output(unit: str, stdout: str) -> dict[str, Any]:
     }
 
 
-def parse_sysctl_read_output(key: str, stdout: str, exit_status: int | None) -> dict[str, Any]:
+def parse_sysctl_read_output(
+    key: str, stdout: str, exit_status: int | None, stderr: str = ""
+) -> dict[str, Any]:
     """Parse the ``sysctl.read`` output into ``{key, value}``.
 
-    A non-zero exit (unknown key, ``sysctl`` absent) or no exit code at all
-    (the command was killed) yields ``value=None``.
+    A non-zero exit whose error text says the key does not exist yields
+    ``value=None``. Any other non-zero exit (``sysctl`` absent, no read
+    right) or no exit code at all (the command was killed) raises
+    :class:`LinuxSysctlProbeError`. The error text of the host is not put
+    into the error.
     A successful read returns the raw value with surrounding whitespace
     stripped (kernel scalars have no meaningful trailing newline).
     """
+    if exit_status is None:
+        raise LinuxSysctlProbeError(
+            f"sysctl gave no exit code for {key!r}; the value could not be read"
+        )
     if exit_status != 0:
-        return {"key": key, "value": None}
+        if _SYSCTL_UNKNOWN_KEY_RE.search(stderr):
+            return {"key": key, "value": None}
+        raise LinuxSysctlProbeError(
+            f"sysctl exited {exit_status} for {key!r}; the value could not be read"
+        )
     value = stdout.strip()
     return {"key": key, "value": value if value else None}
 
@@ -297,9 +330,17 @@ async def linux_service_status(
     unit = validate_unit_name(params["unit"])
     cmd = build_service_status_command(unit)
     proc = await connector._run_command(target, cmd, operator=operator)
-    if getattr(proc, "exit_status", 0) == _NO_SYSTEMCTL_EXIT:
+    exit_status = getattr(proc, "exit_status", 0)
+    if exit_status == _NO_SYSTEMCTL_EXIT:
         raise LinuxServiceStatusProbeError(
             f"host has no systemctl; cannot read service state for {unit!r}"
+        )
+    if exit_status != 0:
+        # The command ends with printf, so a probe that ran to the end exits
+        # 0 for every unit state. Any other exit (or none: the command was
+        # killed) means the state was not read.
+        raise LinuxServiceStatusProbeError(
+            f"service state probe exited {exit_status} for {unit!r}; the state could not be read"
         )
     raw = (proc.stdout or "") if hasattr(proc, "stdout") else ""
     stdout = raw if isinstance(raw, str) else ""
@@ -318,7 +359,9 @@ async def linux_sysctl_read(
     proc = await connector._run_command(target, cmd, operator=operator)
     raw = (proc.stdout or "") if hasattr(proc, "stdout") else ""
     stdout = raw if isinstance(raw, str) else ""
-    return parse_sysctl_read_output(key, stdout, getattr(proc, "exit_status", 0))
+    raw_err = getattr(proc, "stderr", "") or ""
+    stderr = raw_err if isinstance(raw_err, str) else ""
+    return parse_sysctl_read_output(key, stdout, getattr(proc, "exit_status", 0), stderr)
 
 
 async def linux_dns_lookup(
@@ -410,8 +453,9 @@ _SYSCTL_READ_OP = LinuxOp(
     description=(
         "Runs ``sysctl -n <key>`` for a single kernel parameter and returns "
         "``{key, value}``. The key is charset-validated (dotted or slashed "
-        "spelling; fail-closed) and ``shlex.quote``d. An unknown key (or a "
-        "host without ``sysctl``) returns ``value=null``. Read-only -- the "
+        "spelling; fail-closed) and ``shlex.quote``d. An unknown key returns "
+        "``value=null``; any other failure (no ``sysctl``, no read right, "
+        "the command was killed) is an error. Read-only -- the "
         "kernel-parameter *write* verb is the approval-gated op."
     ),
     parameter_schema={

@@ -691,6 +691,74 @@ async def test_a_failed_answer_keeps_a_planted_token_out_of_the_error() -> None:
 
 
 # ---------------------------------------------------------------------------
+# A successful answer with a missing or wrong data field fails closed
+# ---------------------------------------------------------------------------
+
+_BAD_DATA = [
+    pytest.param({"code": 200, "success": True}, id="no-data"),
+    pytest.param({"code": 200, "success": True, "data": None}, id="data-null"),
+    pytest.param({"code": 200, "success": True, "data": "192.0.2.2"}, id="data-text"),
+    pytest.param({"code": 200, "success": True, "data": 5}, id="data-number"),
+    pytest.param({"code": 200, "success": True, "data": ["192.0.2.2"]}, id="list-of-text"),
+    pytest.param(
+        {"code": 200, "success": True, "data": [{"ip": "192.0.2.1"}, None]},
+        id="list-with-a-non-object",
+    ),
+]
+
+
+@pytest.mark.parametrize("body", _BAD_DATA)
+async def test_free_addresses_fails_when_the_used_list_has_bad_data(body: dict[str, Any]) -> None:
+    # Without this, a broken used list would show every address as free.
+    fake = _fake()
+    handler = _answer_get_with(fake, "/subnets/7/addresses", httpx.Response(200, json=body))
+    with pytest.raises(PhpipamApiError, match="data field") as info:
+        await _run_with(handler, fake, "subnet_free_addresses", {"subnet_id": 7})
+    assert info.value.http_status == 502
+
+
+@pytest.mark.parametrize("body", _BAD_DATA)
+async def test_release_sends_no_delete_when_the_address_read_has_bad_data(
+    body: dict[str, Any],
+) -> None:
+    # Without this, the release would say "nothing to do" for a held address.
+    fake = _fake()
+    handler = _answer_get_with(fake, "/addresses/192.0.2.2/", httpx.Response(200, json=body))
+    with pytest.raises(PhpipamApiError, match="data field"):
+        await _run_with(handler, fake, "address_release", {"subnet_id": 7, "ip": "192.0.2.2"})
+    assert fake.calls_of("DELETE") == []
+    assert (7, "192.0.2.2") in fake.addresses
+
+
+@pytest.mark.parametrize("body", _BAD_DATA)
+async def test_subnet_list_fails_when_the_list_has_bad_data(body: dict[str, Any]) -> None:
+    fake = _fake()
+    handler = _answer_get_with(fake, "/subnets/", httpx.Response(200, json=body))
+    with pytest.raises(PhpipamApiError, match="data field"):
+        await _run_with(handler, fake, "subnet_list", {})
+
+
+async def test_an_empty_data_list_is_an_empty_answer() -> None:
+    fake = _fake()
+    answer = httpx.Response(200, json={"code": 200, "success": True, "data": []})
+    handler = _answer_get_with(fake, "/subnets/7/addresses", answer)
+    result = await _run_with(handler, fake, "subnet_free_addresses", {"subnet_id": 7, "limit": 2})
+    assert result["free_count"] == 254
+    assert [row["ip"] for row in result["addresses"]] == ["192.0.2.1", "192.0.2.2"]
+
+
+async def test_bad_data_keeps_a_planted_token_out_of_the_error() -> None:
+    fake = _fake()
+    assert fake.app_token is not None
+    body = {"code": 200, "success": True, "data": fake.app_token, "message": fake.app_token}
+    handler = _answer_get_with(fake, "/subnets/7/addresses", httpx.Response(200, json=body))
+    with pytest.raises(PhpipamApiError) as info:
+        await _run_with(handler, fake, "subnet_free_addresses", {"subnet_id": 7})
+    assert fake.app_token not in str(info.value)
+    assert info.value.upstream_message is None
+
+
+# ---------------------------------------------------------------------------
 # An IPv6 zone is not an address
 # ---------------------------------------------------------------------------
 

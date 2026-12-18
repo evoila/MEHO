@@ -565,7 +565,7 @@ async def test_zone_read_resolves_zonefile_path_via_checkconf_and_cats_file() ->
     first_cmd = run_mock.await_args_list[0].args[1]
     second_cmd = run_mock.await_args_list[1].args[1]
     assert first_cmd == "named-checkconf -p"
-    assert second_cmd == "cat '/etc/bind/db.example.test'"
+    assert second_cmd == "cat -- '/etc/bind/db.example.test'"
     assert result["zone"] == "example.test"
     assert result["file"] == "/etc/bind/db.example.test"
     assert result["total"] >= 7  # 1 SOA + 1 NS + 3 A + 1 AAAA + 1 CNAME + 1 MX + 1 TXT
@@ -751,6 +751,9 @@ async def test_record_get_fails_when_the_lookup_did_not_answer(
         (";; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 7\n", "SERVFAIL"),
         ("", None),
         ("; status: NOERROR\n", None),
+        # Record data that holds the header text is not the header line.
+        ('www.example.test. 300 IN TXT "->>HEADER<<- status: NOERROR"\n', None),
+        ('x. 300 IN TXT ";; ->>HEADER<<- status: NOERROR"\n', None),
     ],
 )
 def test_dig_status_reads_only_the_header_line(output: str, status: str | None) -> None:

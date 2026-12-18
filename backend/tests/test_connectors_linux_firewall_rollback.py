@@ -849,7 +849,10 @@ async def test_confirm_refuses_install_path_outside_the_write_roots(path: str) -
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("rollback_id", ["", "../../etc", "0123456789ABCDEF", "abc", 7])
+@pytest.mark.parametrize(
+    "rollback_id",
+    ["", "../../etc", "0123456789ABCDEF", "abc", 7, "0123456789abcdef\n", " 0123456789abcdef"],
+)
 async def test_confirm_refuses_a_bad_rollback_id_before_ssh(rollback_id: Any) -> None:
     connector = _connector({"username": "ops", "sudo_password": _SUDO_CANARY})
     dial = AsyncMock()

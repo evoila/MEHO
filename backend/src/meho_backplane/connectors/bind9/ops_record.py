@@ -218,7 +218,9 @@ _DIG_SECTION_MARKER_RE = re.compile(r"^\s*;;\s*\w+\s+SECTION:\s*$")
 #: DNS answers that are a real verdict: the name has records, or it has none.
 _ANSWERED_STATUSES: frozenset[str] = frozenset({"NOERROR", "NXDOMAIN"})
 
-_DIG_STATUS_RE: re.Pattern[str] = re.compile(r"->>HEADER<<-.*\bstatus: ([A-Z]+)")
+_DIG_STATUS_RE: re.Pattern[str] = re.compile(
+    r"^;;\s*->>HEADER<<-.*\bstatus: ([A-Z]+)", re.MULTILINE
+)
 
 
 def dig_status(output: str) -> str | None:

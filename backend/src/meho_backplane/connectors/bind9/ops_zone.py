@@ -445,7 +445,7 @@ async def bind9_zone_read(
     # a load-bearing safety primitive (the safe-sudo primitive in
     # :mod:`connector` carries that role for write paths).
     quoted_path = "'" + zonefile_path.replace("'", "'\\''") + "'"
-    cat_cmd = f"cat {quoted_path}"
+    cat_cmd = f"cat -- {quoted_path}"
     cat_proc = await connector._run_command(target, cat_cmd, operator=operator)
     # A file that could not be read (missing, no rights) is not an empty zone.
     zonefile_text = _require_zero_exit(cat_proc, command=cat_cmd)

@@ -138,7 +138,7 @@ class LinuxFirewallConfirmError(LinuxWriteError):
 
 def validate_rollback_id(raw: Any) -> str:
     """Return *raw* when it has the shape of a rollback id, else raise."""
-    if not isinstance(raw, str) or not _ROLLBACK_ID_RE.match(raw):
+    if not isinstance(raw, str) or not _ROLLBACK_ID_RE.fullmatch(raw):
         raise LinuxWriteSafetyError("rollback_id must be the 16 hex characters load returned")
     return raw
 

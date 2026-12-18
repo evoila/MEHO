@@ -75,6 +75,7 @@ from meho_backplane.connectors.linux.ops_host import (
     DNS_LOOKUP_TIMEOUT_S,
     LinuxDnsLookupProbeError,
     LinuxServiceStatusProbeError,
+    LinuxSysctlProbeError,
     build_dns_lookup_command,
     build_service_status_command,
     build_sysctl_read_command,
@@ -1007,9 +1008,54 @@ async def test_sysctl_read_returns_key_value() -> None:
 async def test_sysctl_read_unknown_key_returns_null_value() -> None:
     connector = LinuxSshConnector()
     with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
-        mock_cmd.return_value = _proc(stdout="", exit_status=255)
+        mock_cmd.return_value = _proc(
+            stdout="",
+            stderr="sysctl: cannot stat /proc/sys/net/ipv4/does_not_exist: "
+            "No such file or directory\n",
+            exit_status=255,
+        )
         result = await connector.sysctl_read(_TARGET, {"key": "net.ipv4.does_not_exist"})
     assert result == {"key": "net.ipv4.does_not_exist", "value": None}
+
+
+@pytest.mark.asyncio
+async def test_sysctl_read_busybox_unknown_key_returns_null_value() -> None:
+    connector = LinuxSshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(
+            stderr="sysctl: error: 'net.ipv4.nope' is an unknown key\n", exit_status=1
+        )
+        result = await connector.sysctl_read(_TARGET, {"key": "net.ipv4.nope"})
+    assert result == {"key": "net.ipv4.nope", "value": None}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stderr", "exit_status"),
+    [
+        ("", 1),
+        ("", 255),
+        ("sh: 1: sysctl: not found\n", 127),
+        ("sysctl: permission denied on key 'kernel.secret-planted-value'\n", 255),
+        ("sysctl: reading key \"net.ipv6.conf.all.stable_secret\": Input/output error\n", 255),
+    ],
+)
+async def test_sysctl_read_raises_when_sysctl_fails_for_another_reason(
+    stderr: str, exit_status: int
+) -> None:
+    # Only an unknown key is a "no value" answer; any other failure is not read.
+    connector = LinuxSshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout="", stderr=stderr, exit_status=exit_status)
+        with pytest.raises(LinuxSysctlProbeError) as info:
+            await connector.sysctl_read(_TARGET, {"key": "kernel.hostname"})
+    assert "secret-planted-value" not in str(info.value)
+    assert str(exit_status) in str(info.value)
+
+
+def test_sysctl_read_command_keeps_the_error_text_in_english() -> None:
+    cmd = build_sysctl_read_command("net.ipv4.ip_forward")
+    assert cmd == "LC_ALL=C sysctl -n net.ipv4.ip_forward"
 
 
 def test_validate_sysctl_key_rejects_shell_metacharacters() -> None:
@@ -1059,12 +1105,25 @@ async def test_sysctl_read_sends_nothing_for_a_dotdot_key() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sysctl_read_without_an_exit_code_has_no_value() -> None:
+async def test_sysctl_read_without_an_exit_code_raises() -> None:
     connector = LinuxSshConnector()
     with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
         mock_cmd.return_value = _proc(stdout="1\n", exit_status=None)
-        result = await connector.sysctl_read(_TARGET, {"key": "net.ipv4.ip_forward"})
-    assert result == {"key": "net.ipv4.ip_forward", "value": None}
+        with pytest.raises(LinuxSysctlProbeError, match="no exit code"):
+            await connector.sysctl_read(_TARGET, {"key": "net.ipv4.ip_forward"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_status", [1, 137, 255, None])
+async def test_service_status_raises_when_the_probe_did_not_finish(
+    exit_status: int | None,
+) -> None:
+    # The probe ends with printf, so a finished probe exits 0 for every state.
+    connector = LinuxSshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout="active=active\n", exit_status=exit_status)
+        with pytest.raises(LinuxServiceStatusProbeError, match="could not be read"):
+            await connector.service_status(_TARGET, {"unit": "nginx"})
 
 
 @pytest.mark.parametrize("unit", ["--help", "--version", "-.mount"])

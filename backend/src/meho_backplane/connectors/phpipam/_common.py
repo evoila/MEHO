@@ -14,7 +14,7 @@ import ipaddress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from meho_backplane.connectors.phpipam._errors import HOSTNAME_CAP
+from meho_backplane.connectors.phpipam._errors import HOSTNAME_CAP, PhpipamApiError
 from meho_backplane.connectors.phpipam._paths import _SUBNET_ADDRESS_PATH, _SUBNET_PATH
 
 if TYPE_CHECKING:
@@ -80,17 +80,31 @@ def as_text(value: object, cap: int = TEXT_CAP) -> str | None:
     return text[:cap] if text else None
 
 
-def rows(data: object) -> list[dict[str, Any]]:
-    """The objects in a phpIPAM ``data`` field (one object or a list)."""
+def rows(body: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The objects in the ``data`` field of a phpIPAM answer (one object or a list).
+
+    ``None`` (a 404 the caller allows) has no rows. A successful answer whose
+    ``data`` is missing, is not an object or a list, or holds anything but
+    objects raises :class:`PhpipamApiError`: rows read from it would look
+    complete.
+    """
+    if body is None:
+        return []
+    data = body.get("data")
     if isinstance(data, dict):
         return [data]
-    if isinstance(data, list):
-        return [item for item in data if isinstance(item, dict)]
-    return []
+    if isinstance(data, list) and all(isinstance(item, dict) for item in data):
+        return data
+    raise PhpipamApiError(
+        "phpIPAM answered without a readable list of objects in its data field",
+        http_status=502,
+        upstream_message=None,
+    )
 
 
-def first_row(data: object) -> dict[str, Any] | None:
-    found = rows(data)
+def first_row(body: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The first object in the ``data`` field of a phpIPAM answer; see :func:`rows`."""
+    found = rows(body)
     return found[0] if found else None
 
 
@@ -215,7 +229,7 @@ async def read_subnet(
 ) -> Subnet:
     """Read one subnet; refuse a folder or a subnet without a network address."""
     body = await conn.api_call(target, operator, "GET", _SUBNET_PATH, {"subnet_id": subnet_id})
-    row = first_row((body or {}).get("data"))
+    row = first_row(body)
     subnet = Subnet.from_row(row) if row is not None else None
     if subnet is None:
         raise PhpipamRefusedError(f"phpIPAM has no subnet with id {subnet_id}")
@@ -243,6 +257,4 @@ async def read_address(
         {"ip": ip, "subnet_id": subnet_id},
         not_found_ok=True,
     )
-    if body is None:
-        return None
-    return first_row(body.get("data"))
+    return first_row(body)

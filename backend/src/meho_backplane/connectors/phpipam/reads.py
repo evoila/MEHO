@@ -134,7 +134,7 @@ async def subnet_list_impl(
         body = await conn.api_call(target, operator, "GET", _SUBNETS_PATH)
     subnets = [
         subnet
-        for subnet in (Subnet.from_row(row) for row in rows((body or {}).get("data")))
+        for subnet in (Subnet.from_row(row) for row in rows(body))
         if subnet is not None and not subnet.is_folder and subnet.network is not None
     ]
     shown = subnets[:limit]
@@ -160,7 +160,7 @@ async def _refuse_parent_subnet(
     body = await conn.api_call(
         target, operator, "GET", _SUBNET_SLAVES_PATH, {"subnet_id": subnet.id}, not_found_ok=True
     )
-    children = [as_int(row.get("id")) for row in rows((body or {}).get("data"))]
+    children = [as_int(row.get("id")) for row in rows(body)]
     children = [child for child in children if child is not None]
     if children:
         raise PhpipamRefusedError(
@@ -182,7 +182,7 @@ async def used_addresses(
         {"subnet_id": subnet_id},
         not_found_ok=True,
     )
-    return rows((body or {}).get("data"))
+    return rows(body)
 
 
 async def free_addresses_impl(
