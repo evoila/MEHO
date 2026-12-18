@@ -28,6 +28,13 @@ Impersonation** per decision #12 (transport = B). There are two layers:
    ``https://www.googleapis.com/auth/cloud-platform`` scope and
    ``lifetime=3600`` (the GCP maximum for impersonated tokens).
 
+MEHO's own Google identity can often impersonate the service accounts of
+every tenant, so the account must also be listed for the target's tenant in
+``GCLOUD_IMPERSONATE_SA_BY_TENANT``
+(:func:`~meho_backplane.connectors.gcloud.session.allowed_impersonate_sa`).
+:meth:`_ensure_token` checks this on every call, before it uses a cached
+token; an account that is not listed is refused and no token is made.
+
 The bearer token is cached per tenant-unique ``(tenant_id, target.id)``
 tuple (#1642/#1672). On a 401 response,
 :meth:`_refresh_token` re-calls ``creds.refresh()`` to get a new token and
@@ -102,13 +109,18 @@ from meho_backplane.connectors._shared.cache_key import target_cache_key
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.log_host import host_for_log
 from meho_backplane.connectors._shared.system_operator import synthesise_system_operator
-from meho_backplane.connectors.adapters.http import HttpConnector, last_send_of_a_change
+from meho_backplane.connectors.adapters.http import (
+    HttpConnector,
+    _read_capped_json_response,
+    last_send_of_a_change,
+)
 from meho_backplane.connectors.gcloud.backup_bucket import BackupBucketOps
+from meho_backplane.connectors.gcloud.paging import pages
 from meho_backplane.connectors.gcloud.session import (
     GcloudCredentialsLoader,
     GcloudTargetLike,
     _contains_sa_key_fields,
-    gcp_impersonate_sa,
+    allowed_impersonate_sa,
     gcp_project,
     load_credentials_from_vault,
 )
@@ -229,6 +241,16 @@ _WHEN_TO_USE_BY_GROUP: dict[str, str] = {
         "resource. Large instance lists return a JSONFlux-compatible envelope."
     ),
 }
+
+
+def _json_object(resp: httpx.Response) -> dict[str, Any]:
+    """The JSON object of *resp*; anything else raises :exc:`ValueError`."""
+    payload = resp.json()
+    if not isinstance(payload, dict):
+        raise ValueError(
+            f"Google answered with JSON of type {type(payload).__name__}, not an object"
+        )
+    return payload
 
 
 def _instance_row(inst: dict[str, Any], *, zone: str) -> dict[str, Any]:
@@ -355,6 +377,9 @@ class GcloudConnector(
         self._token_cache: dict[tuple[str, str], str] = {}
         # google.auth.impersonated_credentials.Credentials
         self._creds_cache: dict[tuple[str, str], Any] = {}
+        # The service account each cached token was made for. A token is used
+        # only while the target still names that account.
+        self._sa_cache: dict[tuple[str, str], str] = {}
         self._token_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     # ------------------------------------------------------------------
@@ -483,27 +508,34 @@ class GcloudConnector(
         operator's identity.
         """
         await self._gate_sa_key_refusal(target, operator)
+        # Also on every call, so a cached token stops working as soon as the
+        # account is no longer listed for the target's tenant.
+        sa = allowed_impersonate_sa(target)
 
         cache_key = target_cache_key(target)
         # Fast path: cached and valid
-        cached_token = self._token_cache.get(cache_key)
+        cached_token = self._cached_token(cache_key, sa)
         if cached_token is not None:
-            creds = self._creds_cache.get(cache_key)
-            if creds is not None and getattr(creds, "valid", False):
-                return cached_token
+            return cached_token
 
         lock = self._token_locks.setdefault(cache_key, asyncio.Lock())
         async with lock:
             # Re-check under lock in case another coroutine fetched first.
-            cached_token = self._token_cache.get(cache_key)
+            cached_token = self._cached_token(cache_key, sa)
             if cached_token is not None:
-                creds = self._creds_cache.get(cache_key)
-                if creds is not None and getattr(creds, "valid", False):
-                    return cached_token
+                return cached_token
 
-            return await self._fetch_token(target)
+            return await self._fetch_token(target, sa)
 
-    async def _fetch_token(self, target: GcloudTargetLike) -> str:
+    def _cached_token(self, cache_key: tuple[str, str], sa: str) -> str | None:
+        """The cached token, if it is still valid and was made for *sa*."""
+        cached_token = self._token_cache.get(cache_key)
+        creds = self._creds_cache.get(cache_key)
+        if cached_token is None or creds is None or not getattr(creds, "valid", False):
+            return None
+        return cached_token if self._sa_cache.get(cache_key) == sa else None
+
+    async def _fetch_token(self, target: GcloudTargetLike, sa: str) -> str:
         """Build impersonated credentials and fetch the initial bearer token.
 
         Runs in a thread pool executor because ``google.auth.default()`` and
@@ -511,23 +543,20 @@ class GcloudConnector(
         under the hood (``google.auth.transport.requests.Request``).
         """
         loop = asyncio.get_running_loop()
-        token, creds = await loop.run_in_executor(None, self._fetch_token_sync, target)
+        token, creds = await loop.run_in_executor(None, self._fetch_token_sync, sa)
         cache_key = target_cache_key(target)
         self._token_cache[cache_key] = token
         self._creds_cache[cache_key] = creds
-        _log.info(
-            "gcloud_token_fetched",
-            target=target.name,
-            sa=gcp_impersonate_sa(target),
-        )
+        self._sa_cache[cache_key] = sa
+        _log.info("gcloud_token_fetched", target=target.name, sa=sa)
         return token
 
-    def _fetch_token_sync(self, target: GcloudTargetLike) -> tuple[str, Any]:
+    def _fetch_token_sync(self, sa: str) -> tuple[str, Any]:
         """Synchronous token fetch — runs in a thread pool executor.
 
         Calls ``google.auth.default()`` to obtain ADC source credentials,
         wraps them with ``google.auth.impersonated_credentials.Credentials``
-        targeting ``target.gcp_impersonate_sa``, then calls
+        targeting *sa* (already checked by :func:`allowed_impersonate_sa`), then calls
         ``creds.refresh(Request())`` to materialise the bearer token.
 
         Returns ``(token_string, creds_object)``.
@@ -541,7 +570,7 @@ class GcloudConnector(
 
         creds = google.auth.impersonated_credentials.Credentials(  # type: ignore[no-untyped-call]
             source_credentials=source_credentials,
-            target_principal=gcp_impersonate_sa(target),
+            target_principal=sa,
             target_scopes=[_GCP_CLOUD_PLATFORM_SCOPE],
             lifetime=_IMPERSONATION_LIFETIME,
         )
@@ -560,12 +589,13 @@ class GcloudConnector(
         updates the cache, and returns the new token.
         """
         loop = asyncio.get_running_loop()
+        sa = allowed_impersonate_sa(target)
         cache_key = target_cache_key(target)
         lock = self._token_locks.setdefault(cache_key, asyncio.Lock())
         async with lock:
             creds = self._creds_cache.get(cache_key)
-            if creds is None:
-                return await self._fetch_token(target)
+            if creds is None or self._sa_cache.get(cache_key) != sa:
+                return await self._fetch_token(target, sa)
 
             def _refresh_sync() -> str:
                 import google.auth.transport.requests
@@ -576,11 +606,7 @@ class GcloudConnector(
 
             new_token = await loop.run_in_executor(None, _refresh_sync)
             self._token_cache[cache_key] = new_token
-            _log.info(
-                "gcloud_token_refreshed",
-                target=target.name,
-                sa=gcp_impersonate_sa(target),
-            )
+            _log.info("gcloud_token_refreshed", target=target.name, sa=sa)
             return new_token
 
     # ------------------------------------------------------------------
@@ -608,21 +634,29 @@ class GcloudConnector(
 
         On a 401 response, the token is refreshed once and the request
         retried. Any subsequent non-2xx raises ``httpx.HTTPStatusError``.
+        An answer over the shared byte limit raises
+        :exc:`~meho_backplane.connectors.adapters.http.ResponseTooLargeError`
+        before it is read into memory; an answer that is not a JSON object
+        raises :exc:`ValueError`.
         """
         token = await self._ensure_token(target, operator)
         client = await self._http_client(target)
         headers = {"Authorization": f"Bearer {token}"}
 
-        resp = await client.get(abs_url, params=params, headers=headers)
+        resp = await _read_capped_json_response(
+            client, "GET", abs_url, params=params, headers=headers
+        )
 
         if resp.status_code == 401:
             _log.info("gcloud_401_token_refresh", target=target.name, url=host_for_log(abs_url))
             new_token = await self.refresh_token(target)
             headers = {"Authorization": f"Bearer {new_token}"}
-            resp = await client.get(abs_url, params=params, headers=headers)
+            resp = await _read_capped_json_response(
+                client, "GET", abs_url, params=params, headers=headers
+            )
 
         resp.raise_for_status()
-        return resp.json()  # type: ignore[no-any-return]
+        return _json_object(resp)
 
     # ------------------------------------------------------------------
     # ABC methods
@@ -808,7 +842,7 @@ class GcloudConnector(
             target, "POST", abs_url, operator=operator, json_body=json_body or {}
         )
         resp.raise_for_status()
-        return resp.json()  # type: ignore[no-any-return]
+        return _json_object(resp)
 
     async def _send_change_abs(
         self,
@@ -1013,14 +1047,8 @@ class GcloudConnector(
 
         base_url = f"https://serviceusage.googleapis.com/v1/projects/{gcp_project(target)}/services"
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
 
-        while True:
-            if page_token:
-                query_params["pageToken"] = page_token
-            payload = await self._get_json_abs(
-                target, base_url, operator=operator, params=query_params
-            )
+        async for payload in pages(self, target, base_url, operator=operator, params=query_params):
             for svc in payload.get("services") or []:
                 config = svc.get("config") or {}
                 rows.append(
@@ -1030,9 +1058,6 @@ class GcloudConnector(
                         "state": svc.get("state", ""),
                     }
                 )
-            page_token = payload.get("nextPageToken")
-            if not page_token:
-                break
 
         return {"rows": rows, "total": len(rows)}
 
@@ -1050,15 +1075,8 @@ class GcloudConnector(
         del params
         base_url = f"https://iam.googleapis.com/v1/projects/{gcp_project(target)}/serviceAccounts"
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
 
-        while True:
-            query_params: dict[str, Any] = {}
-            if page_token:
-                query_params["pageToken"] = page_token
-            payload = await self._get_json_abs(
-                target, base_url, operator=operator, params=query_params or None
-            )
+        async for payload in pages(self, target, base_url, operator=operator):
             for sa in payload.get("accounts") or []:
                 rows.append(
                     {
@@ -1069,9 +1087,6 @@ class GcloudConnector(
                         "disabled": bool(sa.get("disabled", False)),
                     }
                 )
-            page_token = payload.get("nextPageToken")
-            if not page_token:
-                break
 
         return {"rows": rows, "total": len(rows)}
 
@@ -1133,10 +1148,6 @@ class GcloudConnector(
         ]
         return {"rows": rows, "total": len(rows)}
 
-    # C901 pre-existing (11>10): the zone/aggregated branch + paginated
-    # while-loops predate this Task. #985 only threads `operator` for the
-    # SA-key gate; complexity is unchanged from main. Refactoring the
-    # pagination shape is a separate concern.  # code-quality-allow: C901
     async def gcloud_compute_instances_list(
         self,
         operator: Operator,
@@ -1157,44 +1168,25 @@ class GcloudConnector(
                 params, "zone", LOCATION_PATTERN, "a zone name such as 'europe-west3-a'"
             )
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
 
         if zone:
             base_url = (
                 f"https://compute.googleapis.com/compute/v1/projects/"
                 f"{gcp_project(target)}/zones/{zone}/instances"
             )
-            while True:
-                query_params: dict[str, Any] = {}
-                if page_token:
-                    query_params["pageToken"] = page_token
-                payload = await self._get_json_abs(
-                    target, base_url, operator=operator, params=query_params or None
-                )
+            async for payload in pages(self, target, base_url, operator=operator):
                 for inst in payload.get("items") or []:
                     rows.append(_instance_row(inst, zone=zone))
-                page_token = payload.get("nextPageToken")
-                if not page_token:
-                    break
         else:
             base_url = (
                 f"https://compute.googleapis.com/compute/v1/projects/"
                 f"{gcp_project(target)}/aggregated/instances"
             )
-            while True:
-                query_params = {}
-                if page_token:
-                    query_params["pageToken"] = page_token
-                payload = await self._get_json_abs(
-                    target, base_url, operator=operator, params=query_params or None
-                )
+            async for payload in pages(self, target, base_url, operator=operator):
                 for zone_key, zone_data in (payload.get("items") or {}).items():
                     zone_name = zone_key.removeprefix("zones/")
                     for inst in zone_data.get("instances") or []:
                         rows.append(_instance_row(inst, zone=zone_name))
-                page_token = payload.get("nextPageToken")
-                if not page_token:
-                    break
 
         return {"rows": rows, "total": len(rows)}
 
@@ -1215,15 +1207,8 @@ class GcloudConnector(
             f"{gcp_project(target)}/global/networks"
         )
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
 
-        while True:
-            query_params: dict[str, Any] = {}
-            if page_token:
-                query_params["pageToken"] = page_token
-            payload = await self._get_json_abs(
-                target, base_url, operator=operator, params=query_params or None
-            )
+        async for payload in pages(self, target, base_url, operator=operator):
             for net in payload.get("items") or []:
                 routing_config = net.get("routingConfig") or {}
                 rows.append(
@@ -1235,16 +1220,9 @@ class GcloudConnector(
                         "creation_timestamp": net.get("creationTimestamp"),
                     }
                 )
-            page_token = payload.get("nextPageToken")
-            if not page_token:
-                break
 
         return {"rows": rows, "total": len(rows)}
 
-    # C901 pre-existing (11>10): the region/aggregated branch + paginated
-    # while-loops predate this Task. #985 only threads `operator` for the
-    # SA-key gate; complexity is unchanged from main. Refactoring the
-    # pagination shape is a separate concern.  # code-quality-allow: C901
     async def gcloud_compute_subnetworks_list(
         self,
         operator: Operator,
@@ -1263,44 +1241,25 @@ class GcloudConnector(
                 params, "region", LOCATION_PATTERN, "a region name such as 'europe-west3'"
             )
         rows: list[dict[str, Any]] = []
-        page_token: str | None = None
 
         if region:
             base_url = (
                 f"https://compute.googleapis.com/compute/v1/projects/"
                 f"{gcp_project(target)}/regions/{region}/subnetworks"
             )
-            while True:
-                query_params: dict[str, Any] = {}
-                if page_token:
-                    query_params["pageToken"] = page_token
-                payload = await self._get_json_abs(
-                    target, base_url, operator=operator, params=query_params or None
-                )
+            async for payload in pages(self, target, base_url, operator=operator):
                 for sn in payload.get("items") or []:
                     rows.append(_subnet_row(sn, region=region))
-                page_token = payload.get("nextPageToken")
-                if not page_token:
-                    break
         else:
             base_url = (
                 f"https://compute.googleapis.com/compute/v1/projects/"
                 f"{gcp_project(target)}/aggregated/subnetworks"
             )
-            while True:
-                query_params = {}
-                if page_token:
-                    query_params["pageToken"] = page_token
-                payload = await self._get_json_abs(
-                    target, base_url, operator=operator, params=query_params or None
-                )
+            async for payload in pages(self, target, base_url, operator=operator):
                 for region_key, region_data in (payload.get("items") or {}).items():
                     region_name = region_key.removeprefix("regions/")
                     for sn in region_data.get("subnetworks") or []:
                         rows.append(_subnet_row(sn, region=region_name))
-                page_token = payload.get("nextPageToken")
-                if not page_token:
-                    break
 
         return {"rows": rows, "total": len(rows)}
 
@@ -1348,6 +1307,7 @@ class GcloudConnector(
         async with lock:
             self._creds_cache.pop(cache_key, None)
             self._token_cache.pop(cache_key, None)
+            self._sa_cache.pop(cache_key, None)
 
     async def aclose(self) -> None:
         """Clear cached tokens and credentials, then tear down the httpx pool.
@@ -1358,5 +1318,6 @@ class GcloudConnector(
         """
         self._token_cache.clear()
         self._creds_cache.clear()
+        self._sa_cache.clear()
         self._token_locks.clear()
         await super().aclose()

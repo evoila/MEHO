@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 import httpx
 
 from meho_backplane.connectors.base import ConnectorResourceNotFoundError, ConnectorUpstreamError
+from meho_backplane.connectors.gcloud.paging import pages
 from meho_backplane.connectors.gcloud.session import GcloudTargetLike, gcp_project
 
 if TYPE_CHECKING:
@@ -197,15 +198,9 @@ async def _list_all(
     """GET every page of a Google list call and return the items."""
     items: list[dict[str, Any]] = []
     query: dict[str, Any] = {"showDeleted": "true"} if show_deleted else {}
-    while True:
-        payload = await connector._get_json_abs(
-            target, abs_url, operator=operator, params=query or None
-        )
+    async for payload in pages(connector, target, abs_url, operator=operator, params=query):
         items.extend(payload.get(items_key) or [])
-        page_token = payload.get("nextPageToken")
-        if not page_token:
-            return items
-        query["pageToken"] = page_token
+    return items
 
 
 async def _get_sa_policy(

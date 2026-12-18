@@ -219,6 +219,14 @@ targets:
 `meho targets import` saves `gcp_project` and `gcp_impersonate_sa` in the
 target's `extras`. The connector reads them from there on every call.
 
+The person who runs MEHO must also list the service account for the
+target's tenant in `GCLOUD_IMPERSONATE_SA_BY_TENANT` (through the chart's
+`extraEnv`), for example
+`GCLOUD_IMPERSONATE_SA_BY_TENANT=<tenant-id>=meho-reader@my-project-123456.iam.gserviceaccount.com`.
+Several pairs are separated by commas. MEHO's own Google identity may be
+able to impersonate the accounts of other tenants too, so MEHO refuses an
+account that is not listed for the target's tenant and gets no token for it.
+
 Register with:
 
 ```console
@@ -532,6 +540,8 @@ as class `read`; the six change ops broadcast as class `write`.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `status=error connector_error: ValueError: target … secret_ref contains SA JSON key fields` | Vault secret has SA key material | Remove the SA key fields from the secret, or leave `secret_ref` out of the target; use ADC+impersonation instead |
+| `status=error connector_error: GcloudImpersonationRefusedError: Target … may not impersonate the service account …` | The account is not listed for the target's tenant in `GCLOUD_IMPERSONATE_SA_BY_TENANT` (or the setting is empty) | Add `<tenant-id>=<service-account-email>` to `GCLOUD_IMPERSONATE_SA_BY_TENANT` and restart MEHO |
+| `status=error connector_error: GcloudPagingError: Google still has more pages …` | The list has more than 50 pages | Narrow the request, for example with `zone` or `region` |
 | `status=error connector_error: google.auth.exceptions.TransportError` | No ADC configured on backplane host | Run `gcloud auth application-default login` on the backplane; or set `GOOGLE_APPLICATION_CREDENTIALS` |
 | `status=error connector_error: google.auth.exceptions.RefreshError … 403 PERMISSION_DENIED` on impersonation | Backplane ADC principal lacks `roles/iam.serviceAccountTokenCreator` on the target SA | Grant the Token Creator binding (see Prerequisites) |
 | `status=error connector_error: google.auth.exceptions.RefreshError … 403 PERMISSION_DENIED` on the GCP API | Target SA lacks the required role | Grant the appropriate `roles/viewer` or narrower role on the project |

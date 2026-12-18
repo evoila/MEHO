@@ -52,13 +52,17 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Protocol, runtime_checkable
+from uuid import UUID
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors._shared.vault_creds import load_vault_secret_data
+from meho_backplane.settings import get_settings
 
 __all__ = [
     "GcloudCredentialsLoader",
+    "GcloudImpersonationRefusedError",
     "GcloudTargetLike",
+    "allowed_impersonate_sa",
     "gcp_impersonate_sa",
     "gcp_project",
     "load_credentials_from_vault",
@@ -134,6 +138,41 @@ def gcp_impersonate_sa(target: GcloudTargetLike) -> str:
     return _target_setting(
         target, "gcp_impersonate_sa", "service account to impersonate (gcp_impersonate_sa)"
     )
+
+
+class GcloudImpersonationRefusedError(ValueError):
+    """The target's tenant may not impersonate the service account it names."""
+
+
+def _allowed_sas(tenant_id: UUID) -> frozenset[str]:
+    """The service accounts *tenant_id* may impersonate, in lower case."""
+    return get_settings().gcloud_impersonate_sas_for(tenant_id)
+
+
+def allowed_impersonate_sa(target: GcloudTargetLike) -> str:
+    """The service account *target* impersonates, if its tenant may use it.
+
+    MEHO's own Google identity often may impersonate the service accounts
+    of every tenant. So the account a target names in
+    ``extras.gcp_impersonate_sa`` must also be listed for the target's
+    tenant in ``GCLOUD_IMPERSONATE_SA_BY_TENANT``, which only the person who
+    installs MEHO sets. Otherwise one tenant could act as another tenant's
+    service account. A target without a valid tenant, and every target when
+    the setting is empty, is refused.
+    """
+    sa = gcp_impersonate_sa(target)
+    try:
+        tenant_id = UUID(str(target.tenant_id))
+    except ValueError:
+        tenant_id = None
+    if tenant_id is None or sa.lower() not in _allowed_sas(tenant_id):
+        raise GcloudImpersonationRefusedError(
+            f"Target {target.name!r} may not impersonate the service account {sa!r}: "
+            "it is not listed for the target's tenant in GCLOUD_IMPERSONATE_SA_BY_TENANT. "
+            "Ask the person who runs MEHO to add '<tenant-id>=<service-account-email>' "
+            "to that setting."
+        )
+    return sa
 
 
 GcloudCredentialsLoader = Callable[[GcloudTargetLike, Operator], Awaitable[dict[str, Any]]]

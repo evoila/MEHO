@@ -603,6 +603,37 @@ def real_managed_realm_check() -> None:
     """Opt out: the connector really reads the realm before it uses it."""
 
 
+class _AnyServiceAccount(frozenset[str]):
+    """A set that holds every service account."""
+
+    def __contains__(self, _item: object) -> bool:
+        return True
+
+
+@pytest.fixture(autouse=True)
+def _gcloud_tenant_may_impersonate_any_account(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Every tenant may impersonate every Google service account in a test.
+
+    The Google connector impersonates a service account only when
+    ``GCLOUD_IMPERSONATE_SA_BY_TENANT`` lists it for the target's tenant.
+    Most Google tests check other things, so here the list holds every
+    account. The check itself still runs. A test of the list requests
+    :func:`real_gcloud_impersonation_list` to opt out.
+    """
+    if "real_gcloud_impersonation_list" in request.fixturenames:
+        return
+    from meho_backplane.connectors.gcloud import session
+
+    monkeypatch.setattr(session, "_allowed_sas", lambda _tenant_id: _AnyServiceAccount())
+
+
+@pytest.fixture
+def real_gcloud_impersonation_list() -> None:
+    """Opt out: the Google connector reads the real GCLOUD_IMPERSONATE_SA_BY_TENANT."""
+
+
 @pytest.fixture(autouse=True)
 def _stub_descriptor_embedding(
     monkeypatch: pytest.MonkeyPatch,

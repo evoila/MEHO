@@ -1851,6 +1851,16 @@ class Settings(BaseModel):
     # through :attr:`gsm_param_allowed_project_set`. Set via
     # ``GSM_PARAM_ALLOWED_PROJECTS``.
     gsm_param_allowed_projects: str = Field(default="")
+    # The Google service accounts each tenant's ``gcloud`` targets may
+    # impersonate. Comma-separated ``<tenant-uuid>=<service-account-email>``
+    # pairs; a tenant may have several pairs. MEHO's own Google identity
+    # can often impersonate the service accounts of every tenant, so a
+    # target's ``extras.gcp_impersonate_sa`` alone does not prove the tenant
+    # owns that account. Empty (the default) refuses every impersonation.
+    # A wrong entry stops MEHO from starting. Read through
+    # :meth:`gcloud_impersonate_sas_for`. Set via
+    # ``GCLOUD_IMPERSONATE_SA_BY_TENANT``.
+    gcloud_impersonate_sa_by_tenant: str = Field(default="")
     # Tenants whose knowledge entries marked ``shared`` every tenant on this
     # instance can read. Comma-separated tenant ids, whitespace ignored.
     # Empty (the default) means no tenant may share and no entry is shared.
@@ -2908,6 +2918,15 @@ class Settings(BaseModel):
             entry.strip() for entry in self.gsm_param_allowed_projects.split(",") if entry.strip()
         )
 
+    def gcloud_impersonate_sas_for(self, tenant_id: UUID) -> frozenset[str]:
+        """The service accounts *tenant_id* may impersonate, in lower case."""
+        allowed: set[str] = set()
+        for chunk in self.gcloud_impersonate_sa_by_tenant.split(","):
+            key, _, email = chunk.partition("=")
+            if key.strip() and UUID(key.strip()) == tenant_id:
+                allowed.add(email.strip().lower())
+        return frozenset(allowed)
+
     @property
     def keycloak_discovery_base(self) -> str:
         """Realm base URL for discovery and token calls, without a trailing slash.
@@ -3219,6 +3238,32 @@ class Settings(BaseModel):
                 ) from exc
         return value
 
+    @field_validator("gcloud_impersonate_sa_by_tenant")
+    @classmethod
+    def _gcloud_impersonate_sa_by_tenant_must_be_uuid_email_csv(cls, value: str) -> str:
+        """Stop the start when ``GCLOUD_IMPERSONATE_SA_BY_TENANT`` has a wrong entry.
+
+        Each non-empty entry must be ``<tenant-uuid>=<service-account-email>``.
+        A typo must not quietly give a service account to the wrong tenant.
+        """
+        for chunk in (part.strip() for part in value.split(",")):
+            if not chunk:
+                continue
+            key, sep, email = chunk.partition("=")
+            if not sep or "@" not in email.strip():
+                raise ValueError(
+                    "GCLOUD_IMPERSONATE_SA_BY_TENANT entries must be "
+                    f"'<tenant-uuid>=<service-account-email>'; got {chunk!r}"
+                )
+            try:
+                UUID(key.strip())
+            except ValueError as exc:
+                raise ValueError(
+                    "GCLOUD_IMPERSONATE_SA_BY_TENANT keys must be tenant UUIDs; "
+                    f"got {key.strip()!r} in {chunk!r}"
+                ) from exc
+        return value
+
     @field_validator("vault_oidc_role_tenants")
     @classmethod
     def _vault_oidc_role_tenants_must_be_uuid_csv(cls, value: str) -> str:
@@ -3426,6 +3471,9 @@ def get_settings() -> Settings:
             or "urn:ietf:params:oauth:token-type:jwt"
         ),
         gsm_param_allowed_projects=os.environ.get("GSM_PARAM_ALLOWED_PROJECTS", "").strip(),
+        gcloud_impersonate_sa_by_tenant=os.environ.get(
+            "GCLOUD_IMPERSONATE_SA_BY_TENANT", ""
+        ).strip(),
         kb_shared_tenant_ids=os.environ.get("KB_SHARED_TENANT_IDS", "").strip(),
         kb_similar_min_score=float(os.environ.get("KB_SIMILAR_MIN_SCORE", "0.85")),
         kb_similar_check=parse_bool_env(os.environ.get("KB_SIMILAR_CHECK")),

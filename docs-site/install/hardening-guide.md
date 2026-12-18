@@ -221,6 +221,11 @@ one tenant.
 - On your own Vault, give each tenant its own Vault login role with
   `VAULT_OIDC_ROLE_BY_TENANT`, and name the tenants that may use the
   shared role in `VAULT_OIDC_ROLE_TENANTS`.
+- With Google Cloud targets, list each tenant's service accounts in
+  `GCLOUD_IMPERSONATE_SA_BY_TENANT` (`<tenant-id>=<service-account-email>`).
+  MEHO's own Google identity may be able to act as the accounts of every
+  tenant, so MEHO refuses an account that is not listed for the target's
+  tenant.
 - Keep `config.kbSharedTenantIds` empty. Then no tenant can share
   knowledge entries with the others.
 - Give each tenant its own network-check range with
@@ -264,6 +269,7 @@ file.
 | `VAULT_KV_TENANT_SCOPE_PREFIX` | `extraEnv` | `secret/tenants/{tenant_id}/` | The default |
 | `VAULT_OIDC_ROLE_BY_TENANT` | `extraEnv` | empty | One role per tenant, on a shared install |
 | `VAULT_OIDC_ROLE_TENANTS` | `extraEnv` | empty | The tenants that may use the shared role |
+| `GCLOUD_IMPERSONATE_SA_BY_TENANT` | `extraEnv` | empty | Each tenant's own Google service accounts |
 | `config.yoloMode.enabled` | Chart | `false` | `false` |
 | `netdiag.probeAllowlist` | Chart | empty (reaches nothing) | Only the ranges the checks need |
 | `netdiag.probeAllowlistTenants` | Chart | empty | One range per tenant, on a shared install |
