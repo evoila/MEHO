@@ -116,7 +116,9 @@ def _secret_values(fields: Mapping[str, object]) -> set[str]:
         if is_secret_param_name(str(name)):
             values |= _as_is_and_stripped(value)
     username = fields.get("username")
-    usernames = _as_is_and_stripped(username) or ({username} if isinstance(username, str) else set())
+    usernames = _as_is_and_stripped(username) or (
+        {username} if isinstance(username, str) else set()
+    )
     for user in usernames:
         for password in _as_is_and_stripped(fields.get("password")):
             values.add(base64.b64encode(f"{user}:{password}".encode()).decode("ascii"))

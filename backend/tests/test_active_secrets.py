@@ -64,7 +64,13 @@ def test_a_short_secret_is_replaced_as_a_word_but_does_not_cut_a_longer_word() -
     remember_target_secrets(target, {"password": "admin"})
 
     out = scrub_target_secrets(
-        {"a": "admin", "b": "administrator", "c": "user admin sent", "d": "x_admin", "e": "[admin]"},
+        {
+            "a": "admin",
+            "b": "administrator",
+            "c": "user admin sent",
+            "d": "x_admin",
+            "e": "[admin]",
+        },
         target,
     )
 
