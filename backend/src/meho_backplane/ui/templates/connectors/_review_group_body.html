@@ -30,9 +30,6 @@
                             the role against the group's scope.
     * ``copy_query``     -- str: ``?prefer=<copy>`` of the picked copy, or
                             empty; the confirm and each row edit use it.
-    * ``op_policy_shared`` -- bool: the risk level and the approval setting
-                            hold for the tenant's import and the install-wide
-                            import; said once here, not on every row.
 
   When MEHO would refuse "Confirm as suggested" (``attributes.not_confirmable``,
   the same reason the "not confirmed" table shows), the button is shown
@@ -50,12 +47,6 @@
     {%- elif imported %}, all imported.
     {%- else %}, all typed.
     {%- endif %}
-  </p>
-{% endif %}
-{% if op_policy_shared | default(false) %}
-  <p class="text-xs text-subtle mb-1" data-op-policy-every-copy-note>
-    The risk level and the approval setting of each operation below hold for this
-    tenant's import and the install-wide import, and are not changed in this view.
   </p>
 {% endif %}
 {% if attributes.suggestions %}

@@ -1615,9 +1615,7 @@ for their tenant, not a write to the shared row. Every other field of a
 built-in row still needs `platform_admin`.
 
 **Surfaces.** REST `PATCH /api/v1/connectors/{id}/operations/{op_id}`
-(body field `reason`), the console review drawer (the approval toggle
-asks for a reason; the risk level select offers only levels at or above
-the classification), the CLI `meho connector edit-op --safety
+(body field `reason`), the CLI `meho connector edit-op --safety
 safe|caution|dangerous|destructive --reason <text>`, and the MCP tool
 `meho_connector_edit_op`. The MCP tool passes `tighten_only=True`: it
 refuses `requires_approval=false` and any level below the current one
@@ -1628,6 +1626,10 @@ answers `202` and waits until an admin approves it in the web console;
 the ask needs no fresh sign-in (see `policy.md`, "Risk level and approval
 edits"). The MCP tool also refuses an install-wide edit that would lower
 the level of a tenant's own copy.
+The console review drawer has no control for the risk level or approval:
+each operation row shows them as read-only badges with a link to the
+Policy page (`/ui/policy`), which sets them. The row edits only the
+catalog: the enabled switch and the custom description.
 
 **Audit.** The `meho_connector_edit_op` row carries `changes`
 (`{field: {"old", "new"}}` for the risk level, approval and

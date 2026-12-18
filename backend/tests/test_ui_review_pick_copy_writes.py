@@ -294,7 +294,7 @@ def _policy_of(text: str) -> tuple[str, str]:
     return safety.group(1), approval.group(1)
 
 
-def test_with_two_copies_the_drawer_offers_no_risk_or_approval_edit_and_refuses_one(
+def test_with_two_copies_the_drawer_shows_risk_and_approval_read_only_and_refuses_an_edit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _seed_two_copies()
@@ -321,8 +321,7 @@ def test_with_two_copies_the_drawer_offers_no_risk_or_approval_edit_and_refuses_
         person.stop()
 
     for text in bodies.values():
-        assert "data-op-policy-every-copy" in text
-        assert text.count("are not changed in this view") == 1
+        assert "data-op-policy-link" in text
         assert 'name="safety_level"' not in text
         assert 'name="requires_approval"' not in text
         assert 'name="is_enabled"' in text
@@ -336,7 +335,7 @@ def test_with_two_copies_the_drawer_offers_no_risk_or_approval_edit_and_refuses_
     }
 
 
-def test_with_one_copy_the_risk_and_approval_controls_work(
+def test_with_one_copy_the_row_shows_risk_and_approval_read_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
@@ -352,12 +351,13 @@ def test_with_one_copy_the_risk_and_approval_controls_work(
     finally:
         person.stop()
 
-    assert "data-op-policy-every-copy" not in body
-    assert 'name="safety_level"' in body
-    assert 'name="requires_approval"' in body
+    assert 'name="safety_level"' not in body
+    assert 'name="requires_approval"' not in body
+    assert "data-op-policy-link" in body
+    # An edit sent another way still lands; the re-drawn row shows it read-only.
     assert edit.status_code == 200, edit.text
-    assert 'data-control="requires_approval"' in edit.text
-    assert 'data-current="true"' in edit.text
+    assert 'data-current-approval="true"' in edit.text
+    assert 'name="requires_approval"' not in edit.text
     assert _overrides() == 1
 
 
@@ -381,11 +381,8 @@ def test_a_former_copy_does_not_block_the_risk_and_approval_edit_of_the_tenant_c
 
     assert pick.status_code == 409, pick.text
     assert _picks(pick.text) == ["tenant", "legacy"]
-    assert "data-op-policy-every-copy" not in body
-    assert 'name="safety_level"' in body
-    assert 'name="requires_approval"' in body
+    assert 'name="safety_level"' not in body
+    assert "data-op-policy-link" in body
     assert edit.status_code == 200, edit.text
-    assert "data-op-policy-every-copy" not in edit.text
-    assert 'data-control="requires_approval"' in edit.text
-    assert 'data-current="true"' in edit.text
+    assert 'data-current-approval="true"' in edit.text
     assert _overrides() == 1
