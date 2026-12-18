@@ -47,8 +47,10 @@ Both answers also stay under ``result_complete_response_wire_max_bytes``
 on the wire. When a page does not fit, its last rows are left out,
 ``delivery`` is ``partial`` and the answer says where to go on:
 ``next_offset`` for the list, ``next_cursor`` for the results. So paging
-still reaches every row. A single row too large to send on its own is
-refused with ``output_too_large``: the CLI and REST still read it.
+still reaches every row. A list page that is full at ``limit`` while more
+sensors remain is also ``partial`` with ``next_offset``. A single row too
+large to send on its own is refused with ``output_too_large``: the CLI and
+REST still read it.
 """
 
 from __future__ import annotations
@@ -156,14 +158,16 @@ async def _list_handler(
     limit = int(limit_raw)
     offset = int(offset_raw)
     service = SensorAdminService()
+    # One row more than the page, so the answer knows when more rows remain.
     sensors = await service.list_(
         operator.tenant_id,
         status=status if isinstance(status, str) else None,
         cadence_kind=cadence_kind if isinstance(cadence_kind, str) else None,
-        limit=limit,
+        limit=limit + 1,
         offset=offset,
     )
-    rows = [_wrapped(_row_to_dict(s), _TARGET_SENT_SENSOR_FIELDS) for s in sensors]
+    more_rows = len(sensors) > limit
+    rows = [_wrapped(_row_to_dict(s), _TARGET_SENT_SENSOR_FIELDS) for s in sensors[:limit]]
     max_bytes = get_settings().result_complete_response_wire_max_bytes
 
     def build(kept: int) -> dict[str, Any]:
@@ -175,6 +179,13 @@ async def _list_handler(
             answer["remediation"] = (
                 f"{len(rows) - kept} sensors were left out to keep this answer under "
                 f"{max_bytes} bytes. Call again with offset={offset + kept} to read them."
+            )
+        elif more_rows:
+            answer["delivery"] = "partial"
+            answer["next_offset"] = offset + kept
+            answer["remediation"] = (
+                f"More sensors than limit={limit}. "
+                f"Call again with offset={offset + kept} to read them."
             )
         return with_data_notice(answer)
 
@@ -200,8 +211,8 @@ register_mcp_tool(
             "when the sensor's connector does not fit them). Optional "
             "filters: status ('active'|'paused'), cadence_kind "
             "('interval'|'cron'). Text the target sent back (last_value, "
-            "last_evidence) is wrapped as untrusted data. When the page is too "
-            "large to send, delivery is 'partial': call again with next_offset. "
+            "last_evidence) is wrapped as untrusted data. When more sensors "
+            "remain, delivery is 'partial': call again with next_offset. "
             "Tenant-scoped via the JWT; cross-tenant "
             "listing is not exposed on the MCP transport."
         ),

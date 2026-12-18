@@ -2422,7 +2422,12 @@ The read checks no agent grant.
      never reads them. The profile comes from the record of who asked on
      the request. A request with no recorded profile counts as asked under
      none. A `run_id` that is a request id of another profile gets the plain
-     `unknown_run` answer;
+     `unknown_run` answer. The check fails closed: a request keeps the
+     profile it was asked under also after that profile is removed, a
+     recorded value that is not a profile name is read by no session, and a
+     session of an unknown profile reads nothing. `run_approved_request`
+     keeps to the same rule: a request of another profile is not found and
+     nothing runs;
   5. under an agent's connector list, the request's connector and stored
      target are inside the list (`connector_not_allowed`);
   6. `connector_id` and `op_id` are the ones of the request

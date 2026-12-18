@@ -77,13 +77,14 @@ from typing import Any, Final
 from pydantic import ValidationError
 
 from meho_backplane.auth.operator import Operator
-from meho_backplane.connectors.result_handle_store import result_profile_scope
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, AuditEventClass
 from meho_backplane.mcp.audit import write_mcp_audit_row
+from meho_backplane.mcp.profiles import TOOL_PROFILES
 from meho_backplane.mcp.registry import ToolDefinition
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp_profile_config import is_profile_name
 from meho_backplane.operations._errors import result_awaiting_approval
 from meho_backplane.operations._target_connector_limit import stored_request_outside_limit
 from meho_backplane.operations.approval_queue import (
@@ -249,11 +250,33 @@ def request_visible_to_profile(operator: Operator, request: ApprovalRequest) -> 
     profile, or with no recorded profile (made before the profile was
     recorded) is unknown to such a session. A session without such a
     profile reads every request that is not kept for one.
+
+    With ``MCP_PROFILE_CONNECTOR_LISTS`` on, the check fails closed:
+
+    * a request keeps the profile it was asked under, also when the install
+      no longer has that profile, so removing a profile never opens its
+      requests to other sessions;
+    * a recorded value that cannot be a profile name (a number, an empty
+      text) is readable by no session;
+    * a session of a profile the install does not know reads nothing.
     """
+    settings = get_settings()
+    if not settings.mcp_profile_connector_lists:
+        return True
+    caller = operator.mcp_tool_profile
+    known = caller is None or caller in TOOL_PROFILES or caller in settings.mcp_connector_profiles
+    if not known:
+        return False
     record = requester_of(request).subject
     recorded = record.get(MCP_PROFILE_KEY) if record is not None else None
-    asked_under = result_profile_scope(recorded if isinstance(recorded, str) else None)
-    return asked_under == result_profile_scope(operator.mcp_tool_profile)
+    if recorded is not None and not is_profile_name(recorded):
+        return False
+    return _scope(recorded) == _scope(caller)
+
+
+def _scope(profile: str | None) -> str | None:
+    """The profile a request is kept for: ``None`` for no profile and a built-in one."""
+    return None if profile is None or profile in TOOL_PROFILES else profile
 
 
 async def _owned_request(operator: Operator, request_id: uuid.UUID) -> ApprovalRequest | None:
