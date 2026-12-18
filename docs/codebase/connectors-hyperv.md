@@ -148,6 +148,19 @@ host-read scripts take no operator input (constant scripts). The unit suite
 decodes the `-EncodedCommand` base64 back to the script and asserts the escaped
 form (e.g. `Get-VHD -Path 'C:\vm\o''db.vhdx'`).
 
+Single quotes do not stop a wildcard: `Start-VM`, `Stop-VM`, `Export-VM`,
+`Checkpoint-VM`, `Restore-VMSnapshot` and `Remove-VMSnapshot` read their
+names as patterns, so `Stop-VM -Name '*'` stops every VM on the host. The six
+writes (`power.start`, `power.stop`, `export.vm`, `checkpoints.create`,
+`checkpoints.revert`, `checkpoints.delete`) refuse a `vm_name` or
+`checkpoint_name` with `*`, `?`, `[` or `]`, in the schema and again in the
+handler (`refuse_ps_wildcard` in `_shared/pwsh.py`). `checkpoints.create`
+refuses them in a new checkpoint name too, so MEHO never makes a checkpoint
+that revert and delete could not name. The reads keep their schemas: a
+wildcard there only widens a read. Microsoft's parameter tables say these
+names take no wildcard, but the `Remove-VMSnapshot` docs show
+`-Name Experiment*` deleting every match.
+
 ### Paths that start with a drive letter
 
 The `path` input of `hyperv.disks.vhd.get`, `hyperv.disks.vhd.chain` and

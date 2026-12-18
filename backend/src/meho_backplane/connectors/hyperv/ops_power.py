@@ -23,7 +23,10 @@ PowerShell injection safety
 ---------------------------
 
 The operator-supplied ``vm_name`` is interpolated only inside a single-quoted
-literal via :func:`~meho_backplane.connectors._shared.pwsh.ps_single_quote`;
+literal via :func:`~meho_backplane.connectors._shared.pwsh.ps_single_quote`.
+``Start-VM`` / ``Stop-VM`` read ``-Name`` as a wildcard pattern, so both refuse
+a name with ``*``, ``?``, ``[`` or ``]``: ``Stop-VM -Name '*'`` would stop
+every VM on the host.
 ``mode`` is validated against a fixed enum in Python and maps to a constant
 switch string (never interpolated raw).
 
@@ -40,7 +43,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from meho_backplane.connectors._shared.pwsh import ps_single_quote, pwsh_run
+from meho_backplane.connectors._shared.pwsh import (
+    PS_WILDCARD_PATTERN,
+    ps_single_quote,
+    pwsh_run,
+    refuse_ps_wildcard,
+)
 from meho_backplane.connectors.hyperv.ops import SSH_TRANSPORT_NOTE, HypervOp
 from meho_backplane.operations.effect_sentence import register_effect_sentence
 
@@ -72,6 +80,7 @@ async def hyperv_power_start(
 ) -> dict[str, Any]:
     """Handler for ``hyperv.power.start`` (caution) — ``Start-VM -Name``."""
     vm_name = params["vm_name"]
+    refuse_ps_wildcard(vm_name, what="VM name", cmdlet="Start-VM")
     script = (
         "$ErrorActionPreference = 'Stop'; "
         f"$s = Start-VM -Name {ps_single_quote(vm_name)} -Passthru; "
@@ -93,6 +102,7 @@ async def hyperv_power_stop(
     mode = params.get("mode", "shutdown")
     if mode not in _STOP_MODE_SWITCH:
         raise ValueError(f"mode must be one of {sorted(_STOP_MODE_SWITCH)}; got {mode!r}")
+    refuse_ps_wildcard(vm_name, what="VM name", cmdlet="Stop-VM")
     mode_switch = _STOP_MODE_SWITCH[mode]
     # -Force is always appended so the cmdlet never waits on an interactive
     # confirmation; the default (graceful) mode adds no mode switch of its own.
@@ -119,7 +129,11 @@ _VM_NAME_PROP: dict[str, Any] = {
     "type": "string",
     "minLength": 1,
     "pattern": "\\S",
-    "description": "The virtual machine name (the ``Start-VM`` / ``Stop-VM -Name`` operand).",
+    "not": {"pattern": PS_WILDCARD_PATTERN},
+    "description": (
+        "The virtual machine name (the ``Start-VM`` / ``Stop-VM -Name`` operand). "
+        "One exact name: ``*``, ``?``, ``[`` and ``]`` are refused."
+    ),
 }
 
 _WRITE_RESPONSE_SCHEMA: dict[str, Any] = {
@@ -247,7 +261,8 @@ def _stop_sentence(params: Mapping[str, Any]) -> str:
     switch = " ".join(part for part in (_STOP_MODE_SWITCH[mode], "-Force") if part)
     name = ps_single_quote(str(params.get("vm_name")))
     return (
-        "MEHO checks the mode. When a check fails, MEHO refuses the call and sends nothing. "
+        "MEHO checks the mode, and that the VM name has no wildcard (* ? [ ]). "
+        "When a check fails, MEHO refuses the call and sends nothing. "
         f"Otherwise it runs Stop-VM -Name {name} {switch} on the Hyper-V host (mode {mode})."
     )
 

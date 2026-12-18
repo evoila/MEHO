@@ -35,11 +35,15 @@ References
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
-from meho_backplane.connectors._shared.pwsh import ps_single_quote, pwsh_run
+from meho_backplane.connectors._shared.pwsh import (
+    PS_WILDCARD_PATTERN,
+    ps_single_quote,
+    pwsh_run,
+    refuse_ps_wildcard,
+)
 from meho_backplane.connectors.winsrv.ops import SSH_TRANSPORT_NOTE, WinsrvOp, normalise_json_rows
 from meho_backplane.operations.attribute_rules import Credential
 from meho_backplane.operations.effect_sentence import register_effect_sentence
@@ -129,11 +133,7 @@ async def _service_action(
     :class:`~meho_backplane.connectors._shared.pwsh.PwshRunError`. On success
     the trailing ``Get-Service`` reads back the resulting ``Status``.
     """
-    if _WILDCARD_RE.search(name):
-        raise ValueError(
-            f"service name {name!r} has a wildcard character (* ? [ ]); "
-            f"{cmdlet} would act on every service that matches. Give one exact service name."
-        )
+    refuse_ps_wildcard(name, what="service name", cmdlet=cmdlet)
     quoted = ps_single_quote(name)
     script = (
         "$ErrorActionPreference = 'Stop'; "
@@ -190,14 +190,10 @@ _NAME_PROP: dict[str, Any] = {
     "description": "The Windows service short name (the ``Name`` column, e.g. ``MSSQLSERVER``).",
 }
 
-#: The wildcard characters of a PowerShell ``-Name`` pattern.
-_WILDCARD_PATTERN: str = "[*?\\[\\]]"
-_WILDCARD_RE: re.Pattern[str] = re.compile(_WILDCARD_PATTERN)
-
 #: The name of a lifecycle write: one exact service, never a wildcard pattern.
 _ACTION_NAME_PROP: dict[str, Any] = {
     **_NAME_PROP,
-    "not": {"pattern": _WILDCARD_PATTERN},
+    "not": {"pattern": PS_WILDCARD_PATTERN},
     "description": (
         "The Windows service short name (the ``Name`` column, e.g. ``MSSQLSERVER``). "
         "One exact name: ``*``, ``?``, ``[`` and ``]`` are refused."

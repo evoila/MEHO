@@ -29,8 +29,8 @@ Connectors that live in the private connector pack were not in this sweep.
 | | Count |
 |---|---|
 | Slices | 7 |
-| Findings with a failing reproducer | 7 (all verified with `hunt.py`, none rejected) |
-| Fixed in the same pull request as this report | 4 (below) |
+| Findings with a failing reproducer | 8 (all verified with `hunt.py`, none rejected) |
+| Fixed in the same pull request as this report | 5 (below) |
 | Reported privately, fixed in a follow-up | 3 (one root cause, see "Open") |
 
 ### Fixed
@@ -40,6 +40,7 @@ Connectors that live in the private connector pack were not in this sweep.
 | A path value of `.` dropped a part of the path. The HTTP client removes `.` parts, so `DELETE /users/{id}/sessions` with `id="."` went out as `DELETE /users/sessions`: a different endpoint than the policy check, the approver and the audit row saw. This affects every operation made from an API file (OpenAPI). | `operations/_rfc6570.py` (`has_dot_segment`), `operations/_branches.py` | high | `.` is refused like `..` (also as `%2e`). | `test_operations_branches_substitute_path.py`, `test_fuzz_path_substitution.py` |
 | A `/` in a Kubernetes name reached a sub-part of an object. `k8s.cr.info` (a safe read with no approval) with `name="node-a/proxy/configz"` sent `/api/v1/nodes/node-a%2Fproxy%2Fconfigz`. The API server decodes `%2F` before it routes, so the call reached the node proxy, which otherwise waits for a person each time. | `connectors/kubernetes/_path_parts.py`, called from `_wire_span.py` | high | Every Kubernetes API request (all typed ops, not only `k8s.cr.*`) is refused before it is sent when its path holds an encoded `/` or a `.` / `..` part. A Kubernetes name never holds these. | `test_connectors_k8s_path_parts.py` |
 | `winsrv.service.start` / `stop` / `restart` with `name="*"` acted on every service. These cmdlets read `-Name` as a wildcard pattern, so `Stop-Service -Name '*'` also stops the SSH service. | `connectors/winsrv/ops_services.py` | medium | The three writes refuse `*`, `?`, `[` and `]` in the schema and again in the handler. The read `winsrv.service.get` keeps its schema. | `test_connectors_winsrv.py` |
+| `hyperv.power.start` / `stop`, `hyperv.export.vm` and `hyperv.checkpoints.create` / `revert` / `delete` with `vm_name="*"` acted on every VM; `checkpoint_name="*"` acted on every checkpoint. `Remove-VMSnapshot -Name '*' -VMName '*'` deletes every checkpoint of every VM. The first pass of this sweep marked these modules clean; the second provider's review found the miss. | `connectors/hyperv/ops_power.py`, `ops_export.py`, `ops_checkpoints.py` | medium | The six writes refuse `*`, `?`, `[` and `]` in `vm_name` and `checkpoint_name`, in the schema and again in the handler. The reads keep their schemas. The check is shared with winsrv (`refuse_ps_wildcard` in `_shared/pwsh.py`). | `test_connectors_hyperv.py` |
 | A systemd unit name that starts with `-` was read by `systemctl` as an option. `linux.service.status` (a safe read) with `unit="-H<user>@<host>"` made the target host open SSH to a host the caller picked. | `connectors/linux/ops_host.py` (`UNIT_NAME_PATTERN`) | low | A unit name may not start with `-`. The same pattern is used by `linux.service.control`, `linux.journal.*` and the inspect ops. | `test_connectors_linux.py` |
 
 The Kubernetes check also refuses a name or namespace of `.` or `..`. Such
@@ -98,13 +99,14 @@ the command, query or path.
 
 | Module (under `connectors/`) | How values are protected | Verdict |
 |---|---|---|
-| `_shared/pwsh.py` | Script sent as `-EncodedCommand` (the SSH shell never reads it); `ps_single_quote` doubles every kind of single quote; secrets on standard input | clean |
+| `_shared/pwsh.py` | Script sent as `-EncodedCommand` (the SSH shell never reads it); `ps_single_quote` doubles every kind of single quote; secrets on standard input; `refuse_ps_wildcard` for `-Name` patterns | clean |
 | `winsrv/ops_services.py` | Single-quoted | fixed (wildcard, above) |
 | `winsrv/connector.py`, `ops_system.py`, `ops_hardware.py`, `ops_features.py`, `ops_localusers.py`, `ops_power.py`, `ops_time.py`, `ops_storage.py` | Single-quoted; numbers checked as integers in range; fixed lists; `shutdown.exe` message and `w32tm` peers checked by pattern | clean |
 | `msad/connector.py`, `ops.py`, `ops_users.py`, `ops_groups.py`, `ops_computers.py`, `ops_ou.py`, `ops_ou_access.py`, `ops_password.py`, `ops_domain.py`, `ops_domain_config.py` | Single-quoted; AD searches pass the value as a variable in a script-block filter; the one LDAP filter takes a value from a fixed list; passwords on standard input | clean |
 | `windows_dns/connector.py`, `ops.py`, `ops_zone.py`, `ops_record.py`, `ops_record_remove_preview.py`, `ops_zone_settings.py`, `ops_forwarder.py`, `topology.py` | Single-quoted (zone names from the host too); IPs parsed; fixed lists | clean |
-| `wsfc/connector.py`, `ops.py`, `ops_resources.py`, `ops_groups.py`, `ops_nodes.py`, `ops_cluster.py`, `ops_witness.py` | Single-quoted; fixed lists; report name by pattern; these cmdlets take no wildcard in `-Name` | clean |
-| `hyperv/connector.py`, `ops.py`, `ops_vms.py`, `ops_guest.py`, `ops_host.py`, `ops_power.py`, `ops_checkpoints.py`, `ops_disks.py`, `ops_export.py` | Single-quoted; disk paths must start with a drive letter; parent paths from the host checked again | clean |
+| `wsfc/connector.py`, `ops.py`, `ops_resources.py`, `ops_groups.py`, `ops_nodes.py`, `ops_cluster.py`, `ops_witness.py` | Single-quoted; fixed lists; report name by pattern | clean, but see "Not yet checked on a real host" |
+| `hyperv/ops_power.py`, `ops_checkpoints.py`, `ops_export.py` | Single-quoted; writes refuse a wildcard name; export paths must start with a drive letter | fixed (wildcard, above) |
+| `hyperv/connector.py`, `ops.py`, `ops_vms.py`, `ops_guest.py`, `ops_host.py`, `ops_disks.py` | Single-quoted; disk paths must start with a drive letter; parent paths from the host checked again; reads only | clean |
 
 ### SQL and query languages
 
@@ -134,6 +136,16 @@ the command, query or path.
 | `connectors/proxmox/` modules | Passthrough path relative only, no `..` or `//`, an allowlist of characters; writes wait for approval | clean |
 | `connectors/kubernetes/ops_customresource.py`, `ops_core_objects.py`, `connector.py` | Values encoded by the client | fixed (`/` in a name, above) |
 | `connectors/kubernetes/short_paths.py`, `ingested_paths.py`, `wcp.py` | No request building, or host and port only from the target | clean |
+
+## Not yet checked on a real host
+
+The first pass marked the failover cluster writes clean because Microsoft's
+parameter tables say `Suspend-ClusterNode`, `Resume-ClusterNode`,
+`Remove-ClusterNode` and `Move-ClusterGroup` take no wildcard in `-Name`.
+The same tables say this for the Hyper-V cmdlets, and the `Remove-VMSnapshot`
+docs show a `-Name` wildcard deleting every match. So the tables are not
+proof. Whether `Remove-ClusterNode -Name '*'` acts on every node needs a check
+on a lab cluster. Until then it is not counted as a finding.
 
 ## Checked, not a finding
 

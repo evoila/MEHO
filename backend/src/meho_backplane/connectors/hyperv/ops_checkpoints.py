@@ -28,6 +28,12 @@ PowerShell injection safety
 The operator-supplied ``vm_name`` / ``checkpoint_name`` are interpolated only
 inside single-quoted literals via
 :func:`~meho_backplane.connectors._shared.pwsh.ps_single_quote`.
+``Checkpoint-VM -Name``, ``Restore-VMSnapshot -Name -VMName`` and
+``Remove-VMSnapshot -Name -VMName`` read their names as wildcard patterns, so
+the three writes refuse a name with ``*``, ``?``, ``[`` or ``]``:
+``Remove-VMSnapshot -Name '*' -VMName '*'`` would delete every checkpoint of
+every VM. ``create`` refuses them in a new checkpoint name too, so MEHO never
+makes a checkpoint that revert and delete could not name.
 
 References
 ----------
@@ -42,7 +48,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from meho_backplane.connectors._shared.pwsh import ps_single_quote, pwsh_run
+from meho_backplane.connectors._shared.pwsh import (
+    PS_WILDCARD_PATTERN,
+    ps_single_quote,
+    pwsh_run,
+    refuse_ps_wildcard,
+)
 from meho_backplane.connectors.hyperv.ops import (
     SSH_TRANSPORT_NOTE,
     HypervOp,
@@ -103,10 +114,12 @@ async def hyperv_checkpoints_create(
     checkpoint so the handler echoes its resolved name.
     """
     vm_name = params["vm_name"]
+    refuse_ps_wildcard(vm_name, what="VM name", cmdlet="Checkpoint-VM")
     n = ps_single_quote(vm_name)
     name_clause = ""
     checkpoint_name = params.get("checkpoint_name")
     if checkpoint_name is not None:
+        refuse_ps_wildcard(checkpoint_name, what="checkpoint name", cmdlet="Checkpoint-VM")
         name_clause = f" -SnapshotName {ps_single_quote(checkpoint_name)}"
     script = (
         "$ErrorActionPreference = 'Stop'; "
@@ -170,6 +183,8 @@ async def _checkpoint_action(
     """Run a ``-Name <checkpoint> -VMName <vm> -Confirm:$false`` checkpoint write."""
     vm_name = params["vm_name"]
     checkpoint_name = params["checkpoint_name"]
+    refuse_ps_wildcard(vm_name, what="VM name", cmdlet=cmdlet)
+    refuse_ps_wildcard(checkpoint_name, what="checkpoint name", cmdlet=cmdlet)
     script = (
         "$ErrorActionPreference = 'Stop'; "
         f"{cmdlet} -Name {ps_single_quote(checkpoint_name)} "
@@ -197,6 +212,25 @@ _CHECKPOINT_NAME_PROP: dict[str, Any] = {
     "minLength": 1,
     "pattern": "\\S",
     "description": "The checkpoint (snapshot) name.",
+}
+
+#: The names of a checkpoint write: one exact VM and checkpoint, never a
+#: wildcard pattern. The list read keeps :data:`_VM_NAME_PROP`.
+_WRITE_VM_NAME_PROP: dict[str, Any] = {
+    **_VM_NAME_PROP,
+    "not": {"pattern": PS_WILDCARD_PATTERN},
+    "description": (
+        "The virtual machine name (the ``-VMName`` / ``-Name`` VM operand). "
+        "One exact name: ``*``, ``?``, ``[`` and ``]`` are refused."
+    ),
+}
+
+_WRITE_CHECKPOINT_NAME_PROP: dict[str, Any] = {
+    **_CHECKPOINT_NAME_PROP,
+    "not": {"pattern": PS_WILDCARD_PATTERN},
+    "description": (
+        "The checkpoint (snapshot) name. One exact name: ``*``, ``?``, ``[`` and ``]`` are refused."
+    ),
 }
 
 _LIST_RESPONSE_SCHEMA: dict[str, Any] = {
@@ -258,7 +292,10 @@ def _checkpoint_write_op(
         ),
         parameter_schema={
             "type": "object",
-            "properties": {"vm_name": _VM_NAME_PROP, "checkpoint_name": _CHECKPOINT_NAME_PROP},
+            "properties": {
+                "vm_name": _WRITE_VM_NAME_PROP,
+                "checkpoint_name": _WRITE_CHECKPOINT_NAME_PROP,
+            },
             "required": ["vm_name", "checkpoint_name"],
             "additionalProperties": False,
         },
@@ -348,12 +385,13 @@ CHECKPOINT_OPS: tuple[HypervOp, ...] = (
         parameter_schema={
             "type": "object",
             "properties": {
-                "vm_name": _VM_NAME_PROP,
+                "vm_name": _WRITE_VM_NAME_PROP,
                 "checkpoint_name": {
-                    **_CHECKPOINT_NAME_PROP,
+                    **_WRITE_CHECKPOINT_NAME_PROP,
                     "description": (
                         "Optional checkpoint name (``-SnapshotName``); omit to "
-                        "let Hyper-V auto-name it (VM name + timestamp)."
+                        "let Hyper-V auto-name it (VM name + timestamp). "
+                        "``*``, ``?``, ``[`` and ``]`` are refused."
                     ),
                 },
             },
