@@ -257,7 +257,7 @@ upcoming T4 login flow writes to:
     person icon and "Account"), never the `sub` or letters
     taken from it.
 - **ORM model** — [`WebSession` in
-  `db/models.py`](../../backend/src/meho_backplane/db/models.py).
+  `db/models/principals.py`](../../backend/src/meho_backplane/db/models/principals.py).
   Mirrors the column shape; no helper methods (write-once /
   read-mostly).
 - **Encryption** — every token write goes through one
@@ -1803,7 +1803,7 @@ A kind whose client id is not set is left out.
   each read finds the newest row of that client directly, however many
   rows the person has (about 2 ms for all five reads with 3 million rows
   of one person on PostgreSQL 16). The query must use the same
-  expression as the index: `AUDIT_LOG_CLIENT_AZP` in `db/models.py`
+  expression as the index: `AUDIT_LOG_CLIENT_AZP` in `db/models/audit.py`
   writes the JSON keys into the SQL text, so PostgreSQL also uses the
   index in a reused query plan. A tool with no such row shows "none in
   the last 90 days".

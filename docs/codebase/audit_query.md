@@ -1395,7 +1395,7 @@ parity with the ``/api/v1/*`` chassis path and the MCP transport path.
   `backend/src/meho_backplane/mcp/audit.py`.
 * Op-class classifier: `backend/src/meho_backplane/broadcast/events.py`
   (`classify_op`).
-* Schema: `backend/src/meho_backplane/db/models.py` (`AuditLog`,
+* Schema: `backend/src/meho_backplane/db/models/audit.py` (`AuditLog`,
   `Target`).
 * Migrations: `backend/alembic/versions/0001_create_audit_log.py`,
   `backend/alembic/versions/0002_create_tenant_and_audit_tenant_id.py`,

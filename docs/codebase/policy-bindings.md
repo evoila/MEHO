@@ -136,7 +136,7 @@ attribute values with the tenant's name in them.
 
 - `auth/operator.py`: `RoleGroup`, `group_grant`, `is_human_principal`.
 - `policy/document.py`: the file models, `GROUP_KINDS`, `ALL_CATEGORIES`.
-- `db/models.py`: `TenantPolicy`.
+- `db/models/policy.py`: `TenantPolicy`.
 
 ## Known issues
 

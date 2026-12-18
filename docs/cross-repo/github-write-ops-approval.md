@@ -122,7 +122,7 @@ SELECT op_id, safety_level, requires_approval
 
 The Task [#1225](https://github.com/evoila/meho/issues/1225) body
 specifies `safety_level="write"` per-op; the
-[`endpoint_descriptor` schema](../../backend/src/meho_backplane/db/models.py)
+[`endpoint_descriptor` schema](../../backend/src/meho_backplane/db/models/operations.py)
 allows only `safe` / `caution` / `dangerous` / `destructive`. The script maps all
 4 ops to `safety_level="dangerous"` (the existing high-blast-radius
 tier; matches the issue's intent). Widening the enum to admit a

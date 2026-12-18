@@ -30,7 +30,7 @@ this surface copies.
 
 ## Key types
 
-### `AgentDefinition` (`db/models.py`)
+### `AgentDefinition` (`db/models/agents.py`)
 
 The ORM table `agent_definition`. Columns: `id` (UUID PK), `tenant_id`
 (UUID, real FK to `tenant.id`), `name` (per-tenant slug), `identity_ref`
@@ -196,7 +196,7 @@ event regardless of transport (REST vs MCP).
 
 ## Dependencies
 
-- `db/models.py` — the `AgentDefinition` ORM table + the shared
+- `db/models/agents.py` — the `AgentDefinition` ORM table + the shared
   `_PORTABLE_JSON` (JSON → JSONB) column type.
 - `alembic/versions/0016_create_agent_definition.py` — the additive
   migration creating the table + index (down_revision `0015`).
@@ -232,7 +232,7 @@ event regardless of transport (REST vs MCP).
 ## References
 
 - Initiative #802 (G11.1 agent runtime) / Goal #800 (G11).
-- Precedent: `BroadcastOverride` (`db/models.py`,
+- Precedent: `BroadcastOverride` (`db/models/broadcast.py`,
   `api/v1/broadcast_overrides.py`, `mcp/tools/broadcast_overrides.py`,
   `cli/internal/cmd/broadcast/`).
 - Session-per-method service precedents: `memory/service.py`,

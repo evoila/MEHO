@@ -403,7 +403,7 @@ the place to record where a name is unique, and changes no writer.
 - **Columns.** `graph_node.source_scope` (nullable text) and
   `graph_node.source_scope_provenance` (nullable text: what set the
   scope; the backfill writes `migration:0108`).
-- **Vocabulary** (`SOURCE_SCOPE_PATTERN` in `db/models.py`):
+- **Vocabulary** (`SOURCE_SCOPE_PATTERN` in `db/models/topology.py`):
   - `global` — the name means the same thing for the whole tenant.
   - `target:<uuid>` — the name is unique only inside one target
     (`targets.id`).
@@ -577,7 +577,7 @@ the `0111` downgrade refuses too (as does `0108`'s, on `target:` /
 `legacy:` values).
 
 **Schema after the cut-over** differs from the ORM declaration in
-`db/models.py`, which still declares the pre-cut-over shape (old unique
+`db/models/`, which still declares the pre-cut-over shape (old unique
 key, nullable `source_scope`). Fresh installs and the test database
 start `legacy`, so the ORM matches them. A later migration can require
 `scoped` and update the model.

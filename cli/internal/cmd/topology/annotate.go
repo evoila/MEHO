@@ -19,7 +19,7 @@ import (
 )
 
 // edgeKindVocabulary mirrors the well-known GraphEdgeKind set
-// (backend/src/meho_backplane/db/models.py). The order matches the
+// (backend/src/meho_backplane/db/models/topology.py). The order matches the
 // enum declaration order so the in-help table is stable across
 // releases — the four auto-discoverable kinds first, then the six
 // curated-only kinds. The vocabulary itself is OPEN (T1 #2534): any

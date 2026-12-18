@@ -211,7 +211,7 @@ the loop goes on.
 
 - `backend/src/meho_backplane/request_usage/` — schema, collector, reader,
   retention.
-- `backend/src/meho_backplane/db/models.py` — `RequestUsageEvent`.
+- `backend/src/meho_backplane/db/models/telemetry.py` — `RequestUsageEvent`.
 - `backend/alembic/versions/0107_create_request_usage_event.py` — table,
   CHECK constraints, indexes.
 - `backend/alembic/versions/0113_add_request_usage_session_index.py` — the

@@ -6,7 +6,7 @@ A **Sensor** is the first persisted entity of the deterministic check
 layer (Initiative #2416, Task #2503). One `sensor` row pins an
 `(op + args + assertion + cadence + severity)` tuple that a runner (#2505)
 evaluates on a schedule and a Dashboard (#2506) rolls up. The entity is
-modelled on `ScheduledTrigger` (`db/models.py`) — the durable-row mould —
+modelled on `ScheduledTrigger` (`db/models/scheduler.py`) — the durable-row mould —
 but is a deliberately separate table: `ScheduledTrigger.agent_definition_id`
 is `NOT NULL` with a real FK, so a trigger row structurally cannot carry an
 op-based check.
@@ -836,5 +836,5 @@ A Dashboard and its Sensors can move to another site as one JSON file
   goal #221. Runner #2505 (see `docs/codebase/checks-runner.md`, which
   also covers the #2763 evaluation-loop watchdog), dashboard/rollup
   #2506, investigator #2507 build on this storage shape.
-- Mould: `ScheduledTrigger` (`db/models.py`), `scheduler/` service/repo/
+- Mould: `ScheduledTrigger` (`db/models/scheduler.py`), `scheduler/` service/repo/
   schemas, `docs/codebase/scheduler.md`.

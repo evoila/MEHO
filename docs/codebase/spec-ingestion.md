@@ -3641,7 +3641,7 @@ scope split), so re-ingesting the same spec updates the row in place
 (new `sha256` + `ingested_at`, no duplicate) and different content under
 the same label changes the stored digest. `load_spec_provenance` lives in
 `ingest/spec_provenance.py`; the
-`SpecProvenance` model is in `db/models.py` (Alembic `0056`).
+`SpecProvenance` model is in `db/models/operations.py` (Alembic `0056`).
 
 The review service reads the rows back via `load_spec_provenance` and
 attaches them to `ConnectorReviewPayload.provenance` (a list of
@@ -4819,7 +4819,7 @@ All three delegate to `ReviewService.delete_connector`
   canonical architecture doc; companion to this codebase map.
 * [docs/cross-repo/connector-ingestion.md](../cross-repo/connector-ingestion.md) —
   operator runbook for adding a new vendor surface end-to-end.
-* `meho_backplane/db/models.py::EndpointDescriptor` — the ORM target.
+* `meho_backplane/db/models/operations.py::EndpointDescriptor` — the ORM target.
 * `meho_backplane/operations/typed_register.py` — typed-connector
   parallel pathway; same body-hash skip-re-embed contract.
 * `meho_backplane/connectors/registry.py` — v2 registry where T2

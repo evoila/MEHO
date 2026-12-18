@@ -671,7 +671,7 @@ explicitly out of scope per #1920).
 
 - SQLAlchemy 2.0 typed ORM (`Mapped[...]` / `mapped_column`), the
   `_PORTABLE_JSON` / `_PORTABLE_ARRAY` dialect-portable column aliases
-  in `db/models.py`, and the partial-unique-index `postgresql_where` /
+  in `db/models/`, and the partial-unique-index `postgresql_where` /
   `sqlite_where` pair.
 - Pydantic v2 frozen models (`ConfigDict(frozen=True)`).
 - Alembic migration `0037_create_doc_collections` (`down_revision =
@@ -724,7 +724,7 @@ explicitly out of scope per #1920).
 ## References
 
 - Mirror: `Target` ORM and `OperationGroup` global+tenant +
-  `review_status` in `backend/src/meho_backplane/db/models.py`;
+  `review_status` in `backend/src/meho_backplane/db/models/`;
   `targets/{schemas,resolver,__init__}.py`.
 - Migration precedent: `0004_create_targets_and_audit_target_id.py`
   (dialect-portable create_table) and `0005_create_endpoint_descriptor.py`

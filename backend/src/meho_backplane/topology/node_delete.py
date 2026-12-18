@@ -35,7 +35,7 @@ Three guards, in order (mirroring the §3 auto-edge rule the edge-half
    (``last_seen IS NOT NULL``) references the node
    (:class:`NodeHasLiveEdgesError`), echoing the blocking edge ids. The
    DB ``ON DELETE CASCADE`` on ``graph_edge`` stays a backstop only
-   (``db/models.py``): a bare cascade would drop the referencing edges
+   (``db/models/``): a bare cascade would drop the referencing edges
    without their ``graph_edge_history`` ``removed`` tombstones. The
    caller unannotates the edges first.
 
@@ -45,7 +45,7 @@ The happy path, in one transaction: one ``graph_node_history``
 ``method='DELETE_NODE'``), then the hard delete of the live row. The
 node's ``graph_node_history`` rows (the fresh tombstone included) survive
 the delete with ``node_id`` NULL via the ``ON DELETE SET NULL`` FK
-(``db/models.py``) so the timeline facet still renders them.
+(``db/models/``) so the timeline facet still renders them.
 """
 
 from __future__ import annotations
@@ -168,7 +168,7 @@ class NodeHasLiveEdgesError(ValueError):
     ``last_seen IS NOT NULL`` references the node on either endpoint. The
     DB ``ON DELETE CASCADE`` on ``graph_edge.from_node_id`` /
     ``.to_node_id`` exists only as a backstop for tenant purges + test
-    cleanup (``db/models.py``); letting it fire on an operator delete
+    cleanup (``db/models/``); letting it fire on an operator delete
     would drop the referencing edges **without** their
     ``graph_edge_history`` ``removed`` tombstones, silently losing the
     curated cross-system context the graph exists to hold. The service
