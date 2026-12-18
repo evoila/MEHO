@@ -45,6 +45,10 @@ The steps:
   decision, for the console session that started the touch
   (:mod:`.touch_return` has both steps and says why there are two).
 
+A person with a MEHO passkey (added on ``/ui/account``) gets the touch
+right on the card instead, with no trip to Keycloak
+(:mod:`.passkey_touch`).
+
 With ``APPROVAL_PRESENCE_TOUCH=required`` (#6216) the touch decides: the
 card offers no approve without a passkey, and the approve service refuses
 every approve of such a request that carries no good touch for it.
@@ -75,6 +79,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from meho_backplane.auth.approval_sign_in import TOUCH_LEVEL_ACR
 from meho_backplane.auth.operator import Operator
+from meho_backplane.auth.webauthn_service import PasskeyError, list_passkeys
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalPresenceChallenge, ApprovalRequest
 from meho_backplane.operations.approval_presence import open_touch, start_touch, touch_applies
@@ -94,8 +99,9 @@ from meho_backplane.ui.auth.routes import compute_redirect_uri, set_login_bindin
 from meho_backplane.ui.auth.session_ref import session_ref
 from meho_backplane.ui.auth.verifier_store import TouchFlow
 from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.routes.account_passkeys import passkeys_ready
 from meho_backplane.ui.routes.approvals import routes as _routes
-from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
+from meho_backplane.ui.routes.approvals.render import asked_by_name, set_csrf_cookie
 from meho_backplane.ui.routes.approvals.sign_in import approve_sign_in_state
 from meho_backplane.ui.routes.approvals.step_limit import (
     StepRefusal,
@@ -210,12 +216,13 @@ async def _render_card(
     challenge = await _make_challenge(operator, request_id)
     if challenge is None:
         return await _routes._render_detail_modal(request, session, request_id)
-    return _card(
+    return await _card(
         request,
         session,
         approval,
         challenge,
         target_name=reviewer_context.target_name,
+        part_of=reviewer_context.parent_composite_op_id,
         reason=reason,
         notice=notice,
     )
@@ -255,24 +262,38 @@ async def _link_card(
     ) = await _routes._get_request_with_context_or_404(session, request_id)
     if not touch_applies(approval):
         return None
-    return _card(
+    return await _card(
         request,
         session,
         approval,
         challenge,
         target_name=reviewer_context.target_name,
+        part_of=reviewer_context.parent_composite_op_id,
         reason="",
         as_page=True,
     )
 
 
-def _card(
+async def _has_passkey(session: UISessionContext) -> bool:
+    """Whether the person has a MEHO passkey in this tenant (``False`` when MEHO cannot tell)."""
+    try:
+        async with get_sessionmaker()() as db_session:
+            rows = await list_passkeys(
+                db_session, tenant_id=session.tenant_id, user_sub=session.operator_sub
+            )
+    except PasskeyError:
+        return False
+    return bool(rows)
+
+
+async def _card(
     request: Request,
     session: UISessionContext,
     approval: ApprovalRequest,
     challenge: ApprovalPresenceChallenge,
     *,
     target_name: str | None,
+    part_of: str | None,
     reason: str,
     notice: str | None = None,
     refused: StepRefusal | None = None,
@@ -283,10 +304,21 @@ def _card(
     *refused* is the refusal of a start that was not allowed: the card
     shows its sentence. *as_page* renders the card as a whole page, open,
     with a field for the reason: the page of a link from the command line.
+    *part_of* is the composite operation the request is one step of.
+
+    A person with a MEHO passkey touches it right on the card
+    (:mod:`.passkey_touch`); the way through Keycloak shows only when the
+    browser cannot ask for a passkey. Everyone else gets the way through
+    Keycloak and a link to the account page, where they add a passkey.
     """
+    ready = passkeys_ready()
     csrf_token = mint_csrf_token(str(session.session_id))
     context: dict[str, object] = {
         "approval": approval,
+        "asked_by": asked_by_name(approval),
+        "part_of": part_of,
+        "passkeys_ready": ready,
+        "inline_touch": ready and await _has_passkey(session),
         "risk_level": approval_risk_level(approval),
         "target_name": target_name,
         "match_code": challenge.match_code,
@@ -465,12 +497,13 @@ async def _refused_start(
         _chain,
         _blocked,
     ) = await _routes._get_request_with_context_or_404(session, request_id)
-    card = _card(
+    card = await _card(
         request,
         session,
         approval,
         challenge,
         target_name=reviewer_context.target_name,
+        part_of=reviewer_context.parent_composite_op_id,
         reason=reason,
         refused=refusal,
     )

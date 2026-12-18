@@ -183,6 +183,9 @@
     {#- Keeps the Run button of the operations Run dialog disabled while its
        run goes on (#5111). -#}
     <script src="/ui/static/src/app/operation-run-lock.js" defer></script>
+    {#- "Touch to approve" with a MEHO passkey, right in the approval
+       window, which opens on every console page. Plain JS. -#}
+    <script src="/ui/static/src/app/approval-passkey-touch.js" defer></script>
     {#- App-shell native-<dialog> modal controller (G0.26-T3 #1803).
        Loaded OUTSIDE ``component_scripts`` so it ships on EVERY console
        page: it opens HTMX-injected ``<dialog class="modal">`` fragments

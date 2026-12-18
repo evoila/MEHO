@@ -1374,6 +1374,7 @@ async def _decide(
     *,
     decision: str,
     reason: str,
+    amend_auth: AmendApprovalAuth | None = None,
 ) -> HTMLResponse:
     """Approve or reject a pending request in-process; render the outcome.
 
@@ -1391,6 +1392,9 @@ async def _decide(
     approve the person's own change of rights 401) re-renders the detail
     modal with a typed banner rather than tearing the operator out of the
     flow.
+
+    *amend_auth* replaces the note of a failed touch start: the inline
+    passkey touch passes the proof of its touch here.
     """
     operator = await _resolve_operator(session)
     try:
@@ -1401,9 +1405,8 @@ async def _decide(
             reason=reason,
             # A passkey touch that could not start goes on the audit row of
             # the approve. ``None`` with the switch off, and for most clicks.
-            amend_auth=failed_start_note(
-                session.session_id, request_id, tenant_id=session.tenant_id
-            ),
+            amend_auth=amend_auth
+            or failed_start_note(session.session_id, request_id, tenant_id=session.tenant_id),
         )
     except HTTPException as exc:
         # The page of a refused click can have HTTP 200, so the audit row of
@@ -1452,6 +1455,21 @@ async def _decide(
             error_hint=WEB_APPROVAL_HINT if approve_refused else None,
         )
 
+    return await _decided_answer(
+        request, session, operator, approval, decision=decision, reason=reason
+    )
+
+
+async def _decided_answer(
+    request: Request,
+    session: UISessionContext,
+    operator: Operator,
+    approval: ApprovalRequest,
+    *,
+    decision: str,
+    reason: str,
+) -> HTMLResponse:
+    """The outcome card of a saved decision; an approve starts the run."""
     # Approve starts the parked op in the background (the approval is not
     # asked for again) and answers within a second, however long the
     # op runs (#5110). Reject runs nothing. The card asks again until the

@@ -1775,6 +1775,13 @@ Code: `auth/webauthn_service.py`, `auth/webauthn_models.py`,
 `tests/test_ui_passkey_register_js.py` (answers come from a made-up device
 with a real key, `tests/_webauthn_soft_authenticator.py`).
 
+The approvals page uses these passkeys for the touch right on the touch
+card, with no trip to Keycloak: see "Passkey touch right on the approvals
+page" in `approvals.md`. Code: `ui/routes/approvals/passkey_touch.py` and
+`app/approval-passkey-touch.js` (loaded by `base.html`, since the approval
+window opens on every page). Tests: `tests/test_ui_approvals_passkey_touch.py`
+and `tests/test_ui_approval_passkey_touch_js.py`.
+
 ## Your tools: sign out one tool kind
 
 With `MCP_CLIENT_PER_TOOL_KIND` on, each tool kind signs in with its own
