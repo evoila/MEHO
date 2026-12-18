@@ -141,6 +141,12 @@ def validate_sysctl_key(key: Any) -> str:
         raise ValueError(f"key {key!r} is not a valid sysctl key")
     if key.startswith("-"):
         raise ValueError(f"key {key!r} starts with '-', so it is not a sysctl parameter name")
+    # Older sysctl (procps 3.3) opens /proc/sys/<key> as written, so a ``..``
+    # part would reach any file on the host. Every part between separators
+    # must be a real name: this refuses ``..``, ``.``, a leading ``/`` and
+    # an empty part.
+    if any(not part for part in re.split(r"[./]", key)):
+        raise ValueError(f"key {key!r} has an empty, '.' or '..' part, so it is not a sysctl name")
     return key
 
 
@@ -164,14 +170,15 @@ def build_service_status_command(unit: str) -> str:
     guard). Otherwise captures ``is-active`` / ``is-enabled`` / the
     ``SubState`` in ``$(...)`` so the overall command still exits 0 for an
     inactive or disabled unit (both sub-commands exit non-zero then). The
-    unit name is ``shlex.quote``d.
+    unit name is ``shlex.quote``d and comes after ``--``, so a unit such as
+    ``-.mount`` is not read as an option.
     """
     quoted = shlex.quote(unit)
     return (
         f"command -v systemctl >/dev/null 2>&1 || exit {_NO_SYSTEMCTL_EXIT}; "
-        f"printf 'active=%s\\n' \"$(systemctl is-active {quoted} 2>/dev/null)\"; "
-        f"printf 'enabled=%s\\n' \"$(systemctl is-enabled {quoted} 2>/dev/null)\"; "
-        f"printf 'sub=%s\\n' \"$(systemctl show -p SubState --value {quoted} 2>/dev/null)\""
+        f"printf 'active=%s\\n' \"$(systemctl is-active -- {quoted} 2>/dev/null)\"; "
+        f"printf 'enabled=%s\\n' \"$(systemctl is-enabled -- {quoted} 2>/dev/null)\"; "
+        f"printf 'sub=%s\\n' \"$(systemctl show -p SubState --value -- {quoted} 2>/dev/null)\""
     )
 
 
@@ -231,11 +238,12 @@ def parse_service_status_output(unit: str, stdout: str) -> dict[str, Any]:
 def parse_sysctl_read_output(key: str, stdout: str, exit_status: int | None) -> dict[str, Any]:
     """Parse the ``sysctl.read`` output into ``{key, value}``.
 
-    A non-zero exit (unknown key, ``sysctl`` absent) yields ``value=None``.
+    A non-zero exit (unknown key, ``sysctl`` absent) or no exit code at all
+    (the command was killed) yields ``value=None``.
     A successful read returns the raw value with surrounding whitespace
     stripped (kernel scalars have no meaningful trailing newline).
     """
-    if exit_status not in (0, None):
+    if exit_status != 0:
         return {"key": key, "value": None}
     value = stdout.strip()
     return {"key": key, "value": value if value else None}
@@ -254,7 +262,12 @@ def parse_dns_lookup_output(name: str, stdout: str, exit_status: int | None) -> 
     :class:`LinuxDnsLookupProbeError` -- a probe failure, not a lookup
     verdict.
     """
-    exit_code = 0 if exit_status is None else exit_status
+    if exit_status is None:
+        # Killed by a signal or no exit code sent: empty output is no verdict.
+        raise LinuxDnsLookupProbeError(
+            f"getent ahosts gave no exit code for {name!r}; the lookup could not run"
+        )
+    exit_code = exit_status
     if exit_code == _GETENT_NOT_FOUND_EXIT:
         return {"name": name, "found": False, "addresses": [], "exit_code": exit_code}
     if exit_code != 0:

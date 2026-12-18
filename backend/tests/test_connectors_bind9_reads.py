@@ -47,12 +47,15 @@ import meho_backplane.connectors.bind9  # noqa: F401 -- registers connector at i
 from meho_backplane.connectors.bind9 import BIND9_OPS, Bind9Connector
 from meho_backplane.connectors.bind9.ops_config import (
     ConfigPathRejectedError,
+    bind9_config_backup,
     bind9_config_show,
     ensure_config_file_name,
     ensure_path_under_root,
 )
 from meho_backplane.connectors.bind9.ops_record import (
+    RemoteCommandError,
     bind9_record_get,
+    dig_status,
     parse_dig_answer,
 )
 from meho_backplane.connectors.bind9.ops_zone import (
@@ -109,7 +112,7 @@ _TARGET = _StubTarget(
 )
 
 
-def _completed_process(stdout: str = "", exit_status: int = 0) -> Any:
+def _completed_process(stdout: str = "", exit_status: int | None = 0) -> Any:
     """Stub mimicking asyncssh's :class:`SSHCompletedProcess`."""
     proc = MagicMock()
     proc.stdout = stdout
@@ -593,15 +596,63 @@ async def test_zone_read_raises_zonefile_read_error_for_missing_zone() -> None:
         await bind9_zone_read(connector, _TARGET, {"zone": "missing.example.com"})
 
 
+@pytest.mark.parametrize("exit_status", [1, 127, None])
+async def test_zone_list_fails_when_named_checkconf_fails(exit_status: int | None) -> None:
+    # A failed read must not look like a nameserver with no zones.
+    connector = Bind9Connector()
+    run_mock = AsyncMock(return_value=_completed_process(stdout="", exit_status=exit_status))
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(RemoteCommandError),
+    ):
+        await bind9_zone_list(connector, _TARGET, {})
+
+
+async def test_zone_read_fails_when_named_checkconf_fails() -> None:
+    connector = Bind9Connector()
+    run_mock = AsyncMock(return_value=_completed_process(stdout=_CHECKCONF_OUTPUT, exit_status=1))
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(RemoteCommandError),
+    ):
+        await bind9_zone_read(connector, _TARGET, {"zone": "example.test"})
+    assert run_mock.await_count == 1
+
+
+@pytest.mark.parametrize("exit_status", [1, None])
+async def test_zone_read_fails_when_the_zone_file_cannot_be_read(
+    exit_status: int | None,
+) -> None:
+    # Missing file or no read right: not an empty zone.
+    connector = Bind9Connector()
+    run_mock = AsyncMock(
+        side_effect=[
+            _completed_process(stdout=_CHECKCONF_OUTPUT),
+            _completed_process(stdout="", exit_status=exit_status),
+        ]
+    )
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(RemoteCommandError),
+    ):
+        await bind9_zone_read(connector, _TARGET, {"zone": "example.test"})
+
+
 # ---------------------------------------------------------------------------
 # Handler shim -- bind9_record_get
 # ---------------------------------------------------------------------------
 
 
+def _dig_header(status: str) -> str:
+    return f";; ->>HEADER<<- opcode: QUERY, status: {status}, id: 4242\n"
+
+
 async def test_record_get_runs_dig_with_quoted_fqdn_and_default_type_a() -> None:
     connector = Bind9Connector()
     run_mock = AsyncMock(
-        return_value=_completed_process(stdout="www.example.test.\t3600\tIN\tA\t198.51.100.2\n")
+        return_value=_completed_process(
+            stdout=_dig_header("NOERROR") + "www.example.test.\t3600\tIN\tA\t198.51.100.2\n"
+        )
     )
     with patch.object(connector, "_run_command", run_mock):
         result = await bind9_record_get(connector, _TARGET, {"fqdn": "www.example.test"})
@@ -614,7 +665,7 @@ async def test_record_get_runs_dig_with_quoted_fqdn_and_default_type_a() -> None
     # bracketed only by whitespace or the quote shlex.quote chose".
     assert " www.example.test " in cmd
     assert " A " in cmd
-    assert "+noall +answer +nocomments" in cmd
+    assert "+noall +answer +comments" in cmd
     assert result["type"] == "A"
     assert result["total"] == 1
     assert result["rows"][0]["rdata"] == "198.51.100.2"
@@ -635,7 +686,9 @@ async def test_record_get_refuses_fqdn_with_shell_metacharacters() -> None:
 async def test_record_get_respects_explicit_type_argument() -> None:
     connector = Bind9Connector()
     run_mock = AsyncMock(
-        return_value=_completed_process(stdout='example.test.\t3600\tIN\tTXT\t"v=spf1 a -all"\n')
+        return_value=_completed_process(
+            stdout=_dig_header("NOERROR") + 'example.test.\t3600\tIN\tTXT\t"v=spf1 a -all"\n'
+        )
     )
     with patch.object(connector, "_run_command", run_mock):
         result = await bind9_record_get(connector, _TARGET, {"fqdn": "example.test", "type": "TXT"})
@@ -645,12 +698,63 @@ async def test_record_get_respects_explicit_type_argument() -> None:
 
 async def test_record_get_returns_empty_rows_for_nxdomain() -> None:
     connector = Bind9Connector()
-    # Empty stdout (or stdout with only comments) -> NXDOMAIN-shaped result.
-    run_mock = AsyncMock(return_value=_completed_process(stdout=""))
+    # An NXDOMAIN header with no answer rows -> an empty, legitimate result.
+    run_mock = AsyncMock(return_value=_completed_process(stdout=_dig_header("NXDOMAIN")))
     with patch.object(connector, "_run_command", run_mock):
         result = await bind9_record_get(connector, _TARGET, {"fqdn": "missing.example.test"})
     assert result["rows"] == []
     assert result["total"] == 0
+
+
+async def test_record_get_returns_empty_rows_for_nodata() -> None:
+    connector = Bind9Connector()
+    run_mock = AsyncMock(return_value=_completed_process(stdout=_dig_header("NOERROR")))
+    with patch.object(connector, "_run_command", run_mock):
+        result = await bind9_record_get(
+            connector, _TARGET, {"fqdn": "www.example.test", "type": "MX"}
+        )
+    assert result["rows"] == []
+
+
+@pytest.mark.parametrize(
+    ("stdout", "exit_status"),
+    [
+        # named is down: dig exits 9 with only comments.
+        (";; communications error to 127.0.0.1#53: connection refused\n", 9),
+        # dig is missing.
+        ("", 127),
+        # The server failed or refused: dig exits 0 but this is no verdict.
+        (_dig_header("SERVFAIL"), 0),
+        (_dig_header("REFUSED"), 0),
+        # No header at all: nothing says the name is missing.
+        ("", 0),
+        ("garbage\n", 0),
+    ],
+)
+async def test_record_get_fails_when_the_lookup_did_not_answer(
+    stdout: str, exit_status: int
+) -> None:
+    # An empty result here would read as "the record does not exist".
+    connector = Bind9Connector()
+    run_mock = AsyncMock(return_value=_completed_process(stdout=stdout, exit_status=exit_status))
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(RemoteCommandError),
+    ):
+        await bind9_record_get(connector, _TARGET, {"fqdn": "www.example.test"})
+
+
+@pytest.mark.parametrize(
+    ("output", "status"),
+    [
+        (_dig_header("NOERROR"), "NOERROR"),
+        (";; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 7\n", "SERVFAIL"),
+        ("", None),
+        ("; status: NOERROR\n", None),
+    ],
+)
+def test_dig_status_reads_only_the_header_line(output: str, status: str | None) -> None:
+    assert dig_status(output) == status
 
 
 async def test_record_get_rejects_unsupported_record_type_with_value_error() -> None:
@@ -718,6 +822,37 @@ def _config_show_fingerprint() -> FingerprintResult:
         probe_method="ssh: named -v",
         extras={"os": "debian 12", "named_conf_path": "/etc/bind/named.conf"},
     )
+
+
+@pytest.mark.parametrize("exit_status", [1, None])
+async def test_config_show_fails_when_cat_fails(exit_status: int | None) -> None:
+    # A missing or unreadable file must not come back as empty content.
+    connector = Bind9Connector()
+    run_mock = AsyncMock(
+        side_effect=[
+            _completed_process(stdout="/etc/bind\n/etc/bind/missing.conf\n"),
+            _completed_process(stdout="", exit_status=exit_status),
+        ]
+    )
+    with (
+        patch.object(connector, "fingerprint", AsyncMock(return_value=_config_show_fingerprint())),
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(RemoteCommandError),
+    ):
+        await bind9_config_show(connector, _TARGET, {"path": "missing.conf"})
+
+
+@pytest.mark.parametrize("tag", ["x\n", "x/../y", "", "a" * 65, 7, "a b"])
+async def test_config_backup_refuses_a_bad_tag_before_any_command(tag: object) -> None:
+    # The schema's '$' lets 'x\n' through; the handler checks the whole value.
+    connector = Bind9Connector()
+    run_mock = AsyncMock()
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(ValueError, match="tag"),
+    ):
+        await bind9_config_backup(connector, _TARGET, {"tag": tag})
+    run_mock.assert_not_called()
 
 
 @pytest.mark.parametrize("requested", ["rndc.key", "/etc/bind/db.example.com", "keys/K.private"])

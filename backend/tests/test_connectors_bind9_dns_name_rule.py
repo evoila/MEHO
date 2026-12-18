@@ -119,7 +119,10 @@ class _RecordingBind9Connector(Bind9Connector):
         self, target: Any, cmd: str, *, operator: Operator | None = None, timeout: float = 30.0
     ) -> Any:
         self.commands.append(cmd)
-        return _proc("www.example.test.\t300\tIN\tA\t192.0.2.10\n")
+        return _proc(
+            ";; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\n"
+            "www.example.test.\t300\tIN\tA\t192.0.2.10\n"
+        )
 
     async def _remote_bash_with_sudo(self, *args: Any, **kwargs: Any) -> Any:
         self.commands.append("sudo-bash")
@@ -200,7 +203,7 @@ async def test_record_get_runs_dig_for_a_plain_name(fqdn: str) -> None:
     )
     assert result.status == "ok", result
     assert recorder.commands[-1] == (
-        f"dig @localhost -q {shlex.quote(fqdn)} A +noall +answer +nocomments"
+        f"dig @localhost -q {shlex.quote(fqdn)} A +noall +answer +comments"
     )
 
 

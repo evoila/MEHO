@@ -154,7 +154,7 @@ def _validate_gateway_name(value: Any) -> str:
 
     Allowlist: ``^[A-Za-z0-9_-]{1,64}$`` (alphanumeric, dash, underscore).
     """
-    if not isinstance(value, str) or not _GATEWAY_NAME_RE.match(value):
+    if not isinstance(value, str) or not _GATEWAY_NAME_RE.fullmatch(value):
         raise ValueError(
             "gateway name must match ^[A-Za-z0-9_-]{1,64}$ "
             f"(alphanumeric, dash, underscore); got {value!r}"
@@ -168,7 +168,7 @@ def _validate_interface(value: Any) -> str:
     Allowlist: ``^[A-Za-z0-9_]{1,32}$`` -- the internal pfSense interface
     handle (``wan`` / ``lan`` / ``opt1``), not the OS device name.
     """
-    if not isinstance(value, str) or not _INTERFACE_RE.match(value):
+    if not isinstance(value, str) or not _INTERFACE_RE.fullmatch(value):
         raise ValueError(
             "interface must match ^[A-Za-z0-9_]{1,32}$ "
             "(pfSense logical interface handle, e.g. 'wan', 'lan', 'opt1'); "

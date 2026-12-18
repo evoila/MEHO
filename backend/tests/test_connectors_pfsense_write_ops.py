@@ -342,6 +342,9 @@ async def test_gateway_add_config_read_failure_raises() -> None:
         {"name": "bad;name", "interface": "lan", "gateway": "10.0.0.1"},
         {"name": "gw'; write_config(", "interface": "lan", "gateway": "10.0.0.1"},
         {"name": "LAB_GW", "interface": "lan rm", "gateway": "10.0.0.1"},
+        # Python's '$' matches before a final newline: a full match refuses it.
+        {"name": "LAB_GW\n", "interface": "lan", "gateway": "10.0.0.1"},
+        {"name": "LAB_GW", "interface": "lan\n", "gateway": "10.0.0.1"},
         {"name": "LAB_GW", "interface": "lan", "gateway": "not-an-ip"},
         {"name": "LAB_GW", "interface": "lan", "gateway": "10.0.0.1; rm -rf /"},
         {"name": "LAB_GW", "interface": "lan", "gateway": "fe80::1%x;id"},

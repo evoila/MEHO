@@ -375,6 +375,7 @@ async def test_route_delete_rejects_bad_network_before_ssh(params: dict[str, Any
     [
         {"name": "bad name"},
         {"name": "gw'; write_config("},
+        {"name": "LAB_GW\n"},  # '$' alone would let a final newline through
         {},  # missing name
     ],
 )
@@ -393,6 +394,8 @@ async def test_gateway_delete_rejects_bad_name_before_ssh(params: dict[str, Any]
     [
         {"name": "SHARED_HOSTS", "value": "has space"},
         {"name": "SHARED_HOSTS", "value": "1.2.3.4; rm"},
+        {"name": "SHARED_HOSTS", "value": "192.0.2.10\n"},
+        {"name": "SHARED_HOSTS\n", "value": "192.0.2.10"},
         {"name": "bad name", "value": "192.0.2.10"},
         {"name": "SHARED_HOSTS"},  # missing value
         {"value": "192.0.2.10"},  # missing name

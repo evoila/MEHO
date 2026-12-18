@@ -129,6 +129,7 @@ __all__ = [
     "bind9_record_delete",
     "bind9_record_get",
     "bind9_record_remove",
+    "dig_status",
     "parse_dig_answer",
     "resolve_zone_for_fqdn",
     "resolve_zone_target",
@@ -176,7 +177,9 @@ def _require_zero_exit(proc: Any, *, command: str) -> str:
     if exit_status != 0:
         stderr_raw = getattr(proc, "stderr", "")
         stderr_text = stderr_raw if isinstance(stderr_raw, str) else ""
-        raise RemoteCommandError(command, int(exit_status), stderr_text)
+        # No exit code (killed by a signal) is a failure too, shown as -1.
+        code = exit_status if isinstance(exit_status, int) else -1
+        raise RemoteCommandError(command, code, stderr_text)
     stdout_raw = getattr(proc, "stdout", "")
     return stdout_raw if isinstance(stdout_raw, str) else ""
 
@@ -190,11 +193,11 @@ def _require_zero_exit(proc: Any, *, command: str) -> str:
 _SUPPORTED_RECORD_TYPES: frozenset[str] = frozenset({"A", "AAAA", "CNAME", "MX", "TXT"})
 
 
-# ``dig`` with ``+noall +answer +nocomments`` emits only the ANSWER
-# rows, no section markers, no header / question / authority /
-# additional sections, no ``;; Query time`` stats line. The handler
-# pins those flags so the parser sees a clean per-line ANSWER list;
-# the parser then accepts either:
+# ``dig`` with ``+noall +answer +comments`` emits the ANSWER rows plus
+# ``;``-comment lines (the ``->>HEADER<<-`` status line among them), no
+# question / authority / additional sections. The handler reads the
+# status from the header and the parser skips every ``;`` line; the
+# parser then accepts either:
 #
 # * the clean ``+noall +answer`` shape (one record per non-empty line,
 #   no leading ``;``-comments) -- the handler's canonical input, or
@@ -210,6 +213,18 @@ _SUPPORTED_RECORD_TYPES: frozenset[str] = frozenset({"A", "AAAA", "CNAME", "MX",
 # them at the wire level). The shared row-line shape is what makes
 # both invocation modes work through the same parser.
 _DIG_SECTION_MARKER_RE = re.compile(r"^\s*;;\s*\w+\s+SECTION:\s*$")
+
+
+#: DNS answers that are a real verdict: the name has records, or it has none.
+_ANSWERED_STATUSES: frozenset[str] = frozenset({"NOERROR", "NXDOMAIN"})
+
+_DIG_STATUS_RE: re.Pattern[str] = re.compile(r"->>HEADER<<-.*\bstatus: ([A-Z]+)")
+
+
+def dig_status(output: str) -> str | None:
+    """Return the DNS status from ``dig``'s header line, or ``None`` when there is none."""
+    match = _DIG_STATUS_RE.search(output)
+    return match.group(1) if match else None
 
 
 def parse_dig_answer(output: str) -> list[dict[str, Any]]:
@@ -230,8 +245,8 @@ def parse_dig_answer(output: str) -> list[dict[str, Any]]:
     come out, no IO. The unit suite pins it against captured fixtures
     for each record type.
 
-    Accepts both ``+noall +answer +nocomments`` output (the handler's
-    canonical input -- bare per-record lines) and the default
+    Accepts both ``+noall +answer`` output (the handler's canonical
+    input -- per-record lines and ``;`` comments) and the default
     ``;; ANSWER SECTION:`` shape (so captured fixtures from manual
     ``dig`` invocations work the same). The shape-tolerance lives in
     one line skip ``if line is comment or section marker`` -- the row
@@ -251,9 +266,7 @@ def parse_dig_answer(output: str) -> list[dict[str, Any]]:
         # ``dig`` precedes comment lines with ``;`` -- skip them. The
         # section markers (``;; ANSWER SECTION:``, ``;; AUTHORITY
         # SECTION:``) match this prefix too, so the same predicate
-        # covers both. The handler's ``+nocomments`` flag should make
-        # the predicate unnecessary in the canonical path; the test
-        # path captured from default-flags ``dig`` still relies on it.
+        # covers both, and the handler's ``+comments`` header lines.
         if stripped.startswith(";"):
             continue
         if _DIG_SECTION_MARKER_RE.match(stripped):
@@ -306,7 +319,9 @@ async def bind9_record_get(
     ``;; ADDITIONAL``).
 
     Returns ``{fqdn, type, rows, total}``; ``rows`` is empty when the
-    record does not exist (NXDOMAIN / NODATA). The handler does *not*
+    record does not exist (NXDOMAIN / NODATA). A non-zero ``dig`` exit, a
+    missing status line, or any other status (SERVFAIL, REFUSED) raises
+    :class:`RemoteCommandError`. The handler does *not*
     raise on NXDOMAIN -- an empty answer is a legitimate result, and
     the agent surface should be able to assert "this record does not
     exist" without a structured error envelope.
@@ -329,10 +344,16 @@ async def bind9_record_get(
     # ``shlex.quote`` keeps it one word for the shell the SSH adapter starts.
     # +noall +answer trims the wire output to only the answer
     # section so the parser sees a bounded payload.
-    cmd = f"dig @localhost -q {shlex.quote(fqdn)} {record_type} +noall +answer +nocomments"
+    # ``+comments`` keeps the ``->>HEADER<<-`` line, so the DNS status
+    # (NOERROR, NXDOMAIN, SERVFAIL, REFUSED) is read, not guessed from an
+    # empty answer.
+    cmd = f"dig @localhost -q {shlex.quote(fqdn)} {record_type} +noall +answer +comments"
     proc = await connector._run_command(target, cmd, operator=operator)
-    stdout = (proc.stdout or "") if hasattr(proc, "stdout") else ""
-    output = stdout if isinstance(stdout, str) else ""
+    output = _require_zero_exit(proc, command=cmd)
+    status = dig_status(output)
+    if status not in _ANSWERED_STATUSES:
+        # A failed lookup (no header, SERVFAIL, REFUSED) is not "no record".
+        raise RemoteCommandError(cmd, 0, f"dig status {status or 'missing'}")
     rows = parse_dig_answer(output)
     return {
         "fqdn": fqdn,
@@ -2235,14 +2256,15 @@ RECORD_OPS: tuple[Bind9Op, ...] = (
         summary="Resolve a record via ``dig @localhost`` -- A / AAAA / CNAME / MX / TXT.",
         description=(
             "Runs ``dig @localhost -q <fqdn> <type> +noall +answer "
-            "+nocomments`` against the local resolver and parses the "
+            "+comments`` against the local resolver and parses the "
             "ANSWER section into one row per record value. ``type`` "
             "defaults to A; supported types are A / AAAA / CNAME / MX "
             "/ TXT (the operator-relevant subset; other types ride "
             "through ``bind9.zone.read``). Resolves via the running "
             "daemon so views, delegations, and cache hits behave as "
             "the rest of the world sees them. Empty ``rows`` is a "
-            "legitimate NXDOMAIN / NODATA result, not an error."
+            "legitimate NXDOMAIN / NODATA result, not an error. A lookup "
+            "that did not answer (dig failed, SERVFAIL, REFUSED) is an error."
         ),
         parameter_schema=BIND9_RECORD_GET_PARAMETER_SCHEMA,
         response_schema=_BIND9_RECORD_GET_RESPONSE_SCHEMA,

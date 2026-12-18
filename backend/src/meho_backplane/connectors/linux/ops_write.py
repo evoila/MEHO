@@ -970,11 +970,13 @@ def build_service_control_script(action: str, unit: str, *, daemon_reload: bool)
     """Render the ``systemctl <action> <unit>`` command (optional daemon-reload).
 
     *action* is a member of :data:`SERVICE_ACTIONS` (validated by the caller);
-    *unit* is charset-validated and ``shlex.quote``d.
+    *unit* is charset-validated, ``shlex.quote``d and put after ``--``, so a
+    unit such as ``--help`` is never read as an option (which would exit 0
+    and look like a done restart).
     """
     q_unit = shlex.quote(unit)
     prefix = "systemctl daemon-reload; " if daemon_reload else ""
-    return f"set -e; {prefix}systemctl {action} {q_unit}\n"
+    return f"set -e; {prefix}systemctl {action} -- {q_unit}\n"
 
 
 async def linux_service_control(

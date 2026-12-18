@@ -97,6 +97,7 @@ DENIED_FUNCTIONS: frozenset[str] = frozenset(
         "pg_switch_wal",
         "pg_create_restore_point",
         "pg_logical_emit_message",
+        "pg_log_standby_snapshot",  # PostgreSQL 16+: writes a WAL record
         # Recovery control.
         "pg_promote",
         "pg_wal_replay_pause",
@@ -115,6 +116,14 @@ DENIED_FUNCTIONS: frozenset[str] = frozenset(
         "pg_replication_origin_session_reset",
         "pg_replication_origin_xact_setup",
         "pg_replication_origin_xact_reset",
+        "pg_sync_replication_slots",  # PostgreSQL 17+
+        # Advisory locks that wait: like pg_sleep they hold the session up
+        # to the statement timeout, and they can block an application that
+        # uses the same lock key. The pg_try_advisory_* forms never wait.
+        "pg_advisory_lock",
+        "pg_advisory_lock_shared",
+        "pg_advisory_xact_lock",
+        "pg_advisory_xact_lock_shared",
         # Statistics resets and notifications.
         "pg_stat_statements_reset",
         "pg_notify",

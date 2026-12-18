@@ -56,6 +56,7 @@ from meho_backplane.connectors.phpipam._errors import (
     AUTH_REMEDIATION,
     PhpipamApiError,
     auth_error,
+    body_message,
     phpipam_message,
 )
 from meho_backplane.connectors.phpipam._paths import _USER_PATH, api_path
@@ -384,7 +385,22 @@ class PhpipamConnector(HttpConnector):
                     http_status=status,
                     upstream_message=phpipam_message(response),
                 ) from exc
-            return body if isinstance(body, dict) else {}
+            if not isinstance(body, dict) or body.get("success") is not True:
+                # A 2xx answer without phpIPAM's success flag (an empty body,
+                # a proxy page, or ``success: false``) is not an answer MEHO
+                # can trust: an empty list read from it would look complete.
+                message = f"phpIPAM gave no successful answer to {method} {template}"
+                if is_change:
+                    message += (
+                        ". The change may or may not have been made: read the address "
+                        "before you try again"
+                    )
+                raise PhpipamApiError(
+                    message,
+                    http_status=502,
+                    upstream_message=body_message(body),
+                )
+            return body
         raise AssertionError("unreachable")  # pragma: no cover
 
     # ------------------------------------------------------------------

@@ -31,6 +31,7 @@ __all__ = [
     "PhpipamAddressTakenError",
     "PhpipamApiError",
     "auth_error",
+    "body_message",
     "phpipam_message",
 ]
 
@@ -87,6 +88,11 @@ def phpipam_message(response: httpx.Response) -> str | None:
         body: Any = response.json()
     except ValueError:
         return None
+    return body_message(body)
+
+
+def body_message(body: object) -> str | None:
+    """Return the ``message`` of a phpIPAM answer body, cut, or ``None``."""
     message = body.get("message") if isinstance(body, dict) else None
     if not isinstance(message, str) or not message.strip():
         return None

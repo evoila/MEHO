@@ -101,6 +101,7 @@ import dns.rdatatype
 import dns.zone
 
 from meho_backplane.connectors.bind9.ops import Bind9Op
+from meho_backplane.connectors.bind9.ops_record import _require_zero_exit
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
@@ -364,8 +365,8 @@ async def bind9_zone_list(
     """
     del params  # schema declares the param object empty
     proc = await connector._run_command(target, "named-checkconf -p", operator=operator)
-    stdout = (proc.stdout or "") if hasattr(proc, "stdout") else ""
-    output = stdout if isinstance(stdout, str) else ""
+    # A failed read is not "no zones".
+    output = _require_zero_exit(proc, command="named-checkconf -p")
     rows = parse_named_checkconf_zones(output)
     return {"rows": rows, "total": len(rows)}
 
@@ -428,8 +429,7 @@ async def bind9_zone_read(
     # bind9 (parse-only, no zone transfer), so a duplicate call is
     # acceptable in v0.2.
     checkconf = await connector._run_command(target, "named-checkconf -p", operator=operator)
-    checkconf_stdout = (checkconf.stdout or "") if hasattr(checkconf, "stdout") else ""
-    checkconf_output = checkconf_stdout if isinstance(checkconf_stdout, str) else ""
+    checkconf_output = _require_zero_exit(checkconf, command="named-checkconf -p")
     zonefile_path = _resolve_zonefile_path(checkconf_output, zone_name)
 
     # Step 2 -- read the file. ``cat`` is the canonical read primitive;
@@ -445,9 +445,10 @@ async def bind9_zone_read(
     # a load-bearing safety primitive (the safe-sudo primitive in
     # :mod:`connector` carries that role for write paths).
     quoted_path = "'" + zonefile_path.replace("'", "'\\''") + "'"
-    cat_proc = await connector._run_command(target, f"cat {quoted_path}", operator=operator)
-    cat_stdout = (cat_proc.stdout or "") if hasattr(cat_proc, "stdout") else ""
-    zonefile_text = cat_stdout if isinstance(cat_stdout, str) else ""
+    cat_cmd = f"cat {quoted_path}"
+    cat_proc = await connector._run_command(target, cat_cmd, operator=operator)
+    # A file that could not be read (missing, no rights) is not an empty zone.
+    zonefile_text = _require_zero_exit(cat_proc, command=cat_cmd)
 
     # ``origin`` for ``dns.zone.from_text`` -- always pass the normalised
     # zone name with a trailing dot; absolute origin is the safe default

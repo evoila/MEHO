@@ -349,10 +349,10 @@ def test_file_write_script_quotes_a_metachar_path() -> None:
 
 def test_service_control_script_shape() -> None:
     script = build_service_control_script("restart", "nginx.service", daemon_reload=True)
-    assert f"systemctl daemon-reload; systemctl restart {shlex.quote('nginx.service')}" in script
+    assert f"systemctl daemon-reload; systemctl restart -- {shlex.quote('nginx.service')}" in script
     no_reload = build_service_control_script("start", "sshd", daemon_reload=False)
     assert "daemon-reload" not in no_reload
-    assert f"systemctl start {shlex.quote('sshd')}" in no_reload
+    assert f"systemctl start -- {shlex.quote('sshd')}" in no_reload
 
 
 def test_bound_service_action_rejects_unknown() -> None:

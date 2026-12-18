@@ -205,7 +205,7 @@ them. phpIPAM's error messages go only into `upstream_message` of the error
 |---|---|
 | `PhpipamRefusedError` | MEHO refused the call before any change (bad input, folder, subnet with child subnets). |
 | `PhpipamAddressTakenError` | Reserve: another host name holds the address. That host name is in `upstream_message`. |
-| `PhpipamApiError` | phpIPAM answered with an error MEHO does not handle itself. `http_status` and `upstream_message` say what. |
+| `PhpipamApiError` | phpIPAM answered with an error MEHO does not handle itself. `http_status` and `upstream_message` say what. A 2xx answer without `success: true` (an empty body, a proxy page, `success: false`) is an error too, with `http_status` 502: an empty list read from it would look complete. For a reserve or release the error says the change may or may not have been made. |
 | `PhpipamConfigError` | `extras.app_id`, `extras.base_path` or the secret shape is wrong. |
 | `connector_auth_failed` | phpIPAM refused the login or the token. |
 

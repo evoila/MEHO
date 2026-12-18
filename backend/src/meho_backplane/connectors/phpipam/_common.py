@@ -97,9 +97,13 @@ def first_row(data: object) -> dict[str, Any] | None:
 def normalize_ip(value: object) -> str | None:
     """The address in its short standard form, or ``None`` when it is not one."""
     try:
-        return str(ipaddress.ip_address(str(value).strip()))
+        address = ipaddress.ip_address(str(value).strip())
     except ValueError:
         return None
+    # An IPv6 zone (``fe80::1%eth0``) names no address phpIPAM keeps.
+    if getattr(address, "scope_id", None) is not None:
+        return None
+    return str(address)
 
 
 def same_host(left: str | None, right: str | None) -> bool:

@@ -1018,6 +1018,65 @@ def test_validate_sysctl_key_rejects_shell_metacharacters() -> None:
     assert validate_sysctl_key("net/ipv4/ip_forward") == "net/ipv4/ip_forward"
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "kernel/../../../etc/shadow",
+        "../etc/passwd",
+        "/etc/passwd",
+        "net/./ipv4/ip_forward",
+        "net//ipv4",
+        "net..ipv4",
+        "net.ipv4.",
+        ".net.ipv4",
+        "kernel/..",
+        "",
+        "net.ipv4.ip_forward\n",
+    ],
+)
+def test_validate_sysctl_key_refuses_a_key_that_leaves_proc_sys(key: str) -> None:
+    # procps 3.3 opens /proc/sys/<key> as written, so '..' would reach any file.
+    with pytest.raises(ValueError):
+        validate_sysctl_key(key)
+
+
+@pytest.mark.parametrize(
+    "key", ["net.ipv4.conf.br-lan.forwarding", "net/ipv4/conf/eth0.1/rp_filter", "vm.swappiness"]
+)
+def test_validate_sysctl_key_keeps_real_keys(key: str) -> None:
+    assert validate_sysctl_key(key) == key
+
+
+@pytest.mark.asyncio
+async def test_sysctl_read_sends_nothing_for_a_dotdot_key() -> None:
+    connector = LinuxSshConnector()
+    with (
+        patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd,
+        pytest.raises(ValueError),
+    ):
+        await connector.sysctl_read(_TARGET, {"key": "kernel/../../../etc/shadow"})
+    mock_cmd.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_sysctl_read_without_an_exit_code_has_no_value() -> None:
+    connector = LinuxSshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout="1\n", exit_status=None)
+        result = await connector.sysctl_read(_TARGET, {"key": "net.ipv4.ip_forward"})
+    assert result == {"key": "net.ipv4.ip_forward", "value": None}
+
+
+@pytest.mark.parametrize("unit", ["--help", "--version", "-.mount"])
+def test_service_status_command_puts_the_unit_after_double_dash(unit: str) -> None:
+    # 'systemctl is-active --help' exits 0; '-.mount' is the real root mount unit.
+    cmd = build_service_status_command(validate_unit_name(unit))
+    quoted = shlex.quote(unit)
+    assert f"is-active -- {quoted} " in cmd
+    assert f"is-enabled -- {quoted} " in cmd
+    assert f"--value -- {quoted} " in cmd
+
+
 # ---------------------------------------------------------------------------
 # dns.lookup
 # ---------------------------------------------------------------------------
@@ -1102,8 +1161,8 @@ def test_parse_dns_lookup_output_empty_success_is_not_found() -> None:
     assert result["addresses"] == []
 
 
-@pytest.mark.parametrize("exit_status", [1, 3, 127])
-def test_parse_dns_lookup_output_other_failures_raise(exit_status: int) -> None:
+@pytest.mark.parametrize("exit_status", [1, 3, 127, None])
+def test_parse_dns_lookup_output_other_failures_raise(exit_status: int | None) -> None:
     with pytest.raises(LinuxDnsLookupProbeError):
         parse_dns_lookup_output("x.example.com", "", exit_status)
 

@@ -308,6 +308,7 @@ def test_alias_delete_playback_is_single_object_and_safe() -> None:
         {"tracker": "not-a-number"},
         {"tracker": "1585165239; rm -rf /"},
         {"tracker": "1' OR '1"},
+        {"tracker": "1585165239\n"},  # '$' alone would let a final newline through
         {},  # missing tracker
     ],
 )
@@ -327,6 +328,7 @@ async def test_nat_delete_rejects_bad_tracker_before_ssh(params: dict[str, Any])
         {"name": "bad name"},
         {"name": "web'; write_config("},
         {"name": "web;rm"},
+        {"name": "web\n"},
         {},  # missing name
     ],
 )

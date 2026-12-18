@@ -110,6 +110,7 @@ from __future__ import annotations
 import io
 import ipaddress
 import posixpath
+import re
 import secrets
 import shlex
 import tarfile
@@ -128,6 +129,7 @@ from meho_backplane.connectors.bind9._atomic import (
 from meho_backplane.connectors.bind9._dns_name import dns_name_property, ensure_dns_name
 from meho_backplane.connectors.bind9._served_check import build_served_serial_check, is_zone_file
 from meho_backplane.connectors.bind9.ops import Bind9Op
+from meho_backplane.connectors.bind9.ops_record import _require_zero_exit
 from meho_backplane.operations.effect_sentence import register_effect_sentence
 
 if TYPE_CHECKING:
@@ -375,9 +377,10 @@ async def bind9_config_show(
     # spaces, ...); the ensure_path_under_root filter rejected control
     # bytes already, so the resulting quoted form is safe to splice
     # into the SSH command line.
-    proc = await connector._run_command(target, f"cat {shlex.quote(real_path)}", operator=operator)
-    stdout = (proc.stdout or "") if hasattr(proc, "stdout") else ""
-    content = stdout if isinstance(stdout, str) else ""
+    cat_cmd = f"cat {shlex.quote(real_path)}"
+    proc = await connector._run_command(target, cat_cmd, operator=operator)
+    # A file that could not be read (missing, no rights) is not an empty file.
+    content = _require_zero_exit(proc, command=cat_cmd)
 
     return {"file": resolved, "content": content}
 
@@ -1088,6 +1091,7 @@ _BACKUP_DIR: str = "/var/backups/meho-bind9"
 # ``shlex.quote`` regardless, but the typed-op JSON schema enforces
 # the shape at the API boundary too).
 _BACKUP_TAG_PATTERN: str = r"^[A-Za-z0-9._-]{1,64}$"
+_BACKUP_TAG_RE: re.Pattern[str] = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
 async def bind9_config_backup(
@@ -1123,6 +1127,10 @@ async def bind9_config_backup(
     ``rm`` if the backup is unwanted).
     """
     tag: str | None = params.get("tag")
+    # The schema pattern also lets a trailing newline through (``$``), so
+    # the handler checks the whole value itself.
+    if tag is not None and not (isinstance(tag, str) and _BACKUP_TAG_RE.fullmatch(tag)):
+        raise ValueError("tag must be 1-64 letters, digits, '.', '_' or '-'")
     sudo_password = await _sudo_password_for_target(connector, target, operator)
     bind_root = await _resolve_bind_root(connector, target, operator)
 

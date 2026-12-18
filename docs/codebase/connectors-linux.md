@@ -596,7 +596,9 @@ A key that MEHO cannot read as a plain parameter name waits too.
 `declare_credential_check`). The key check that runs before any command
 (`validate_sysctl_key` in `connectors/linux/ops_host.py`) also refuses, with
 a message, a key that `sysctl` would not read as a parameter name, on both
-`sysctl.read` and `sysctl.write`. The published key schema of the two
+`sysctl.read` and `sysctl.write`. It also refuses a key with a `..`, `.` or
+empty part or a leading `/`: older `sysctl` (procps 3.3) opens
+`/proc/sys/<key>` as written, so such a key would reach any file on the host. The published key schema of the two
 operations stays the same. A plain tuning key with a number keeps the
 rules of the op: a standing grant still covers it. The approval card shows
 the key and the value (the generic params echo).

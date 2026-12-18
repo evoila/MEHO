@@ -142,8 +142,11 @@ role's rights. So the free-form op adds two checks:
    when a word is in `DENIED_FUNCTIONS` (server signalling such as
    `pg_terminate_backend` / `pg_reload_conf`, `set_config`, server file access
    such as `pg_read_file` / `lo_export`, backup and WAL control such as
-   `pg_switch_wal`, recovery control such as `pg_promote`, replication slot
-   and origin functions, statistics resets, `pg_notify`, and the built-ins
+   `pg_switch_wal` / `pg_log_standby_snapshot`, recovery control such as
+   `pg_promote`, replication slot and origin functions, the advisory locks
+   that wait (`pg_advisory_lock`, `pg_advisory_xact_lock` and their
+   `_shared` forms; the `pg_try_advisory_*` forms never wait and stay
+   allowed), statistics resets, `pg_notify`, and the built-ins
    that run a SQL string given as an argument: `ts_stat`, `ts_rewrite`,
    `connectby`) or starts with a prefix in `DENIED_FUNCTION_PREFIXES`
    (`pg_ls_`, `pg_logical_slot_`, `pg_stat_reset`, `pg_sleep`, `dblink`,

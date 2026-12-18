@@ -600,3 +600,137 @@ async def test_a_redirect_after_a_write_reaches_the_dispatcher_unchanged(status:
 
 def _answer_json(status: int, message: str) -> httpx.Response:
     return httpx.Response(status, json={"code": status, "success": False, "message": message})
+
+
+# ---------------------------------------------------------------------------
+# A 2xx answer without phpIPAM's success flag fails closed
+# ---------------------------------------------------------------------------
+
+_NOT_AN_ANSWER = [
+    pytest.param(httpx.Response(200, content=b""), id="empty-body"),
+    pytest.param(httpx.Response(200, json=[]), id="json-list"),
+    pytest.param(httpx.Response(200, json={"code": 200, "data": []}), id="no-success-flag"),
+    pytest.param(
+        httpx.Response(200, json={"code": 200, "success": False, "message": "proxy says no"}),
+        id="success-false",
+    ),
+    pytest.param(httpx.Response(200, json={"code": 200, "success": "true"}), id="success-text"),
+]
+
+
+def _answer_get_with(fake: FakePhpipam, path_part: str, answer: httpx.Response) -> Any:
+    """Answer every GET whose path holds *path_part* with *answer*."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and path_part in request.url.path:
+            fake.calls.append((request.method, request.url.path, None))
+            return answer
+        return fake.handler(request)
+
+    return handler
+
+
+async def _run_with(handler: Any, fake: FakePhpipam, op: str, params: dict[str, Any]) -> Any:
+    conn = _connector(fake)
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.route().mock(side_effect=handler)
+        return await getattr(conn, op)(_operator(), _Target(), params)
+
+
+@pytest.mark.parametrize("answer", _NOT_AN_ANSWER)
+async def test_free_addresses_fails_when_the_used_list_is_not_a_phpipam_answer(
+    answer: httpx.Response,
+) -> None:
+    # Without this, an empty used list would show every address as free.
+    fake = _fake()
+    handler = _answer_get_with(fake, "/subnets/7/addresses", answer)
+    with pytest.raises(PhpipamApiError, match="no successful answer") as info:
+        await _run_with(handler, fake, "subnet_free_addresses", {"subnet_id": 7})
+    assert info.value.http_status == 502
+
+
+@pytest.mark.parametrize("answer", _NOT_AN_ANSWER)
+async def test_release_sends_no_delete_when_the_address_read_is_not_a_phpipam_answer(
+    answer: httpx.Response,
+) -> None:
+    # Without this, the release would say "nothing to do" for a held address.
+    fake = _fake()
+    handler = _answer_get_with(fake, "/addresses/192.0.2.2/", answer)
+    with pytest.raises(PhpipamApiError, match="no successful answer"):
+        await _run_with(handler, fake, "address_release", {"subnet_id": 7, "ip": "192.0.2.2"})
+    assert fake.calls_of("DELETE") == []
+    assert (7, "192.0.2.2") in fake.addresses
+
+
+async def test_subnet_list_by_cidr_fails_on_success_false_with_http_200() -> None:
+    fake = _fake()
+    answer = httpx.Response(200, json={"code": 200, "success": False})
+    handler = _answer_get_with(fake, "/subnets/cidr/", answer)
+    with pytest.raises(PhpipamApiError):
+        await _run_with(handler, fake, "subnet_list", {"cidr": "192.0.2.0/24"})
+
+
+async def test_a_write_answered_without_success_says_the_change_may_have_been_made() -> None:
+    fake = _fake()
+    answers = [httpx.Response(201, json={"code": 201, "success": False, "message": "hm"})]
+    with pytest.raises(PhpipamApiError, match="may or may not have been made") as info:
+        await _run_with(_with_write_answers(fake, answers), fake, "address_reserve", _RESERVE)
+    assert info.value.upstream_message == "hm"
+    assert _writes(fake) == 1
+
+
+async def test_a_failed_answer_keeps_a_planted_token_out_of_the_error() -> None:
+    fake = _fake()
+    assert fake.app_token is not None
+    answer = httpx.Response(200, json={"success": False, "token": fake.app_token})
+    handler = _answer_get_with(fake, "/subnets/7/addresses", answer)
+    with pytest.raises(PhpipamApiError) as info:
+        await _run_with(handler, fake, "subnet_free_addresses", {"subnet_id": 7})
+    assert fake.app_token not in str(info.value)
+    assert info.value.upstream_message is None
+
+
+# ---------------------------------------------------------------------------
+# An IPv6 zone is not an address
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2001:db8::5%foo",
+        "fe80::1%eth0",
+        "fe80::1%a?b#c",
+        "2001:db8::5%",
+        "",
+        None,
+        5,
+        "192.0.2.1/32",
+    ],
+)
+def test_normalize_ip_refuses_zones_and_non_addresses(value: object) -> None:
+    from meho_backplane.connectors.phpipam._common import normalize_ip
+
+    assert normalize_ip(value) is None
+
+
+def test_normalize_ip_keeps_plain_addresses_in_short_form() -> None:
+    from meho_backplane.connectors.phpipam._common import normalize_ip
+
+    assert normalize_ip(" 2001:0db8::0005 ") == "2001:db8::5"
+    assert normalize_ip("192.0.2.7") == "192.0.2.7"
+
+
+@pytest.mark.parametrize("op", ["address_reserve", "address_release"])
+async def test_an_address_with_an_ipv6_zone_is_refused_before_any_write(op: str) -> None:
+    fake = FakePhpipam()
+    fake.add_subnet(11, "2001:db8::/64")
+    fake.add_address(11, "2001:db8::5", "a.example.test")
+    params: dict[str, Any] = {"subnet_id": 11, "ip": "2001:db8::5%foo"}
+    if op == "address_reserve":
+        params["hostname"] = "web-01.example.test"
+    with pytest.raises(PhpipamRefusedError):
+        await _run(fake, op, params)
+    assert fake.calls_of("POST") == []
+    assert fake.calls_of("DELETE") == []
+    assert (11, "2001:db8::5") in fake.addresses

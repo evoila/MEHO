@@ -186,7 +186,7 @@ _MEMBER_VALUE_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,255}$")
 
 def _validate_tracker(value: Any) -> str:
     """Return *value* if it is a valid NAT-rule tracker id, else raise."""
-    if not isinstance(value, str) or not _TRACKER_RE.match(value):
+    if not isinstance(value, str) or not _TRACKER_RE.fullmatch(value):
         raise ValueError(
             "tracker must be the rule's stable numeric <tracker> id "
             f"(^[0-9]{{1,20}}$); got {value!r}. Read the current NAT rules "
@@ -198,7 +198,7 @@ def _validate_tracker(value: Any) -> str:
 
 def _validate_alias_name(value: Any) -> str:
     """Return *value* if it is a valid pfSense alias name, else raise."""
-    if not isinstance(value, str) or not _ALIAS_NAME_RE.match(value):
+    if not isinstance(value, str) or not _ALIAS_NAME_RE.fullmatch(value):
         raise ValueError(
             "alias name must match ^[A-Za-z0-9_]{1,64}$ (alphanumeric, "
             f"underscore); got {value!r}"
@@ -215,7 +215,7 @@ def _validate_member_value(value: Any) -> str:
     named. Allowlist: ``^[A-Za-z0-9_.:/-]{1,255}$`` (no whitespace -- a member
     is a single token, never a space-separated list).
     """
-    if not isinstance(value, str) or not _MEMBER_VALUE_RE.match(value):
+    if not isinstance(value, str) or not _MEMBER_VALUE_RE.fullmatch(value):
         raise ValueError(
             "member value must match ^[A-Za-z0-9_.:/-]{1,255}$ (a single "
             "IP / CIDR / host / port token, no spaces); "
@@ -1509,7 +1509,7 @@ async def _nat_delete_preview(ctx: PreviewContext) -> dict[str, Any] | None:
     can't be read or the tracker does not resolve to a unique rule.
     """
     tracker = ctx.params.get("tracker")
-    if not isinstance(tracker, str) or not _TRACKER_RE.match(tracker):
+    if not isinstance(tracker, str) or not _TRACKER_RE.fullmatch(tracker):
         return None
     xml_text = await _read_config_for_preview(ctx)
     if xml_text is None:
@@ -1560,7 +1560,7 @@ async def _alias_delete_preview(ctx: PreviewContext) -> dict[str, Any] | None:
     connector can't be read or the name does not resolve to a unique alias.
     """
     name = ctx.params.get("name")
-    if not isinstance(name, str) or not _ALIAS_NAME_RE.match(name):
+    if not isinstance(name, str) or not _ALIAS_NAME_RE.fullmatch(name):
         return None
     xml_text = await _read_config_for_preview(ctx)
     if xml_text is None:
@@ -1642,7 +1642,7 @@ async def _gateway_delete_preview(ctx: PreviewContext) -> dict[str, Any] | None:
     does not resolve to a unique gateway.
     """
     name = ctx.params.get("name")
-    if not isinstance(name, str) or not _GATEWAY_NAME_RE.match(name):
+    if not isinstance(name, str) or not _GATEWAY_NAME_RE.fullmatch(name):
         return None
     xml_text = await _read_config_for_preview(ctx)
     if xml_text is None:
@@ -1688,9 +1688,9 @@ async def _alias_member_remove_preview(ctx: PreviewContext) -> dict[str, Any] | 
     """
     name = ctx.params.get("name")
     value = ctx.params.get("value")
-    if not isinstance(name, str) or not _ALIAS_NAME_RE.match(name):
+    if not isinstance(name, str) or not _ALIAS_NAME_RE.fullmatch(name):
         return None
-    if not isinstance(value, str) or not _MEMBER_VALUE_RE.match(value):
+    if not isinstance(value, str) or not _MEMBER_VALUE_RE.fullmatch(value):
         return None
     xml_text = await _read_config_for_preview(ctx)
     if xml_text is None:
