@@ -214,8 +214,9 @@ async def resolve_human_admin_or_403(
 ) -> Operator:
     """FastAPI dependency: a tenant admin who is a person.
 
-    Used by ``POST /ui/agents/principals/register``: only a person
-    registers an agent principal.
+    Used by ``POST /ui/agents/principals/register`` and by the revoke
+    modal and submit (``/ui/agents/principals/{name}/revoke``): only a
+    person registers or revokes an agent principal.
     """
     operator = await resolve_operator_or_403(request, session_ctx)
     ensure_ui_human(operator)
