@@ -14209,7 +14209,7 @@ type ListApprovalsApiV1ApprovalsGetParams struct {
 	// WorkRef Filter by external change-ticket reference, e.g. 'gh:evoila/meho#1' — the requests authorised by change ticket X (work_ref I2-T1 #1659). Omit for no work_ref filter. Ticket id to search for. It finds the id with white space at both ends removed and in Unicode form NFC, and also the text exactly as typed. A blank value, control or invisible characters, or more than 256 characters after cleaning (white space removed, one Unicode form) are refused.
 	WorkRef *string `form:"work_ref,omitempty" json:"work_ref,omitempty"`
 
-	// Limit Return at most this many requests (1..500). Omit for no limit.
+	// Limit Return at most this many requests (1..500). Defaults to 500. When more match, the X-Meho-More-Results header is 'true'.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Offset Skip this many requests first, in the chosen order. Defaults to 0.

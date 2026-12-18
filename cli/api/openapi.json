@@ -13453,7 +13453,7 @@
           "approvals"
         ],
         "summary": "List Approvals",
-        "description": "List approval requests for the operator's tenant.\n\nDefaults to listing only ``pending`` requests. Supports filtering\nby status via ``?status=approved`` / ``?status=rejected`` /\n``?status=expired`` / ``?status=withdrawn``, ``?status=all`` for every\nstate (the same sentinel ``meho_approvals_list`` accepts), and by\nchange ticket via\n``?work_ref=gh:evoila/meho#1`` (whole id, see the work_ref parameter). Returns newest-first\n(``created_at DESC``) by default; ``?order=oldest`` returns\noldest-first (``created_at ASC``, ties broken on ``id``) so a chain of\nrequests under one change ticket reads in the order it was sent\n(#3596). ``limit`` / ``offset`` page through the result; no ``limit``\nreturns every match. ``?outcome_unknown=true`` lists the approved\nrequests whose outcome MEHO does not know (#5026), the same list the\nconsole, the CLI and MCP show; ``status`` is then ignored.",
+        "description": "List approval requests for the operator's tenant.\n\nDefaults to listing only ``pending`` requests. Supports filtering\nby status via ``?status=approved`` / ``?status=rejected`` /\n``?status=expired`` / ``?status=withdrawn``, ``?status=all`` for every\nstate (the same sentinel ``meho_approvals_list`` accepts), and by\nchange ticket via\n``?work_ref=gh:evoila/meho#1`` (whole id, see the work_ref parameter). Returns newest-first\n(``created_at DESC``) by default; ``?order=oldest`` returns\noldest-first (``created_at ASC``, ties broken on ``id``) so a chain of\nrequests under one change ticket reads in the order it was sent\n(#3596). ``limit`` / ``offset`` page through the result; no ``limit``\nreturns the first 500 matches (the cap), and the\n``X-Meho-More-Results: true`` header says more requests match than the\npage holds. ``?outcome_unknown=true`` lists the approved\nrequests whose outcome MEHO does not know (#5026), the same list the\nconsole, the CLI and MCP show; ``status`` is then ignored.",
         "operationId": "list_approvals_api_v1_approvals_get",
         "parameters": [
           {
@@ -13488,11 +13488,11 @@
               "type": "integer",
               "maximum": 500,
               "minimum": 1,
-              "nullable": true,
-              "description": "Return at most this many requests (1..500). Omit for no limit.",
+              "description": "Return at most this many requests (1..500). Defaults to 500. When more match, the X-Meho-More-Results header is 'true'.",
+              "default": 500,
               "title": "Limit"
             },
-            "description": "Return at most this many requests (1..500). Omit for no limit."
+            "description": "Return at most this many requests (1..500). Defaults to 500. When more match, the X-Meho-More-Results header is 'true'."
           },
           {
             "name": "offset",
@@ -13557,6 +13557,14 @@
                     "$ref": "#/components/schemas/ApprovalRequestView"
                   },
                   "title": "Response List Approvals Api V1 Approvals Get"
+                }
+              }
+            },
+            "headers": {
+              "X-Meho-More-Results": {
+                "description": "'true' when more requests match than this page holds; read the next page with offset. Absent on the last page.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
