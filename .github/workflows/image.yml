@@ -207,7 +207,7 @@ jobs:
     name: Build, scan, publish and sign backplane image
     # Push to main and v* tags only. Pull requests use `build-pr` above, so
     # the write rights below are never given to a pull request run.
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push'
     # These runs publish and sign, so they stay on our pool.
     runs-on: meho-runners-ci
     permissions:

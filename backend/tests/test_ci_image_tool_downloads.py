@@ -33,7 +33,7 @@ import yaml
 _REPO = Path(__file__).resolve().parents[2]
 _IMAGE_WORKFLOW = _REPO / ".github" / "workflows" / "image.yml"
 _TOOL_VERSIONS = _REPO / "scripts" / "ci" / "tool-versions.env"
-_PUSH_ONLY = "github.event_name != 'pull_request'"
+_PUSH_ONLY = "github.event_name == 'push'"
 
 
 def _job() -> dict[str, Any]:

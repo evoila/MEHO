@@ -28,6 +28,8 @@ on:
       - '**/pyproject.toml'
       - '**/package.json'
       - '**/package-lock.json'
+      - '**/uv.lock'
+      - 'scripts/ci/license-tools/requirements.txt'
       - '.github/workflows/dependency-license-check.yml'
   # NO `paths:` filter here — deliberately. `Python License Check` and
   # `NPM License Check` are *required* status checks in branch
@@ -108,8 +110,9 @@ jobs:
             echo "manifests=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Same file set the `on.pull_request.paths` filter used to
-          # name: any Python or npm dependency manifest, plus this
+          # Same file set as `on.push.paths`: any Python or npm
+          # dependency manifest or lock file (the jobs install from
+          # uv.lock and the license-tools pins), plus this
           # workflow itself (so a change to the allow-list is always
           # validated against the real dependency graph).
           #
@@ -118,7 +121,7 @@ jobs:
           # moves, a diff against it also lists other PRs' files (#4657).
           changed="$(git diff --name-only HEAD^1 HEAD)"
           printf 'changed files (HEAD^1..HEAD):\n%s\n' "${changed}"
-          if printf '%s\n' "${changed}" | grep -qE '(^|/)(pyproject\.toml|package\.json|package-lock\.json)$|^\.github/workflows/dependency-license-check\.yml$'; then
+          if printf '%s\n' "${changed}" | grep -qE '(^|/)(pyproject\.toml|package\.json|package-lock\.json|uv\.lock)$|^scripts/ci/license-tools/requirements\.txt$|^\.github/workflows/dependency-license-check\.yml$'; then
             echo "manifest change detected -> manifests=true"
             echo "manifests=true" >> "$GITHUB_OUTPUT"
           else

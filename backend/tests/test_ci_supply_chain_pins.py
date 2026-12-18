@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, cast
@@ -40,7 +41,7 @@ _IMAGE = _WORKFLOWS / "image.yml"
 _LICENSE = _WORKFLOWS / "dependency-license-check.yml"
 _MCPB = _REPO / "clients" / "claude-desktop-mcpb"
 _LICENSE_TOOLS = _REPO / "scripts" / "ci" / "license-tools"
-_PUSH_ONLY = "github.event_name != 'pull_request'"
+_PUSH_ONLY = "github.event_name == 'push'"
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -121,9 +122,7 @@ def test_image_pr_job_builds_without_push_login_or_signing() -> None:
         ),
         (lambda w: w["jobs"]["build"].pop("if"), "job build"),
         (
-            lambda w: w["jobs"]["build"].update(
-                {"if": "github.event_name != 'pull_request' || true"}
-            ),
+            lambda w: w["jobs"]["build"].update({"if": "github.event_name == 'push' || true"}),
             "job build",
         ),
     ],
@@ -279,6 +278,47 @@ def test_license_workflow_installs_from_locks() -> None:
     )
 
 
+_LOCK_FILES = ["backend/uv.lock", "scripts/ci/license-tools/requirements.txt"]
+
+
+def _changed_files_pattern() -> str:
+    detect = next(s for s in _license_steps()["changes"] if s.get("id") == "detect")
+    found = re.search(r"grep -qE '([^']+)'", str(detect["run"]))
+    assert found, "the changed-files grep is missing"
+    return found.group(1)
+
+
+def _starts_license_check(path: str) -> bool:
+    result = subprocess.run(
+        ["grep", "-qE", _changed_files_pattern()],
+        input=path + "\n",
+        text=True,
+        check=False,
+    )
+    assert result.returncode in (0, 1), result
+    return result.returncode == 0
+
+
+@pytest.mark.parametrize("path", [*_LOCK_FILES, "scripts/ci/license-tools/package-lock.json"])
+def test_a_lock_file_change_starts_the_license_check(path: str) -> None:
+    # The jobs install from these files, so a change to one must run them.
+    assert _starts_license_check(path)
+
+
+@pytest.mark.parametrize(
+    "path", ["backend/src/meho/app.py", "docs/uv.lock.md", "other/requirements.txt"]
+)
+def test_an_unrelated_change_does_not_start_the_license_check(path: str) -> None:
+    assert not _starts_license_check(path)
+
+
+def test_license_workflow_push_paths_list_the_lock_files() -> None:
+    # PyYAML reads the `on:` key as True.
+    paths = _load(_LICENSE)[True]["push"]["paths"]
+    assert "**/uv.lock" in paths
+    assert "scripts/ci/license-tools/requirements.txt" in paths
+
+
 def test_build_script_has_no_npx() -> None:
     text = (_MCPB / "build.sh").read_text(encoding="utf-8")
     code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
@@ -328,7 +368,7 @@ def _run_build(tmp_path: Path, *, npm_fail: bool) -> subprocess.CompletedProcess
 
 
 @pytest.mark.skipif(
-    subprocess.run(["which", "jq"], capture_output=True, check=False).returncode != 0,
+    shutil.which("jq") is None,
     reason="build.sh needs jq",
 )
 def test_build_script_installs_mcpb_from_the_lock_and_packs(tmp_path: Path) -> None:
@@ -356,7 +396,7 @@ def test_build_script_installs_mcpb_from_the_lock_and_packs(tmp_path: Path) -> N
 
 
 @pytest.mark.skipif(
-    subprocess.run(["which", "jq"], capture_output=True, check=False).returncode != 0,
+    shutil.which("jq") is None,
     reason="build.sh needs jq",
 )
 def test_build_script_stops_when_an_install_fails(tmp_path: Path) -> None:
