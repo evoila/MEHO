@@ -21,13 +21,25 @@
 # object on stdout. `permissionDecision` is deliberately omitted so the
 # normal permission flow proceeds (no allow/deny side effect).
 #
-# Session state lives in a marker file keyed by session_id under a tmp
-# dir, so the reminder fires at most once per session.
+# Session state lives in a marker keyed by session_id under a private
+# per-user dir, so the reminder fires at most once per session.
 
-# Session-scoped marker directory. tmp is the right home for ephemeral
-# per-session state; keying on session_id keeps parallel sessions apart.
-state_dir="${TMPDIR:-/tmp}/meho-plugin-hooks"
-mkdir -p "$state_dir" 2>/dev/null || true
+# Files and dirs this hook makes are readable by this user only.
+umask 077
+
+# Private per-user marker dir. tmp may be shared with other users, so the
+# dir carries the user id, is made with mode 0700, and is used only when it
+# is a real dir (not a link) owned by this user with mode 0700. Anything
+# else (another user made it first, a link, wider rights) means no marker
+# is written: the reminder then shows on every call instead.
+state_dir="${TMPDIR:-/tmp}/meho-plugin-hooks-$(id -u)"
+mkdir -m 700 "$state_dir" 2>/dev/null || true
+state_ok=""
+if [ -d "$state_dir" ] && [ ! -L "$state_dir" ] && [ -O "$state_dir" ]; then
+  case "$(ls -ld "$state_dir" 2>/dev/null)" in
+    drwx------*) state_ok=1 ;;
+  esac
+fi
 
 # Pull session_id out of the hook's JSON stdin without a jq dependency.
 # An unparseable payload falls back to a fixed bucket so dedupe still
@@ -37,11 +49,15 @@ sid="$(printf '%s' "$payload" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]
 sid="$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9._-')"
 [ -n "$sid" ] || sid="nosession"
 
-reminded_marker="${state_dir}/${sid}.reminded"
+# One nudge per session. `mkdir` makes the marker and checks that it was
+# not there in one atomic step, so two calls at the same time cannot both
+# print. A dir that cannot be trusted skips the marker.
+first_call=1
+if [ -n "$state_ok" ]; then
+  mkdir "${state_dir}/${sid}.reminded" 2>/dev/null || first_call=""
+fi
 
-# One nudge per session.
-if [ ! -e "$reminded_marker" ]; then
-  : > "$reminded_marker" 2>/dev/null || true
+if [ -n "$first_call" ]; then
   msg="MEHO reflex: before you change a target, check meho_broadcast_recent (with filter.target) for agents already working on it. People read the feed; only agents post. Your login is a person's login, so skip meho_broadcast_announce: MEHO refuses it, and your operations are already recorded in the audit log. Advisory only: this appears once per session and does not block the call."
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$msg"
 fi
