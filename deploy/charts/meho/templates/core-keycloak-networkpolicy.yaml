@@ -1,0 +1,37 @@
+{{- /*
+Lets the ingress controller reach the built-in Keycloak for browser and CLI
+logins. The Keycloak subchart's own policy admits only this release's pods;
+the subchart cannot read the parent's `networkPolicy.ingressControllerNamespace`,
+so the parent adds this rule. Kubernetes adds up the two policies. Only the
+login port: the management port 9000 stays closed. The ingress sends only the
+realm paths to Keycloak, and `/auth/admin` only with
+`coreKeycloak.ingress.exposeAdmin`.
+*/ -}}
+{{- if and .Values.coreKeycloak.enabled .Values.coreKeycloak.networkPolicy.enabled -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "coreKeycloak.fullname" . }}-ingress
+  # Keycloak's own labels, so nothing takes it for the backplane's policy.
+  labels:
+    helm.sh/chart: {{ include "meho.chart" . }}
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: login-ingress
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressControllerNamespace }}
+      ports:
+        - port: http
+          protocol: TCP
+{{- end }}
