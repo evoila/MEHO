@@ -822,14 +822,18 @@ def _extract_session_id(scope: Scope) -> uuid.UUID | None:
 
     An absent header, or a value that is not a UUID, gives ``None``: the
     request is then audited without a client session id, as for any other
-    caller.
+    caller. A version-8 UUID gives ``None`` too (B-031): that is the shape of
+    a signed MCP session id (:mod:`meho_backplane.mcp.session_binding`), and
+    this header is not signed, so it must not put rows in an MCP session.
+    The ``meho`` CLI sends version-4 ids.
     """
     for name, value in scope.get("headers", ()):
         if name.lower() == _SESSION_ID_HEADER:
             try:
-                return uuid.UUID(value.decode("ascii").strip())
+                session_id = uuid.UUID(value.decode("ascii").strip())
             except (ValueError, UnicodeDecodeError):
                 return None
+            return None if session_id.version == 8 else session_id
     return None
 
 
@@ -1099,8 +1103,6 @@ class AuditMiddleware:
             return
         if work_ref_header is not None:
             work_ref_token = work_ref_var.set(work_ref_header)
-        session_token = client_session_id_var.set(_extract_session_id(scope))
-        command_token = client_command_var.set(_extract_command(scope))
         started_token = _request_started_var.set(start)
         try:
             # G0.5-T5 (#250): MCP requests are audited at per-operation
@@ -1108,17 +1110,24 @@ class AuditMiddleware:
             # JSON-RPC-envelope layer. Skip the chassis audit row for
             # ``/mcp`` so we don't double-attribute (or, worse,
             # under-attribute when the chassis row hides a multi-op POST).
+            # B-031: the CLI session headers are not read for ``/mcp``. An
+            # MCP call's rows carry only the signed ``Mcp-Session-Id``, so
+            # an unsigned ``Meho-Session-Id`` cannot put them in a session.
             scope_path = scope.get("path", "")
             if isinstance(scope_path, str) and scope_path.startswith(
                 _AUDIT_SKIP_PATH_PREFIXES,
             ):
                 await self.app(scope, receive, send)
                 return
-            await self._run_and_finalize(scope, receive, send, start)
+            session_token = client_session_id_var.set(_extract_session_id(scope))
+            command_token = client_command_var.set(_extract_command(scope))
+            try:
+                await self._run_and_finalize(scope, receive, send, start)
+            finally:
+                client_command_var.reset(command_token)
+                client_session_id_var.reset(session_token)
         finally:
             _request_started_var.reset(started_token)
-            client_command_var.reset(command_token)
-            client_session_id_var.reset(session_token)
             if work_ref_token is not None:
                 work_ref_var.reset(work_ref_token)
 

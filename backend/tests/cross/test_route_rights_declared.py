@@ -185,6 +185,10 @@ RIGHTS_IN_HANDLER: Final[frozenset[str]] = frozenset(
         "POST /ui/account/push/unsubscribe",
         "POST /ui/account/push/status",
         "POST /ui/account/push/remove",
+        "GET /ui/account/passkeys",
+        "POST /ui/account/passkeys/register/options",
+        "POST /ui/account/passkeys/register",
+        "DELETE /ui/account/passkeys/{passkey_id}",
         "POST /ui/account/tools/sign-out",
         # The handler asks for the operator or tenant admin role.
         "GET /ui/broadcast/overrides",
