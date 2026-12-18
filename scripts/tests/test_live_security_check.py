@@ -17,15 +17,16 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/acceptance"))
 
 import live_security_check as lsc
 
 URL = "https://meho.example.test"
+GRANTS, BUDGETS = lsc.ADMIN_ROUTES
 ADMIN = "made-up-admin-token-7f3a9c"
 READER = "made-up-reader-token-1b2d4e"
 SESSION = "made-up-session-cookie-9e8d7c"
@@ -74,7 +75,7 @@ def good_answers() -> dict[str, Any]:
             "headers": [["location", "/ui/auth/login?return_to=/ui/"]],
         },
         "spoof login": {"status": 302, "headers": LOGIN_HEADERS},
-        "other tenant /api/v1/agent-budgets": {"status": 404, "headers": []},
+        f"other tenant {GRANTS}": {"status": 404, "headers": []},
         "version": {"status": 200, "headers": [], "body": '{"version": "0.51.1"}'},
     }
     for path in lsc.MUST_BE_ABSENT:
@@ -120,7 +121,7 @@ def run(answers: dict[str, Any], *extra: str, env: dict[str, str] | None = None)
         evidence = Path(tmp) / "evidence.json"
         out = io.StringIO()
         with (
-            mock.patch.dict(os.environ, env if env is not None else ENV, clear=True),
+            unittest.mock.patch.dict(os.environ, env if env is not None else ENV, clear=True),
             contextlib.redirect_stdout(out),
         ):
             code = lsc.main(
@@ -137,11 +138,7 @@ def run(answers: dict[str, Any], *extra: str, env: dict[str, str] | None = None)
                     *extra,
                 ]
             )
-        data = (
-            json.loads(evidence.read_text(encoding="utf-8"))
-            if evidence.exists()
-            else None
-        )
+        data = json.loads(evidence.read_text(encoding="utf-8")) if evidence.exists() else None
         raw = evidence.read_text(encoding="utf-8") if evidence.exists() else ""
     return Run(code, out.getvalue() + raw, data)
 
@@ -177,9 +174,7 @@ class GoodInstallTest(unittest.TestCase):
 
 
 class FindsProblemsTest(unittest.TestCase):
-    def assert_fails(
-        self, answers: dict[str, Any], check: str, name: str, *extra: str
-    ) -> Run:
+    def assert_fails(self, answers: dict[str, Any], check: str, name: str, *extra: str) -> Run:
         result = run(answers, *extra)
         self.assertEqual(result.code, 1, result.out)
         self.assertIn("[FAIL]", result.line(check, name))
@@ -246,6 +241,23 @@ class FindsProblemsTest(unittest.TestCase):
         answers["http"]["http_root"] = {"status": 200, "headers": []}
         self.assert_fails(answers, "ports", "80 redirects to https")
 
+    def test_port_80_redirects_somewhere_else(self) -> None:
+        for location in (
+            "https://meho.example.test.evil.test/",
+            "https://meho.example.testevil.test/",
+            "https://user@meho.example.test/",
+            "https://user:pw@meho.example.test/",
+            "https://meho.example.test:8443/",
+            "http://meho.example.test/",
+            "//meho.example.test/",
+            "https://[bad/",
+            "",
+        ):
+            answers = good_answers()
+            answers["http"]["http_root"]["headers"] = [["location", location]]
+            with self.subTest(location=location):
+                self.assert_fails(answers, "ports", "80 redirects to https")
+
     def test_old_tls_or_weak_cipher_accepted(self) -> None:
         for variant in ("tls1.0", "weak:RC4"):
             answers = good_answers()
@@ -278,6 +290,19 @@ class FindsProblemsTest(unittest.TestCase):
             "cookies", "meho_login_abc"
         )
         self.assertIn("secure, httponly", line)
+
+    def test_cookie_samesite_none_or_empty(self) -> None:
+        for flag in ("SameSite=None", "SameSite=", "SameSite"):
+            answers = good_answers()
+            answers["http"]["login_page"]["headers"] = [
+                *[h for h in LOGIN_HEADERS if h[0] != "set-cookie"],
+                ["set-cookie", f"meho_login_abc=xyz; HttpOnly; Path=/; {flag}; Secure"],
+            ]
+            with self.subTest(flag=flag):
+                line = self.assert_fails(answers, "cookies", "meho_login_abc").line(
+                    "cookies", "meho_login_abc"
+                )
+                self.assertIn("SameSite=Lax or Strict", line)
 
     def test_login_page_without_cookies(self) -> None:
         answers = good_answers()
@@ -315,9 +340,7 @@ class FindsProblemsTest(unittest.TestCase):
             "status": 302,
             "headers": [["location", f"http://{lsc.SPOOF_HOST}/ui/auth/login"]],
         }
-        self.assertIn(
-            "faked header", self.assert_fails(answers, "forwarded", "/ui/").out
-        )
+        self.assertIn("faked header", self.assert_fails(answers, "forwarded", "/ui/").out)
 
     def test_spoofed_host_url_encoded_in_redirect_uri(self) -> None:
         answers = good_answers()
@@ -332,36 +355,61 @@ class FindsProblemsTest(unittest.TestCase):
         }
         self.assert_fails(answers, "forwarded", "/ui/auth/login")
 
-    def test_forwarded_without_redirect(self) -> None:
+    def test_forwarded_http_scheme_encoded_twice(self) -> None:
         answers = good_answers()
-        answers["http"]["spoof ui"] = {"status": 200, "headers": []}
-        self.assert_fails(answers, "forwarded", "/ui/")
+        answers["http"]["spoof login"] = {
+            "status": 302,
+            "headers": [
+                [
+                    "location",
+                    "https://login.example.test/auth?redirect_uri=HTTP%253A%252F%252Fmeho.example.test%252Fcb",
+                ]
+            ],
+        }
+        self.assert_fails(answers, "forwarded", "/ui/auth/login")
+
+    def test_forwarded_without_redirect(self) -> None:
+        for answer in (
+            {"status": 200, "headers": []},
+            {"status": 302, "headers": []},
+            {"status": 302, "headers": [["location", ""]]},
+        ):
+            answers = good_answers()
+            answers["http"]["spoof ui"] = answer
+            with self.subTest(answer=answer):
+                self.assert_fails(answers, "forwarded", "/ui/")
 
     def test_reader_reaches_admin_route(self) -> None:
         answers = good_answers()
-        answers["http"]["reader /api/v1/agents/grants"] = {"status": 200, "headers": []}
-        self.assert_fails(answers, "rbac", "/api/v1/agents/grants as reader")
+        answers["http"][f"reader {GRANTS}"] = {"status": 200, "headers": []}
+        self.assert_fails(answers, "rbac", f"{GRANTS} as reader")
 
     def test_anonymous_reaches_admin_route(self) -> None:
         answers = good_answers()
-        answers["http"]["anonymous /api/v1/agent-budgets"] = {
-            "status": 200,
-            "headers": [],
-        }
-        self.assert_fails(answers, "rbac", "/api/v1/agent-budgets without a login")
+        answers["http"][f"anonymous {BUDGETS}"] = {"status": 200, "headers": []}
+        self.assert_fails(answers, "rbac", f"{BUDGETS} without a login")
 
     def test_admin_control_fails_so_refusals_prove_nothing(self) -> None:
         answers = good_answers()
-        answers["http"]["admin /api/v1/agent-budgets"] = {"status": 404, "headers": []}
-        result = self.assert_fails(answers, "rbac", "/api/v1/agent-budgets")
-        self.assertIn("proves nothing", result.out)
+        for status in (404, 403, 422):
+            answers = good_answers()
+            answers["http"][f"admin {BUDGETS}"] = {"status": status, "headers": []}
+            with self.subTest(status=status):
+                result = self.assert_fails(answers, "rbac", BUDGETS)
+                self.assertIn("proves nothing", result.out)
+
+    def test_second_tenant_check_needs_the_admin_control(self) -> None:
+        # The admin's own call fails, so a 404 for the second tenant proves
+        # nothing and must not pass.
+        answers = good_answers()
+        answers["http"][f"admin {GRANTS}"] = {"status": 403, "headers": []}
+        name = "admin picks a tenant it is not a member of"
+        result = self.assert_fails(answers, "rbac", name)
+        self.assertIn("proves nothing", result.line("rbac", name))
 
     def test_admin_reads_second_tenant(self) -> None:
         answers = good_answers()
-        answers["http"]["other tenant /api/v1/agent-budgets"] = {
-            "status": 200,
-            "headers": [],
-        }
+        answers["http"][f"other tenant {GRANTS}"] = {"status": 200, "headers": []}
         self.assert_fails(answers, "rbac", "admin picks a tenant it is not a member of")
 
     def test_nuclei_finding_or_error(self) -> None:
@@ -417,7 +465,7 @@ class SkipTest(unittest.TestCase):
 class UsageTest(unittest.TestCase):
     def usage_error(self, argv: list[str], env: dict[str, str]) -> None:
         with (
-            mock.patch.dict(os.environ, env, clear=True),
+            unittest.mock.patch.dict(os.environ, env, clear=True),
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit) as raised,
         ):
@@ -438,9 +486,7 @@ class UsageTest(unittest.TestCase):
         self.usage_error(["--url", URL, "--form", "1"], ENV)
 
     def test_same_login_for_admin_and_reader(self) -> None:
-        self.usage_error(
-            ["--url", URL, "--form", "3"], {**ENV, "LSC_READER_TOKEN": ADMIN}
-        )
+        self.usage_error(["--url", URL, "--form", "3"], {**ENV, "LSC_READER_TOKEN": ADMIN})
 
 
 class ProbeTest(unittest.TestCase):
@@ -465,6 +511,64 @@ class ProbeTest(unittest.TestCase):
     def test_live_weak_group_this_library_lacks(self) -> None:
         probe = lsc.LiveProbe("https://127.0.0.1:1", None)
         self.assertEqual(probe.tls("weak:NO-SUCH-CIPHER")["outcome"], "client_cannot")
+
+    def test_live_old_tls_on_refused_connection_is_an_error(self) -> None:
+        probe = lsc.LiveProbe("https://127.0.0.1:1", None)
+        self.assertEqual(probe.tls("tls1.0")["outcome"], "error")
+
+    def test_old_tls_without_openssl_is_a_skip(self) -> None:
+        probe = lsc.LiveProbe("https://127.0.0.1:1", None)
+        with unittest.mock.patch.object(lsc.shutil, "which", return_value=None):
+            self.assertEqual(probe.tls("tls1.1")["outcome"], "client_cannot")
+
+
+class ParseSClientTest(unittest.TestCase):
+    """Real ``openssl s_client -brief`` output, as OpenSSL 3.0 prints it."""
+
+    def test_handshake(self) -> None:
+        out = (
+            "CONNECTION ESTABLISHED\nProtocol version: TLSv1\n"
+            "Ciphersuite: ECDHE-RSA-AES128-SHA\nPeer certificate: CN = x\n"
+        )
+        self.assertEqual(
+            lsc.parse_s_client(out),
+            {
+                "outcome": "accepted",
+                "version": "TLSv1",
+                "cipher": "ECDHE-RSA-AES128-SHA",
+            },
+        )
+
+    def test_refusals(self) -> None:
+        for out in (
+            "4057:error:0A000410:SSL routines:ssl3_read_bytes:"
+            "sslv3 alert handshake failure:x.c:1599:SSL alert number 40",
+            "4057:error:0A00042E:SSL routines:ssl3_read_bytes:"
+            "tlsv1 alert protocol version:x.c:1599:SSL alert number 70",
+            "4057:error:0A000102:SSL routines::unsupported protocol:x.c:1:",
+        ):
+            with self.subTest(out=out):
+                self.assertEqual(lsc.parse_s_client(out)["outcome"], "refused")
+
+    def test_client_cannot(self) -> None:
+        for out in (
+            "4057:error:0A0000BF:SSL routines:tls_setup_handshake:no protocols available:x.c:104:",
+            "Call to SSL_CONF_cmd(-cipher, RC4:@SECLEVEL=0) failed\n"
+            "4057:error:0A0000B9:SSL routines:SSL_CTX_set_cipher_list:"
+            "no cipher match:x.c:2779:",
+        ):
+            with self.subTest(out=out):
+                self.assertEqual(lsc.parse_s_client(out)["outcome"], "client_cannot")
+
+    def test_anything_else_is_an_error(self) -> None:
+        for out in (
+            "",
+            "4067:error:8000006F:system library:BIO_connect:"
+            "Connection refused:x.c:114:\nconnect:errno=111",
+            "something new",
+        ):
+            with self.subTest(out=out):
+                self.assertEqual(lsc.parse_s_client(out)["outcome"], "error")
 
 
 if __name__ == "__main__":

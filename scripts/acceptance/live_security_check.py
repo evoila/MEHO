@@ -59,7 +59,6 @@ import ssl
 import subprocess
 import sys
 import urllib.parse
-import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -88,8 +87,12 @@ MUST_BE_ABSENT = (
     "/api/v1/rbac-test/operator",
 )
 
-# GET routes that only a tenant admin may read.
-ADMIN_ROUTES = ("/api/v1/agent-budgets", "/api/v1/agents/grants")
+# GET routes that only a tenant admin may read. The budgets route needs a
+# principal to show; a made-up one answers 200 with empty caps.
+ADMIN_ROUTES = (
+    "/api/v1/agents/grants",
+    "/api/v1/agent-budgets?principal_sub=meho-security-check",
+)
 
 # A path under /ui/ that no route serves: a write to it changes nothing,
 # but the CSRF check runs before the routes do.
@@ -140,16 +143,14 @@ class LiveProbe:
 
     def tls(self, variant: str) -> dict[str, Any]:
         """Try one handshake. ``variant`` is "default", "tls1.0", "tls1.1" or "weak:<group>"."""
-        try:
-            ctx = self._context(variant)
-        except (ssl.SSLError, ValueError) as exc:
-            return {"outcome": "client_cannot", "reason": str(exc)}
+        if variant != "default":
+            return self._openssl(variant)
         try:
             with (
-                socket.create_connection(
-                    (self.host, self.port), timeout=TIMEOUT
-                ) as raw,
-                ctx.wrap_socket(raw, server_hostname=self.host) as tls,
+                socket.create_connection((self.host, self.port), timeout=TIMEOUT) as raw,
+                ssl.create_default_context(cafile=self.cacert).wrap_socket(
+                    raw, server_hostname=self.host
+                ) as tls,
             ):
                 return {
                     "outcome": "accepted",
@@ -159,33 +160,46 @@ class LiveProbe:
         except ssl.SSLCertVerificationError as exc:
             return {"outcome": "cert_error", "reason": exc.verify_message or str(exc)}
         except ssl.SSLError as exc:
-            reason = exc.reason or str(exc)
-            if reason in ("NO_PROTOCOLS_AVAILABLE", "NO_CIPHERS_AVAILABLE"):
-                return {"outcome": "client_cannot", "reason": reason}
-            return {"outcome": "refused", "reason": reason}
+            return {"outcome": "refused", "reason": exc.reason or str(exc)}
         except OSError as exc:
             return {"outcome": "error", "reason": f"{type(exc).__name__}: {exc}"}
 
-    def _context(self, variant: str) -> ssl.SSLContext:
-        if variant == "default":
-            return ssl.create_default_context(cafile=self.cacert)
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+    def _openssl(self, variant: str) -> dict[str, Any]:
+        """Offer an old TLS version or a weak cipher group with ``openssl s_client``.
+
+        Python's own TLS setup stays at its safe defaults; the old offers go
+        through the openssl tool, which can still make them.
+        """
+        binary = shutil.which("openssl")
+        if binary is None:
+            return {"outcome": "client_cannot", "reason": "openssl is not on PATH"}
         if variant in ("tls1.0", "tls1.1"):
-            version = (
-                ssl.TLSVersion.TLSv1 if variant == "tls1.0" else ssl.TLSVersion.TLSv1_1
-            )
-            ctx.set_ciphers("ALL:@SECLEVEL=0")
-            # Python warns that these versions are old: offering them is the point.
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)
-                ctx.minimum_version = version
-                ctx.maximum_version = version
+            offer = ["-tls1" if variant == "tls1.0" else "-tls1_1"]
+            offer += ["-cipher", "ALL:@SECLEVEL=0"]
         else:
-            ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-            ctx.set_ciphers(variant.removeprefix("weak:") + ":@SECLEVEL=0")
-        return ctx
+            offer = ["-tls1_2", "-cipher", variant.removeprefix("weak:") + ":@SECLEVEL=0"]
+        cmd = [
+            binary,
+            "s_client",
+            "-brief",
+            "-connect",
+            f"{self.host}:{self.port}",
+            "-servername",
+            self.host,
+            *offer,
+        ]
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {"outcome": "error", "reason": "openssl got no answer in time"}
+        return parse_s_client(proc.stdout + proc.stderr)
 
     def http(
         self,
@@ -240,9 +254,7 @@ class LiveProbe:
             "misconfig,exposure,debug,default-login",
         ]
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=1800, check=False
-            )
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, check=False)
         except subprocess.TimeoutExpired:
             return {"error": "nuclei ran longer than 30 minutes"}
         findings = []
@@ -252,6 +264,40 @@ class LiveProbe:
             except json.JSONDecodeError:
                 return {"error": "nuclei wrote a line that is not JSON"}
         return {"exit_code": proc.returncode, "findings": findings}
+
+
+def parse_s_client(output: str) -> dict[str, Any]:
+    """Read the outcome of one ``openssl s_client -brief`` run.
+
+    Anything that is not a clear handshake or a clear refusal is an error,
+    so the check fails instead of passing.
+    """
+    text = output.lower()
+    if "connection established" in text:
+        fields = {}
+        for line in output.splitlines():
+            name, _, value = line.partition(":")
+            fields[name.strip().lower()] = value.strip()
+        return {
+            "outcome": "accepted",
+            "version": fields.get("protocol version", "?"),
+            "cipher": fields.get("ciphersuite", "?"),
+        }
+    for reason in ("no protocols available", "no cipher match"):
+        if reason in text:
+            return {"outcome": "client_cannot", "reason": reason}
+    for reason in (
+        "handshake failure",
+        "protocol version",
+        "unsupported protocol",
+        "no shared cipher",
+        "insufficient security",
+        "wrong version number",
+    ):
+        if reason in text:
+            return {"outcome": "refused", "reason": reason}
+    last = output.strip().splitlines()[-1:] or ["no output"]
+    return {"outcome": "error", "reason": last[0][:200]}
 
 
 class ReplayProbe:
@@ -269,9 +315,7 @@ class ReplayProbe:
 
     def tls(self, variant: str) -> dict[str, Any]:
         return dict(
-            self.answers.get("tls", {}).get(
-                variant, {"outcome": "error", "reason": "no answer"}
-            )
+            self.answers.get("tls", {}).get(variant, {"outcome": "error", "reason": "no answer"})
         )
 
     def http(
@@ -284,9 +328,7 @@ class ReplayProbe:
         plain: bool = False,
     ) -> dict[str, Any]:
         del method, path, headers, plain
-        return dict(
-            self.answers.get("http", {}).get(key, {"error": "no recorded answer"})
-        )
+        return dict(self.answers.get("http", {}).get(key, {"error": "no recorded answer"}))
 
     def nuclei(self, url: str) -> dict[str, Any]:
         del url
@@ -320,11 +362,13 @@ class Suite:
         self.probe = probe
         self.url = url.rstrip("/")
         self.host = urllib.parse.urlsplit(url).hostname or ""
+        self.port = urllib.parse.urlsplit(url).port or 443
         self.allowed = EXPECTED_OPEN | frozenset(allow_ports)
         self.tokens = tokens
         self.other_tenant = other_tenant
         self.run_nuclei = run_nuclei
         self.results: list[Result] = []
+        self.admin_ok: set[str] = set()
 
     def add(self, check: str, name: str, ok: bool, detail: str) -> None:
         self.results.append(Result(check, name, "ok" if ok else "fail", detail))
@@ -369,22 +413,31 @@ class Suite:
             if state == "unknown":
                 self.add("ports", str(port), False, "the scan got no clear answer")
             elif state == "open" and port not in self.allowed:
-                self.add(
-                    "ports", str(port), False, "open, but only 80 and 443 should answer"
-                )
+                self.add("ports", str(port), False, "open, but only 80 and 443 should answer")
             elif state == "closed" and port == 443:
-                self.add(
-                    "ports", str(port), False, "closed: the console port must answer"
-                )
+                self.add("ports", str(port), False, "closed: the console port must answer")
             else:
                 self.add("ports", str(port), True, state)
+
+    def _goes_home(self, location: str) -> bool:
+        """True when ``location`` is an https address of the console itself."""
+        try:
+            target = urllib.parse.urlsplit(location)
+            port = target.port or 443
+        except ValueError:
+            return False
+        return (
+            target.scheme == "https"
+            and target.hostname == self.host.lower()
+            and target.username is None
+            and target.password is None
+            and port == self.port
+        )
 
     def http_redirect(self) -> None:
         answer = self.get("http_root", "/", plain=True)
         location = (_header(answer, "location") or [""])[0]
-        ok = answer.get("status") in REDIRECTS and location.startswith(
-            f"https://{self.host}"
-        )
+        ok = answer.get("status") in REDIRECTS and self._goes_home(location)
         self.add(
             "ports",
             "80 redirects to https",
@@ -402,7 +455,8 @@ class Suite:
             "tls",
             "default handshake",
             ok,
-            f"{default.get('outcome')} {default.get('version') or default.get('reason', '')}".strip(),
+            f"{default.get('outcome')} "
+            f"{default.get('version') or default.get('reason', '')}".strip(),
         )
         for variant in (
             "tls1.0",
@@ -427,9 +481,7 @@ class Suite:
                     f"accepted: {answer.get('version')} {answer.get('cipher')}",
                 )
             else:
-                self.add(
-                    "tls", variant, False, f"no clear answer ({answer.get('reason')})"
-                )
+                self.add("tls", variant, False, f"no clear answer ({answer.get('reason')})")
 
     def headers(self) -> None:
         answer = self.get("login_page", "/ui/auth/login")
@@ -476,31 +528,28 @@ class Suite:
             return
         for cookie in cookies:
             name = cookie.split("=", 1)[0].strip()
-            flags = {
-                part.strip().split("=", 1)[0].lower() for part in cookie.split(";")[1:]
-            }
-            missing = [
-                flag for flag in ("secure", "httponly", "samesite") if flag not in flags
-            ]
+            flags = {}
+            for part in cookie.split(";")[1:]:
+                key, _, value = part.strip().partition("=")
+                flags[key.strip().lower()] = value.strip().lower()
+            missing = [flag for flag in ("secure", "httponly") if flag not in flags]
+            if flags.get("samesite") not in ("lax", "strict"):
+                missing.append("SameSite=Lax or Strict")
             self.add(
                 "cookies",
                 name,
                 not missing,
                 "missing " + ", ".join(missing)
                 if missing
-                else "Secure, HttpOnly, SameSite",
+                else f"Secure, HttpOnly, SameSite={flags['samesite']}",
             )
 
     def csrf(self) -> None:
         cross = {"Sec-Fetch-Site": "cross-site", "Origin": f"https://{SPOOF_HOST}"}
-        answer = self.get(
-            "csrf_no_session", CSRF_PROBE_PATH, extra=cross, method="POST"
-        )
+        answer = self.get("csrf_no_session", CSRF_PROBE_PATH, extra=cross, method="POST")
         status = answer.get("status")
         location = (_header(answer, "location") or [""])[0]
-        refused = status in (401, 403) or (
-            status in REDIRECTS and "/ui/auth/login" in location
-        )
+        refused = status in (401, 403) or (status in REDIRECTS and "/ui/auth/login" in location)
         self.add("csrf", "write without a session", refused, _said(answer))
         session = self.tokens.get("session", "")
         if not session:
@@ -529,8 +578,7 @@ class Suite:
                 _said(answer)
                 + (
                     ": it must not be there"
-                    if answer.get("status") in range(200, 500)
-                    and answer.get("status") != 404
+                    if answer.get("status") in range(200, 500) and answer.get("status") != 404
                     else ""
                 ),
             )
@@ -562,16 +610,14 @@ class Suite:
                 "lockdown",
                 "/ready",
                 "features" not in body,
-                "shows features without the token"
-                if "features" in body
-                else "no features block",
+                "shows features without the token" if "features" in body else "no features block",
             )
 
     def forwarded(self) -> None:
         for key, path in (("spoof ui", "/ui/"), ("spoof login", "/ui/auth/login")):
             answer = self.get(key, path, extra=SPOOF_HEADERS)
-            location = urllib.parse.unquote((_header(answer, "location") or [""])[0])
-            if "error" in answer or answer.get("status") not in REDIRECTS:
+            raw = (_header(answer, "location") or [""])[0]
+            if "error" in answer or answer.get("status") not in REDIRECTS or not raw:
                 self.add(
                     "forwarded",
                     path,
@@ -579,7 +625,9 @@ class Suite:
                     f"{_said(answer)}, expected a redirect to check",
                 )
                 continue
-            leaked = SPOOF_HOST in location or location.startswith("http://")
+            # Decode twice: a redirect_uri inside the query is encoded once more.
+            location = urllib.parse.unquote(urllib.parse.unquote(raw)).lower()
+            leaked = SPOOF_HOST in location or "http://" in location
             self.add(
                 "forwarded",
                 path,
@@ -591,9 +639,7 @@ class Suite:
 
     def rbac(self) -> None:
         if not (self.tokens.get("admin") and self.tokens.get("reader")):
-            self.skip(
-                "rbac", "role checks", "LSC_ADMIN_TOKEN and LSC_READER_TOKEN are needed"
-            )
+            self.skip("rbac", "role checks", "LSC_ADMIN_TOKEN and LSC_READER_TOKEN are needed")
             return
         for path in ADMIN_ROUTES:
             control = self.get(f"admin {path}", path, "admin")
@@ -605,6 +651,7 @@ class Suite:
                     f"the tenant admin got {_said(control)}, not 200, so a refusal proves nothing",
                 )
                 continue
+            self.admin_ok.add(path)
             anon = self.get(f"anonymous {path}", path)
             self.add(
                 "rbac",
@@ -613,16 +660,21 @@ class Suite:
                 _said(anon),
             )
             reader = self.get(f"reader {path}", path, "reader")
-            self.add(
-                "rbac", f"{path} as reader", reader.get("status") == 403, _said(reader)
-            )
+            self.add("rbac", f"{path} as reader", reader.get("status") == 403, _said(reader))
         if not self.other_tenant:
             self.skip("rbac", "other tenant", "LSC_OTHER_TENANT is not set")
             return
         path = ADMIN_ROUTES[0]
-        answer = self.get(
-            f"other tenant {path}", path, "admin", {"Meho-Tenant": self.other_tenant}
-        )
+        if path not in self.admin_ok:
+            self.add(
+                "rbac",
+                "admin picks a tenant it is not a member of",
+                False,
+                f"the tenant admin's own call to {path} did not answer 200, "
+                "so a refusal proves nothing",
+            )
+            return
+        answer = self.get(f"other tenant {path}", path, "admin", {"Meho-Tenant": self.other_tenant})
         self.add(
             "rbac",
             "admin picks a tenant it is not a member of",
@@ -671,9 +723,7 @@ def redact(text: str, secrets: Iterable[str]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Probe a running MEHO test install from outside."
-    )
+    parser = argparse.ArgumentParser(description="Probe a running MEHO test install from outside.")
     parser.add_argument("--url", required=True, help="The console address, https://...")
     parser.add_argument(
         "--form", choices=("2", "3"), required=True, help="Install form under test."
@@ -686,9 +736,7 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="One more port that may answer (for example 22 from the admin network).",
     )
-    parser.add_argument(
-        "--nuclei", action="store_true", help="Also run nuclei (must be on PATH)."
-    )
+    parser.add_argument("--nuclei", action="store_true", help="Also run nuclei (must be on PATH).")
     parser.add_argument("--evidence", help="Write the results as JSON to this file.")
     parser.add_argument("--replay", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -703,9 +751,7 @@ def main(argv: list[str] | None = None) -> int:
         "session": os.environ.get("LSC_UI_SESSION", "").strip(),
     }
     if tokens["admin"] and tokens["admin"] == tokens["reader"]:
-        parser.error(
-            "LSC_ADMIN_TOKEN and LSC_READER_TOKEN must be two different logins"
-        )
+        parser.error("LSC_ADMIN_TOKEN and LSC_READER_TOKEN must be two different logins")
 
     if args.replay:
         with open(args.replay, encoding="utf-8") as fh:
@@ -725,10 +771,7 @@ def main(argv: list[str] | None = None) -> int:
     results = suite.run()
     version = suite.get("version", "/version")
 
-    counts = {
-        status: sum(r.status == status for r in results)
-        for status in ("ok", "fail", "skip")
-    }
+    counts = {status: sum(r.status == status for r in results) for status in ("ok", "fail", "skip")}
     secrets = tokens.values()
     for r in results:
         label = {"ok": "[ok]  ", "fail": "[FAIL]", "skip": "[skip]"}[r.status]
@@ -743,9 +786,7 @@ def main(argv: list[str] | None = None) -> int:
             "suite": "live-security-check",
             "url": args.url,
             "form": args.form,
-            "version": version.get("body", "")
-            if version.get("status") == 200
-            else _said(version),
+            "version": version.get("body", "") if version.get("status") == 200 else _said(version),
             "started": started,
             "finished": datetime.now(UTC).isoformat(timespec="seconds"),
             "verdict": verdict,
