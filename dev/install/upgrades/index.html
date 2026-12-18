@@ -5464,6 +5464,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.51.2</strong></td>
+<td>An MCP session id now works only for the login, and the tenant, MEHO gave it to. A request with the <code>Mcp-Session-Id</code> of another login or from another tenant, or with an id MEHO did not give out, gets HTTP 404 and does not run, so no call shows up in the audit replay of another person's session. Session ids given out before the upgrade are refused once: the client gets HTTP 404 on its next call and starts a new session with <code>initialize</code>, as the MCP spec says. A new <code>PARAMS_HASH_KEY</code> (or, without it, a new <code>DATABASE_URL</code>) does the same. The <code>Meho-Session-Id</code> header of the CLI is no longer read on <code>/mcp</code>.</td>
+<td>None. A client that does not start a new session after HTTP 404 needs a restart.</td>
+</tr>
+<tr>
+<td><strong>v0.51.2</strong></td>
 <td>The read scope of a service login is asked for every read, also when a standing grant or a run approval covers the call. A read on a target outside the scope is refused with the error code <code>read_scope_denied</code>, and the standing grant or run approval is not used for it. A read is a call with the HTTP method <code>GET</code> or <code>HEAD</code>, a <code>safe</code> call with no HTTP method, or an operation that declares a read that changes nothing. A level that a person raised does not make a read a change, and neither does the level a multi-step operation gives its step. A change under a standing grant or a run approval keeps the rules of the grant or the run approval. A service login with no read scope gets the same answers as before.</td>
 <td>If a service login with a read scope must read a target under a standing grant or a run approval, add the target to its read scope with <code>meho service-principals read-scope set</code>. No other action.</td>
 </tr>
