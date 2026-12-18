@@ -145,8 +145,11 @@ checked for the floor (see
 call that an agent grant refuses. Then it reads the level in force and
 the column of the caller (see "Safety levels at a glance"). A service
 account with a read scope is still refused on a call that would run at
-once on a target outside the scope (#4992, `_service_read_scope_denial`),
-unless a standing grant or a run approval covers the call.
+once on a target outside the scope (#4992, `_service_read_scope_denial`).
+The scope is asked for every read, also when a standing grant or a run
+approval covers the call: a read outside the scope is refused, and the
+cover is not used (`decide_call._read_scope_refusal`). A change under a
+cover keeps the rules of the cover.
 
 - **`agent`** — the per-(principal, op, target) resolver below runs, and
   only its `deny` counts (`model:agent_grant_refused`). An `allow` grant
