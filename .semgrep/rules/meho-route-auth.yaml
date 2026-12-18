@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-route-without-login
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This route takes no login. None of its parameters is a signed-in
+      caller (Operator, UISessionContext) or a login check (a Depends on
+      require_*, verify_* or a role check), and the decorator has no
+      dependencies=. Add the check the other routes of this area use. A route
+      that must stay public (health, version, sign-in setup) gets a
+      reviewed entry in this rule's list of public handlers.
+    metadata:
+      category: security
+      cwe: "CWE-306: Missing Authentication for Critical Function"
+      references:
+        - docs/codebase/auth.md
+    paths:
+      include:
+        - "/backend/src/**"
+    patterns:
+      # A "def" pattern also matches "async def". The handler has no
+      # parameters, or none of its parameters is the signed-in caller or a
+      # login check. A login check counts only in one of three places: the
+      # type (Operator, also Annotated[Operator, ...]), a Depends(...) or
+      # Security(...) call, or a module-level name such as _require_operator
+      # used as the default or inside Annotated[...]. A plain parameter such
+      # as verify_tls: bool = True or is_admin: bool = False does not count.
+      - pattern-either:
+          - pattern: |
+              @$ROUTER.$VERB(...)
+              def $HANDLER(): ...
+          - patterns:
+              - pattern: |
+                  @$ROUTER.$VERB(...)
+                  def $HANDLER($...PARAMS): ...
+              - metavariable-regex:
+                  metavariable: $...PARAMS
+                  regex: ^(?![\s\S]*(\b(Operator|UISessionContext|OperatorRoleProbe)\b|\b(Depends|Security)\(\s*[\w.]*(?i:require|verify|_right\b|admin|role_probe|run_reader|_jwt)|[=,]\s*_\w*(?i:require|verify|_right|admin)\w*\s*(?:[,)\]]|$)))
+      - metavariable-regex:
+          metavariable: $VERB
+          regex: ^(get|post|put|patch|delete|head|options|api_route|websocket)$
+      - pattern-not: |
+          @$ROUTER.$VERB(..., dependencies=$DEPS, ...)
+          def $HANDLER(...): ...
+      # Reviewed public handlers, by handler name and route path: health
+      # and readiness probes, the version and sign-in setup a client reads
+      # before it signs in, the first-start page, the OAuth resource
+      # metadata, the runner sign-up (it checks a one-time code in the body)
+      # and the signed event webhook (it checks the sender's signature).
+      - pattern-not:
+          patterns:
+            - pattern: |
+                @$ROUTER.$VERB($ROUTE_PATH, ...)
+                def $HANDLER(...): ...
+            - metavariable-regex:
+                metavariable: $HANDLER
+                regex: ^(root|healthz|ready|version|auth_config|first_start|first_start_destination|protected_resource_metadata|enroll_runner|ingest_event)$
+            - metavariable-regex:
+                metavariable: $ROUTE_PATH
+                regex: ^["'](/|/healthz|/ready|/version|/auth-config|/first-start|/first-start/destination|/oauth-protected-resource|/enroll|/ingest/\{source_slug\})["']$

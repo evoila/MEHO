@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-vault-direct-call
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This file talks to Vault directly (hvac.Client or a KV call). A direct
+      call skips the check that the path is inside the caller's tenant
+      folder. Read a target secret with load_basic_credentials or
+      load_vault_secret_data (connectors/_shared/vault_creds.py), which run
+      that check. If a direct call is needed, call enforce_tenant_scope
+      (connectors/vault/tenant_scope.py) on the path first, test it with a
+      second tenant, and add the file to the reviewed list in this rule.
+    metadata:
+      category: security
+      cwe: "CWE-639: Authorization Bypass Through User-Controlled Key"
+    paths:
+      include:
+        - "/backend/src/**"
+      exclude:
+        # Reviewed files. Each one checks the tenant path itself, or builds
+        # the path from the caller's tenant id.
+        - "/backend/src/meho_backplane/auth/vault.py"
+        - "/backend/src/meho_backplane/connectors/_shared/vault_creds.py"
+        - "/backend/src/meho_backplane/connectors/_shared/wrapped_creds.py"
+        - "/backend/src/meho_backplane/connectors/vault/**"
+        - "/backend/src/meho_backplane/connectors/secret/vault_endpoint.py"
+        - "/backend/src/meho_backplane/connectors/freeipa/host_create.py"
+        - "/backend/src/meho_backplane/connectors/pfsense/ops_openvpn_user.py"
+        - "/backend/src/meho_backplane/connectors/rke2/ops_write.py"
+        - "/backend/src/meho_backplane/scheduler/vault_credentials.py"
+    pattern-either:
+      - pattern: hvac.Client(...)
+      - pattern: $CLIENT.secrets.kv.$VERSION.$METHOD

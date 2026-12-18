@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Checks of the optional Kubernetes policy bundle in deploy/k8s-policies/:
+# the image signature policies for Kyverno and the Sigstore Policy
+# Controller, and the runtime alerts for Falco and Tetragon.
+#
+# scripts/ci/check_k8s_policies.sh does the work: kubeconform against the
+# schemas of the pinned versions, `kyverno test` and the Policy
+# Controller's tester against real MEHO images (a release passes, a main
+# build does not), and `falco -V` in Falco's pinned image. The script
+# reads the public registry and the public Sigstore log, and uses docker,
+# so the job runs on a GitHub-hosted runner, also for a fork pull request.
+# It uses no secret.
+#
+# The weekly run catches a change outside this repository that breaks the
+# check, for example a test image that is gone.
+#
+# Advisory (non-required) and path-scoped, like plugin-test.yml: a required
+# check would need the `changes`-job + job-`if:` shape ci.yml uses.
+
+name: k8s-policies
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'deploy/k8s-policies/**'
+      - 'scripts/ci/check_k8s_policies.sh'
+      - 'scripts/ci/crd_strict_schema.py'
+      - 'scripts/ci/fetch_with_retry.sh'
+      - '.github/workflows/k8s-policies.yml'
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-policies-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check the Kubernetes policy bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the policies
+        run: scripts/ci/check_k8s_policies.sh

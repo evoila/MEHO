@@ -178,6 +178,7 @@ WALKS_SOMETHING_ELSE = {
     "tests/test_capture_secret_scan.py": "the saved test captures",
     "tests/test_connectors_vmware_rest_8_0_spec_reconcile.py": "the vmware_rest folder",
     "tests/test_kb_service.py": "a fake rglob in a knowledge folder",
+    "tests/test_k8s_policy_bundle.py": "the Helm chart templates",
     "tests/test_operations_connector_auth_failed.py": "the Go CLI source",
     "tests/test_ci_test_image_build.py": "the test files",
     "tests/test_ci_test_images.py": "the test files",
