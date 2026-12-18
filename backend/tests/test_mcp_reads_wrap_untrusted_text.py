@@ -16,6 +16,8 @@ values a checked target sent back. These tests check:
   limit;
 * for the sensor reads, ``next_offset`` / ``next_cursor`` of a cut page lead
   to every row once, in order, with no row of another tenant;
+* a sensor list page full at ``limit`` while more sensors remain is
+  ``partial`` with ``next_offset``, never ``complete``;
 * one sensor row too large to send on its own is refused with
   ``output_too_large``, never sent as an empty page;
 * an empty answer is ``complete``.
@@ -312,6 +314,69 @@ async def test_sensor_list_cut_page_leads_to_every_sensor_of_the_tenant(
     assert len(seen) == len(set(seen))
     assert set(seen) == own
     assert str(other) not in seen
+
+
+async def _page_through_sensor_list(arguments: dict[str, Any]) -> tuple[list[str], int]:
+    """Follow ``next_offset`` to the end; return the sensor ids seen and the page count."""
+    seen: list[str] = []
+    pages = 0
+    while True:
+        answer = await sensor_tools._list_handler(_operator(), arguments)
+        seen.extend(sensor["id"] for sensor in answer["sensors"])
+        pages += 1
+        if answer["delivery"] == "complete":
+            assert "next_offset" not in answer
+            return seen, pages
+        assert answer["delivery"] == "partial"
+        assert answer["next_offset"] == len(seen)
+        arguments = {**arguments, "offset": answer["next_offset"]}
+        assert pages < 20
+
+
+async def test_sensor_list_page_full_at_limit_says_more_remain(two_tenants: None) -> None:
+    own = {str(await _sensor(_TENANT_A, f"disk-{index}")) for index in range(3)}
+    other = await _sensor(_TENANT_B, "disk-other")
+
+    first = await sensor_tools._list_handler(_operator(), {"limit": 1})
+    seen, pages = await _page_through_sensor_list({"limit": 1})
+
+    assert first["delivery"] == "partial"
+    assert first["next_offset"] == 1
+    assert "omitted_sensors" not in first
+    assert pages == 3
+    assert len(seen) == len(set(seen))
+    assert set(seen) == own
+    assert str(other) not in seen
+
+
+async def test_sensor_list_page_with_exactly_limit_sensors_is_complete(
+    two_tenants: None,
+) -> None:
+    for index in range(3):
+        await _sensor(_TENANT_A, f"disk-{index}")
+
+    answer = await sensor_tools._list_handler(_operator(), {"limit": 3})
+
+    assert len(answer["sensors"]) == 3
+    assert answer["delivery"] == "complete"
+    assert "next_offset" not in answer
+
+
+async def test_sensor_list_cut_page_with_more_sensors_than_limit_reaches_every_sensor(
+    two_tenants: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    own: set[str] = set()
+    for index in range(8):
+        sensor_id = await _sensor(_TENANT_A, f"disk-{index}")
+        await _record(sensor_id, [index], {"note": "z" * 700})
+        own.add(str(sensor_id))
+    _small_limit(monkeypatch)
+
+    seen, pages = await _page_through_sensor_list({"limit": 5})
+
+    assert pages > 2
+    assert len(seen) == len(set(seen))
+    assert set(seen) == own
 
 
 async def test_sensor_list_row_too_large_alone_is_refused(

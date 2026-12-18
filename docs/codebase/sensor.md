@@ -495,7 +495,8 @@ sent back (`last_value` / `last_evidence`; `value` / `evidence` / `reason`)
 in the untrusted-text envelope and carry `data_notice`. Both stay under
 `RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`: a page that does not fit loses
 its last rows, says `delivery: partial`, and gives `next_offset` (list) or
-`next_cursor` (results) to read on. One row too large on its own is refused
+`next_cursor` (results) to read on. A list page full at `limit` while more
+sensors remain is also `partial` with `next_offset`. One row too large on its own is refused
 with `output_too_large`; the CLI and REST still read it. REST and
 the CLI also carry **edit** (`PATCH /api/v1/sensors/{id}`,
 `meho sensor edit <id>`; see **Edit** below). **Pause and resume** are on
