@@ -1123,6 +1123,22 @@ it flattens to one property, and the **path** location wins regardless of
 declaration order so the path template var stays substitutable (a query/header
 twin can't shadow the op into being undispatchable).
 
+#### Header parameters never replace the sign-in headers
+
+An `in: header` parameter whose name is reserved (any case:
+`Authorization`, `Proxy-Authorization`, `Cookie`, `Host`, `Content-Length`,
+`Transfer-Encoding`, and the one-hop connection headers `Connection`,
+`Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade` —
+`connectors/_shared/call_headers.RESERVED_CALL_HEADERS`) gets no property in
+the stored parameter schema, so `additionalProperties: false` refuses a call
+that names it. MEHO sets these headers itself; OpenAPI also says an
+`Authorization` header parameter is ignored. At dispatch,
+`HttpConnector._request_json` / `_post_json` add the call's header parameters
+with `merge_call_headers`, which raises `ValueError` before any request when a
+call header is reserved or has the name of a header `auth_headers` set for this
+request (an `X-API-Key` sign-in, for example). This also covers operations
+stored before the ingest rule. The error names the headers, never their values.
+
 ### `GroupProposal` / `GroupingResult` / `GroupingConfig` (`ingest/llm_groups.py`)
 
 Pydantic `frozen=True` model + two frozen-slotted dataclasses, one
@@ -3868,7 +3884,39 @@ activity:
    a node it sits inside (a recursive alias) is refused at once, since
    such a document never finishes expanding. A document without
    aliases has at most one node per byte, so a real spec never hits
-   this cap.
+   this cap. The same walk also counts the text of every scalar it
+   visits and refuses more than two characters per byte of input
+   (`_MAX_SPEC_TEXT_CHARS_PER_BYTE`): one long anchored text that many
+   aliases repeat is only a few nodes, but each use copies the whole text.
+
+   The 20 MiB cap holds on both sides of decompression. A
+   `_WireCappedSpecStream` counts the raw bytes on the wire before httpx
+   decodes them, also bytes that decode to nothing, and the decoded total
+   is capped as it streams in. An answer that names more than one
+   `Content-Encoding` coding (`gzip, gzip`, or two headers) is refused
+   before its body is read (`_reject_stacked_spec_codings`): httpx decodes
+   all layers of a wire chunk in one step, so two layers would expand one
+   64 KiB chunk far past the cap before the check runs. The connector
+   answers follow the same rule (`connectors/adapters/http.py`).
+
+   The schemas stored for all operations of one spec are capped too
+   (`_StoredSchemaBudget`): at most 100 characters per byte of the spec
+   (`_MAX_STORED_SCHEMA_CHARS_PER_BYTE`) and at most 1 GiB
+   (`_MAX_STORED_SCHEMA_CHARS`). Each operation stores its own copy of
+   every shared schema its `$ref` pointers reach, so many small
+   operations that name one large shared schema store it many times. The
+   largest public spec measured, Stripe's (612 operations, 8.3 MB), stores
+   about 50 times its size; GitHub's stores 0.6 times and Kubernetes
+   `apps/v1` about 13 times. The budget is spent as each operation is
+   built, so the refusal comes at the first operation past the limit.
+   Inside one operation, each parameter is checked as it is added, so
+   many parameters that name one large shared schema are refused before
+   the operation is walked or encoded whole. The text is measured in
+   parts (`_json_chars`: one parameter or one shared schema at a time),
+   so no JSON text longer than one part is built just to measure it.
+
+   An answer whose `Content-Length` is over 20 MiB is refused before its
+   body is read (`_reject_oversize_content_length`).
 
 6. **Oracle-free error messages that name the inline remedy.** Error
    messages never echo the operator-supplied URI, the resolved IP /
