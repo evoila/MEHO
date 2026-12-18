@@ -30,10 +30,12 @@ from sqlalchemy import inspect, select, text
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     EndpointDescriptor,
-    ServicePrincipalGrant,
     TenantOperationSetting,
 )
-from tests._grant_rows import grant_use_rows, seed_grant_row
+from tests._grant_rows import (
+    grant_use_rows,
+    seed_grant_on_the_target,
+)
 from tests._hard_to_undo_helpers import (
     RUNS,
     SERVICE,
@@ -106,13 +108,12 @@ async def _grant(
     expires_at: datetime | None = None,
     revoked_at: datetime | None = None,
 ) -> uuid.UUID:
-    return await seed_grant_row(
-        model=ServicePrincipalGrant,
+    return await seed_grant_on_the_target(
         tenant_id=TENANT,
+        product=connector_id.split("-", 1)[0],
         principal_sub=SERVICE,
         op_id=op_id,
         connector_id=connector_id,
-        target_product=connector_id.split("-", 1)[0],
         expires_at=expires_at,
         revoked_at=revoked_at,
     )

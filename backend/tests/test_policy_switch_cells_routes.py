@@ -42,11 +42,11 @@ from sqlalchemy import select
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, RunApproval, ServicePrincipalGrant, TenantPolicy
+from meho_backplane.db.models import AuditLog, RunApproval, TenantPolicy
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.settings import get_settings
-from tests._grant_rows import seed_grant_row
+from tests._grant_rows import seed_grant_on_each_target
 from tests._hard_to_undo_helpers import (
     TENANT,
     add_connector,
@@ -300,13 +300,13 @@ async def test_each_cell_of_a_click_in_the_web_console(
 
 
 async def _grant(op_id: str) -> None:
-    await seed_grant_row(
-        model=ServicePrincipalGrant,
+    """A standing grant of the service login on each cellbox target, named by id."""
+    await seed_grant_on_each_target(
         tenant_id=TENANT,
+        product="cellbox",
         principal_sub=_SERVICE,
         op_id=op_id,
         connector_id=_CONNECTOR,
-        target_product="cellbox",
     )
 
 

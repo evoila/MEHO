@@ -31,10 +31,13 @@ import pytest
 from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor, ServicePrincipalGrant
+from meho_backplane.db.models import EndpointDescriptor, ServicePrincipalGrant, Target
 from meho_backplane.operations.attribute_rules import facts_of, lowest_level
 from meho_backplane.policy.level import LevelInForce, level_in_force
-from tests._grant_rows import grant_use_rows, seed_grant_row
+from tests._grant_rows import (
+    grant_use_rows,
+    seed_grant_row,
+)
 from tests._hard_to_undo_helpers import (
     RUNS,
     SERVICE,
@@ -159,13 +162,16 @@ async def _stored_row() -> EndpointDescriptor:
 
 
 async def _grant(tenant_id: uuid.UUID) -> uuid.UUID:
+    """A grant row in *tenant_id* that names the caller's target by its id."""
+    async with get_sessionmaker()() as session:
+        target_id = (await session.scalars(select(Target.id).where(Target.name == _TARGET))).one()
     return await seed_grant_row(
         model=ServicePrincipalGrant,
         tenant_id=tenant_id,
         principal_sub=SERVICE,
         op_id=_OP,
         connector_id=_CONNECTOR,
-        target_product="undo",
+        target_id=target_id,
     )
 
 

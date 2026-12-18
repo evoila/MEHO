@@ -28,7 +28,7 @@ import pytest
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ServicePrincipalGrant, Target
+from meho_backplane.db.models import Target
 from meho_backplane.op_classes import _ROOT_SHELL, declare_root_shell
 from meho_backplane.operations import dispatch
 from meho_backplane.operations import op_policy as op_policy_module
@@ -43,7 +43,10 @@ from tests._fixed_rules_helpers import (
     call_rows,
     register,
 )
-from tests._grant_rows import grant_use_rows, seed_grant_row
+from tests._grant_rows import (
+    grant_use_rows,
+    seed_grant_on_the_target,
+)
 from tests._hard_to_undo_helpers import (
     SERVICE,
     TENANT,
@@ -85,13 +88,12 @@ async def _service(client: tuple[httpx.AsyncClient, Any], op_id: str, **kw: Any)
 
 
 async def _grant(op_id: str) -> Any:
-    return await seed_grant_row(
-        model=ServicePrincipalGrant,
+    return await seed_grant_on_the_target(
         tenant_id=TENANT,
+        product=PRODUCT["product"],
         principal_sub=SERVICE,
         op_id=op_id,
         connector_id=CONNECTOR,
-        target_product=PRODUCT["product"],
     )
 
 
