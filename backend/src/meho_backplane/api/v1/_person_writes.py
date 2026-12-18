@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from fastapi import Depends, Request
+from fastapi import Depends
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import ensure_human_principal, require_role
@@ -67,11 +67,8 @@ def require_admin_person(remediation: str) -> Any:
     prefix of the 403 a machine login gets.
     """
 
-    def _require_admin_person(
-        request: Request,
-        operator: Operator = _verified_operator,
-    ) -> Operator:
+    def _require_admin_person(operator: Operator = _verified_operator) -> Operator:
         ensure_human_principal(operator, remediation=remediation)
-        return _admin_role_check(operator, request)
+        return _admin_role_check(operator)
 
     return Depends(_require_admin_person)

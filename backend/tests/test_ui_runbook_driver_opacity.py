@@ -1208,7 +1208,9 @@ def test_route_ordering_start_before_run_id_before_slug() -> None:
         and "POST" in (getattr(route, "methods", None) or set())
     )
     dep_calls = [dep.call for dep in reassign_route.dependant.dependencies]
-    assert require_ui_admin_person in dep_calls, "reassign route must Depend on require_ui_admin_person"
+    assert require_ui_admin_person in dep_calls, (
+        "reassign route must Depend on require_ui_admin_person"
+    )
 
 
 def test_driver_page_reload_shows_failed_step_banner() -> None:
