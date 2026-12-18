@@ -687,7 +687,7 @@ async def test_vcf_session_login_rejects_oversize_answer(
                 _client,
                 "/api/v2/sessions",
                 username="admin",
-                password="made-up-secret-b088",
+                password="made-up-secret-login",
                 target_name="vrli-a",
                 token_extractor=_header_token,
             )
@@ -710,11 +710,11 @@ async def test_vcf_session_login_rejects_compression_bomb(
                 _client,
                 "/api/v2/sessions",
                 username="admin",
-                password="made-up-secret-b088",
+                password="made-up-secret-login",
                 target_name="vrli-a",
                 token_extractor=_header_token,
             )
-    assert "made-up-secret-b088" not in str(exc_info.value)
+    assert "made-up-secret-login" not in str(exc_info.value)
 
 
 @pytest.mark.asyncio
@@ -732,7 +732,7 @@ async def test_vcf_session_login_rejects_stacked_content_codings(
                 _client,
                 "/api/v2/sessions",
                 username="admin",
-                password="made-up-secret-b088",
+                password="made-up-secret-login",
                 target_name="vrli-a",
                 token_extractor=_header_token,
             )
@@ -753,7 +753,7 @@ async def test_vcf_session_login_reads_a_gzip_token_body(_client: httpx.AsyncCli
             _client,
             "/api/v2/sessions",
             username="admin",
-            password="made-up-secret-b088",
+            password="made-up-secret-login",
             target_name="vrli-a",
             token_extractor=lambda r: r.json().get("sessionId"),
         )
