@@ -85,6 +85,7 @@ from jsonschema.validators import validator_for as _validator_for
 from openapi_spec_validator.schemas import schema_v30 as _oas30_schema
 from openapi_spec_validator.schemas import schema_v31 as _oas31_schema
 
+from meho_backplane.connectors._shared.call_headers import RESERVED_CALL_HEADERS
 from meho_backplane.connectors._shared.pinned_transport import build_pinned_sync_transport
 from meho_backplane.delete_names import (
     destructive_action_name_in_path,
@@ -408,6 +409,25 @@ _MAX_SPEC_BYTES = 20 * 1024 * 1024  # 20 MiB
 #: (:func:`_load_yaml_spec`).
 _MAX_SPEC_NODES_PER_BYTE = 2
 
+#: Cap on the expanded text of a YAML spec, in characters per byte of
+#: input. The node cap above does not see one long text that an anchor
+#: names and many aliases repeat: that is a few nodes, but every walk
+#: and every stored row copies the whole text again. Without aliases the
+#: text of a document is never longer than the file.
+_MAX_SPEC_TEXT_CHARS_PER_BYTE = 2
+
+#: Cap on the stored schema text of all operations of one spec, per byte
+#: of the spec. Each operation stores its own copy of every shared schema
+#: (``components.schemas``) its ``$ref`` pointers reach, so many small operations
+#: that each name one large shared schema store it many times. The
+#: largest public spec measured (Stripe, 612 operations) stores about 50
+#: times its own size.
+_MAX_STORED_SCHEMA_CHARS_PER_BYTE = 100
+
+#: Upper limit on the stored schema text of all operations of one spec,
+#: whatever its size: 1 GiB, about 2.5 times what the Stripe spec stores.
+_MAX_STORED_SCHEMA_CHARS = 1024 * 1024 * 1024
+
 
 # Content-Type prefixes the upstream-fetch path accepts as spec-shaped.
 # OpenAPI specs are served as ``application/json`` (the modern default),
@@ -595,7 +615,9 @@ def _project_spec_bytes_to_protos(
             (Python's ``RecursionError`` in the decoder or a later step).
     """
     try:
-        return _project_decoded_spec(_decode_spec(spec_bytes), spec_source=spec_source)
+        return _project_decoded_spec(
+            _decode_spec(spec_bytes), spec_source=spec_source, spec_size=len(spec_bytes)
+        )
     except RecursionError as exc:
         raise InvalidSpecError("OpenAPI document is nested too deep to read") from exc
 
@@ -604,8 +626,14 @@ def _project_decoded_spec(
     spec: dict[str, Any],
     *,
     spec_source: str | None,
+    spec_size: int,
 ) -> list[EndpointDescriptorProto]:
-    """Validate + project a decoded spec into descriptor protos."""
+    """Validate + project a decoded spec into descriptor protos.
+
+    *spec_size* is the size of the spec file in bytes; it sets how much
+    schema text the operations may store together
+    (:class:`_StoredSchemaBudget`).
+    """
     _validate_openapi_version(spec)
     _validate_openapi_structure(spec)
 
@@ -636,8 +664,35 @@ def _project_decoded_spec(
                 components.get("requestBodies") or {}, "components.requestBodies"
             ),
             spec_source=spec_source,
+            budget=_StoredSchemaBudget(
+                limit=min(spec_size * _MAX_STORED_SCHEMA_CHARS_PER_BYTE, _MAX_STORED_SCHEMA_CHARS)
+            ),
         )
     )
+
+
+@dataclass
+class _StoredSchemaBudget:
+    """How much schema text the operations of one spec may store together.
+
+    Each operation stores its parameter and answer schemas with a copy of
+    every shared schema their ``$ref`` pointers reach. The budget is spent as
+    each operation is built, so a spec over it is refused at the first
+    operation past the limit, before the rest are built.
+    """
+
+    limit: int
+    used: int = 0
+
+    def spend(self, *, op_id: str, chars: int) -> None:
+        """Count *chars* of stored schema text; refuse the spec past the limit."""
+        self.used += chars
+        if self.used > self.limit:
+            raise InvalidSpecError(
+                f"{op_id}: the operations of this spec store more than {self.limit} "
+                "characters of schema text (too many $ref copies of shared schemas "
+                "for its size)"
+            )
 
 
 def read_spec_info_version(spec_path_or_uri: str, *, content: str | None = None) -> str | None:
@@ -975,8 +1030,13 @@ def _download_spec_bytes(spec_path_or_uri: str) -> bytes:
                     upstream_url=existing_stored_form(spec_path_or_uri),
                     content_type=response.headers.get("content-type"),
                 )
-                # Cap the body size as it streams in, so a redirect to a
-                # large internal endpoint can't exhaust pod memory.
+                _reject_stacked_spec_codings(response)
+                # Count the bytes on the wire before httpx decodes them, and
+                # cap the decoded size as it streams in, so neither a large
+                # body nor a small compressed one can exhaust pod memory.
+                if not isinstance(response.stream, httpx.SyncByteStream):
+                    raise RuntimeError("a sync client returned an async response stream")
+                response.stream = _WireCappedSpecStream(response.stream)
                 chunks: list[bytes] = []
                 total = 0
                 for chunk in response.iter_bytes(chunk_size=65536):
@@ -989,6 +1049,57 @@ def _download_spec_bytes(spec_path_or_uri: str) -> bytes:
                     chunks.append(chunk)
                 return b"".join(chunks)
         raise InvalidSpecError(f"spec URI followed more than {_MAX_REDIRECTS} redirects")
+
+
+#: A content coding name MEHO shows from the other server's header.
+_SAFE_CODING = re.compile(r"[a-z0-9.+-]{1,32}")
+
+
+def _reject_stacked_spec_codings(response: httpx.Response) -> None:
+    """Refuse a spec answer that names more than one ``Content-Encoding``.
+
+    httpx decodes every layer of one wire chunk in a single step, before
+    the size cap can run. One gzip layer expands a 64 KiB chunk to about
+    64 MiB at most; two layers multiply that again. So MEHO accepts at
+    most one coding, the same rule the connector answers follow.
+    """
+    codings = [
+        coding
+        for value in response.headers.get_list("content-encoding", split_commas=True)
+        if (coding := value.strip().lower()) not in ("", "identity")
+    ]
+    if len(codings) > 1:
+        # Only a short plain coding name of the other server's header is shown.
+        shown = ", ".join(c if _SAFE_CODING.fullmatch(c) else "unknown" for c in codings[:5])
+        raise InvalidSpecError(
+            f"spec response names {len(codings)} content codings ({shown}); "
+            "MEHO accepts at most one"
+        )
+
+
+class _WireCappedSpecStream(httpx.SyncByteStream):
+    """Count the raw wire bytes of a spec answer and stop past the size cap.
+
+    It sits under :meth:`~httpx.Response.iter_bytes`, so each raw chunk is
+    counted before httpx decodes it, also a chunk that decodes to nothing.
+    """
+
+    def __init__(self, inner: httpx.SyncByteStream) -> None:
+        self._inner = inner
+
+    def __iter__(self) -> Iterator[bytes]:
+        total = 0
+        for chunk in self._inner:
+            total += len(chunk)
+            if total > _MAX_SPEC_BYTES:
+                raise InvalidSpecError(
+                    f"spec response exceeds the {_MAX_SPEC_BYTES // (1024 * 1024)} MiB"
+                    " size limit on bytes on the wire"
+                )
+            yield chunk
+
+    def close(self) -> None:
+        self._inner.close()
 
 
 #: A media type MEHO shows from the other server's ``Content-Type``.
@@ -1077,10 +1188,19 @@ def _load_yaml_spec(content: bytes) -> Any:
         node = loader.get_single_node()
         if node is None:
             return None
-        _assert_expanded_size(node, max_nodes=len(content) * _MAX_SPEC_NODES_PER_BYTE)
+        _assert_expanded_size(
+            node,
+            max_nodes=len(content) * _MAX_SPEC_NODES_PER_BYTE,
+            max_text_chars=len(content) * _MAX_SPEC_TEXT_CHARS_PER_BYTE,
+        )
         return loader.construct_document(node)
     finally:
         loader.dispose()
+
+
+def _scalar_chars(node: yaml.Node) -> int:
+    """Return the length of a scalar node's text, or 0 for any other node."""
+    return len(node.value) if isinstance(node, yaml.ScalarNode) else 0
 
 
 def _child_nodes(node: yaml.Node) -> Iterator[yaml.Node]:
@@ -1093,8 +1213,11 @@ def _child_nodes(node: yaml.Node) -> Iterator[yaml.Node]:
         yield from node.value
 
 
-def _assert_expanded_size(root: yaml.Node, *, max_nodes: int) -> None:
-    """Refuse a composed YAML graph with more than *max_nodes* nodes once expanded.
+def _assert_expanded_size(root: yaml.Node, *, max_nodes: int, max_text_chars: int) -> None:
+    """Refuse a composed YAML graph that is too large once expanded.
+
+    Too large means more than *max_nodes* nodes, or more than
+    *max_text_chars* characters of text in all its scalars together.
 
     Walks the graph the way the ingest pipeline will walk the result:
     every alias is visited again at each place it is used, and every
@@ -1108,10 +1231,11 @@ def _assert_expanded_size(root: yaml.Node, *, max_nodes: int) -> None:
     document never finishes expanding, so no cap would let it through.
 
     Raises:
-        InvalidSpecError: The expanded document is over the cap, or an
+        InvalidSpecError: The expanded document is over a cap, or an
             alias refers to a node that contains it.
     """
     count = 1
+    text_chars = _scalar_chars(root)
     on_path: set[int] = {id(root)}
     path: list[tuple[yaml.Node, Iterator[yaml.Node]]] = [(root, _child_nodes(root))]
     while path:
@@ -1127,6 +1251,12 @@ def _assert_expanded_size(root: yaml.Node, *, max_nodes: int) -> None:
         if count > max_nodes:
             raise InvalidSpecError(
                 f"spec expands to more than {max_nodes} nodes (too many YAML aliases for its size)"
+            )
+        text_chars += _scalar_chars(child)
+        if text_chars > max_text_chars:
+            raise InvalidSpecError(
+                f"spec expands to more than {max_text_chars} characters of text "
+                "(too many YAML aliases for its size)"
             )
         on_path.add(id(child))
         path.append((child, _child_nodes(child)))
@@ -1231,6 +1361,7 @@ def _iter_operations(
     component_responses: dict[str, Any],
     component_request_bodies: dict[str, Any],
     spec_source: str | None,
+    budget: _StoredSchemaBudget,
 ) -> Iterable[EndpointDescriptorProto]:
     """Yield one :class:`EndpointDescriptorProto` per (method, path).
 
@@ -1267,11 +1398,15 @@ def _iter_operations(
                 component_responses=component_responses,
                 component_request_bodies=component_request_bodies,
                 spec_source=spec_source,
+                budget=budget,
             )
 
 
-def _assert_json_serializable(*, op_id: str, field: str, schema: object) -> None:
+def _assert_json_serializable(*, op_id: str, field: str, schema: object) -> int:
     """Fail closed at parse time when a proto schema can't be JSON-encoded.
+
+    Returns the length of the JSON text, so the caller can count it
+    against the spec's :class:`_StoredSchemaBudget`.
 
     ``parameter_schema`` / ``response_schema`` are persisted verbatim
     into the JSON(B) descriptor columns, so a value stdlib ``json.dumps``
@@ -1285,7 +1420,7 @@ def _assert_json_serializable(*, op_id: str, field: str, schema: object) -> None
     leg and a false green on the other.
     """
     try:
-        json.dumps(schema)
+        return len(json.dumps(schema))
     except (TypeError, ValueError) as exc:
         raise InvalidSchemaError(
             f"{op_id}: {field} carries a value that is not JSON-serializable "
@@ -1339,6 +1474,7 @@ def _build_proto(
     component_responses: dict[str, Any],
     component_request_bodies: dict[str, Any],
     spec_source: str | None,
+    budget: _StoredSchemaBudget,
 ) -> EndpointDescriptorProto:
     """Assemble a single :class:`EndpointDescriptorProto`."""
     op_params = operation.get("parameters") or []
@@ -1381,10 +1517,15 @@ def _build_proto(
         tags.append(spec_source)
 
     op_id = f"{method}:{path}"
-    _assert_json_serializable(op_id=op_id, field="parameter_schema", schema=parameter_schema)
+    stored_chars = _assert_json_serializable(
+        op_id=op_id, field="parameter_schema", schema=parameter_schema
+    )
     if response_schema is not None:
         _bundle_response_components(response_schema, component_schemas)
-        _assert_json_serializable(op_id=op_id, field="response_schema", schema=response_schema)
+        stored_chars += _assert_json_serializable(
+            op_id=op_id, field="response_schema", schema=response_schema
+        )
+    budget.spend(op_id=op_id, chars=stored_chars)
     _assert_parameter_schema_standalone(op_id=op_id, parameter_schema=parameter_schema)
 
     operation_id = _optional_string(operation.get("operationId"))
@@ -1658,9 +1799,20 @@ def _populate_param_properties(
     satisfiable -- a query/header twin can't shadow it into an undispatchable
     op. The guard is scoped to path-vs-path so it never rejects this legal
     shape.
+
+    A **header** parameter with a reserved name
+    (:data:`~meho_backplane.connectors._shared.call_headers.RESERVED_CALL_HEADERS`:
+    ``Authorization``, ``Cookie``, ``Host`` ...) gets no property, so a call
+    that names it is refused as an undeclared parameter. MEHO sets these
+    headers itself.
     """
     path_bare_names: set[str] = set()
     for (name, location), param in merged.items():
+        if location == "header" and name.strip().lower() in RESERVED_CALL_HEADERS:
+            # MEHO sets this header itself (sign-in, cookie, target address,
+            # body framing); a caller value would replace it. OpenAPI also
+            # says an ``Authorization`` header parameter is ignored.
+            continue
         prop_schema = _build_param_property(param, component_schemas)
         prop_schema["x-meho-param-loc"] = location
         prop_name = name

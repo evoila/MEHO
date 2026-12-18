@@ -2765,3 +2765,249 @@ def test_yaml_spec_keeps_the_timestamp_scalar_as_text_after_the_two_step_parse()
     """Composing and constructing in two steps keeps the loader's date handling."""
     parsed = _decode_spec(b"openapi: 3.0.0\nexample: 2024-01-15\n")
     assert parsed["example"] == "2024-01-15"
+
+
+# ---------------------------------------------------------------------------
+# Fetch: one content coding at most, and a cap on the bytes on the wire
+# ---------------------------------------------------------------------------
+
+
+class _ChunkStream(httpx.SyncByteStream):
+    """A response body sent in fixed chunks, counting how many were read."""
+
+    def __init__(self, data: bytes, size: int) -> None:
+        self.chunks = [data[i : i + size] for i in range(0, len(data), size)]
+        self.sent = 0
+
+    def __iter__(self) -> Generator[bytes]:
+        for chunk in self.chunks:
+            self.sent += 1
+            yield chunk
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param([("content-encoding", "gzip, gzip")], id="one-header"),
+        pytest.param(
+            [("content-encoding", "gzip"), ("content-encoding", "gzip")], id="two-headers"
+        ),
+        pytest.param([("content-encoding", "deflate, GZIP")], id="mixed-case"),
+    ],
+)
+def test_spec_response_with_stacked_content_codings_is_refused(
+    headers: list[tuple[str, str]],
+) -> None:
+    """Two codings would let one wire chunk expand twice before the size cap runs."""
+    body = gzip.compress(gzip.compress(PETSTORE_31_YAML.read_bytes()))
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{_FIXTURE_HOST}/stacked.yaml").mock(
+            return_value=httpx.Response(
+                200,
+                stream=_ChunkStream(body, 65536),
+                headers=[("content-type", "application/yaml"), *headers],
+            )
+        )
+        with pytest.raises(InvalidSpecError, match=r"2 content codings.*at most one"):
+            parse_openapi(f"{_FIXTURE_HOST}/stacked.yaml")
+
+
+def test_spec_response_shows_only_plain_coding_names() -> None:
+    """An odd coding name from the other server is shown as ``unknown``."""
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{_FIXTURE_HOST}/odd.yaml").mock(
+            return_value=httpx.Response(
+                200,
+                stream=_ChunkStream(b"x", 1),
+                headers={"content-type": "application/yaml", "content-encoding": "gzip, <b>x</b>"},
+            )
+        )
+        with pytest.raises(InvalidSpecError) as excinfo:
+            parse_openapi(f"{_FIXTURE_HOST}/odd.yaml")
+    assert "(gzip, unknown)" in str(excinfo.value)
+    assert "<b>" not in str(excinfo.value)
+
+
+def test_spec_response_with_identity_and_one_coding_still_parses() -> None:
+    """``identity`` is no coding, so ``identity, gzip`` is one coding and parses."""
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{_FIXTURE_HOST}/one.yaml").mock(
+            return_value=httpx.Response(
+                200,
+                content=gzip.compress(PETSTORE_31_YAML.read_bytes()),
+                headers={"content-type": "application/yaml", "content-encoding": "identity, gzip"},
+            )
+        )
+        rows = parse_openapi(f"{_FIXTURE_HOST}/one.yaml")
+    assert {r.op_id for r in rows} == {"GET:/vets", "POST:/vets"}
+
+
+def test_spec_response_wire_bytes_that_decode_to_nothing_still_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Padding after the end of a gzip stream decodes to nothing but is counted.
+
+    The decoded body stays tiny, so only the cap on bytes on the wire can
+    stop the read, and it stops it before the rest of the padding is read.
+    """
+    monkeypatch.setattr("meho_backplane.operations.ingest.openapi._MAX_SPEC_BYTES", 1024)
+    stream = _ChunkStream(gzip.compress(b"openapi: 3.0.0\n") + b"\0" * 8000, 256)
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{_FIXTURE_HOST}/padded.yaml").mock(
+            return_value=httpx.Response(
+                200,
+                stream=stream,
+                headers={"content-type": "application/yaml", "content-encoding": "gzip"},
+            )
+        )
+        with pytest.raises(InvalidSpecError, match="size limit on bytes on the wire"):
+            parse_openapi(f"{_FIXTURE_HOST}/padded.yaml")
+    assert stream.sent == 1024 // 256 + 1
+    assert stream.sent < len(stream.chunks)
+
+
+def test_spec_response_compression_bomb_is_refused_on_decoded_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A small gzip body that expands past the cap is refused, not buffered whole."""
+    monkeypatch.setattr("meho_backplane.operations.ingest.openapi._MAX_SPEC_BYTES", 64 * 1024)
+    body = gzip.compress(b"a" * (4 * 1024 * 1024))
+    assert len(body) < 64 * 1024
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{_FIXTURE_HOST}/bomb.yaml").mock(
+            return_value=httpx.Response(
+                200,
+                stream=_ChunkStream(body, 65536),
+                headers={"content-type": "application/yaml", "content-encoding": "gzip"},
+            )
+        )
+        with pytest.raises(InvalidSpecError, match="size limit"):
+            parse_openapi(f"{_FIXTURE_HOST}/bomb.yaml")
+
+
+# ---------------------------------------------------------------------------
+# YAML: a cap on the text that aliases repeat
+# ---------------------------------------------------------------------------
+
+
+def test_yaml_spec_with_one_long_text_repeated_by_aliases_is_refused() -> None:
+    """One anchored long text, repeated by a few aliases, passes the node cap.
+
+    It has few nodes, but each alias copies the whole text again, so the
+    cap on text characters refuses it.
+    """
+    content = (
+        b"openapi: 3.0.0\na: &a '" + b"x" * 4000 + b"'\nb: [" + b", ".join([b"*a"] * 20) + b"]\n"
+    )
+    with pytest.raises(InvalidSpecError, match="characters of text"):
+        _decode_spec(content)
+
+
+def test_yaml_spec_with_a_long_text_used_twice_still_loads() -> None:
+    """One extra use of a long anchored text stays inside the cap."""
+    parsed = _decode_spec(b"openapi: 3.0.0\na: &a '" + b"x" * 4000 + b"'\nb: *a\n")
+    assert parsed["b"] == "x" * 4000
+
+
+def test_yaml_spec_with_empty_texts_passes_the_text_cap() -> None:
+    """Empty scalars add no text, so a short file of them still loads."""
+    assert _decode_spec(b"openapi: ''\na: ''\nx: &x ''\ny: *x\n") == {
+        "openapi": "",
+        "a": "",
+        "x": "",
+        "y": "",
+    }
+
+
+@pytest.mark.parametrize("content", [b"''", b"[]"])
+def test_yaml_spec_that_is_one_empty_scalar_or_list_is_refused(content: bytes) -> None:
+    """A document that is no mapping is still refused after the caps pass."""
+    with pytest.raises(InvalidSpecError, match="must parse to a mapping"):
+        _decode_spec(content)
+
+
+# ---------------------------------------------------------------------------
+# $ref: a cap on the schema text all operations store together
+# ---------------------------------------------------------------------------
+
+
+def _shared_schema_spec(*, op_count: int, text_size: int) -> str:
+    """A spec whose *op_count* small operations all name one large shared schema."""
+    lines = [_SPEC_HEAD.rstrip("\n"), "paths:"]
+    for i in range(op_count):
+        lines += [
+            f"  /items/{i}:",
+            "    post:",
+            "      requestBody:",
+            "        content:",
+            "          application/json:",
+            "            schema:",
+            "              properties: {big: {$ref: '#/components/schemas/Big'}}",
+            "      responses: {'200': {description: ok}}",
+        ]
+    lines += [
+        "components:",
+        "  schemas:",
+        "    Big:",
+        "      type: object",
+        f"      description: '{'d' * text_size}'",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def test_spec_whose_operations_copy_one_large_shared_schema_too_often_is_refused() -> None:
+    """Each operation stores its own copy of the shared schema; too many copies are refused."""
+    content = _shared_schema_spec(op_count=400, text_size=100_000)
+    with pytest.raises(InvalidSpecError, match=r"characters of schema text .*\$ref copies"):
+        parse_openapi("ref-copies.yaml", content=content)
+
+
+def test_spec_with_a_few_copies_of_a_large_shared_schema_still_parses() -> None:
+    """The same shape with a few operations stays far below the cap."""
+    rows = parse_openapi(
+        "ref-copies.yaml", content=_shared_schema_spec(op_count=5, text_size=20_000)
+    )
+    assert len(rows) == 5
+    assert all("Big" in r.parameter_schema["components"]["schemas"] for r in rows)
+
+
+def test_stored_schema_text_has_an_upper_limit_whatever_the_spec_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The absolute limit holds even when the size of the spec allows more."""
+    monkeypatch.setattr("meho_backplane.operations.ingest.openapi._MAX_STORED_SCHEMA_CHARS", 100)
+    with pytest.raises(InvalidSpecError, match="more than 100 characters of schema text"):
+        parse_openapi("petstore.yaml", content=PETSTORE_30.read_text())
+
+
+# ---------------------------------------------------------------------------
+# Header parameters with a reserved name get no property
+# ---------------------------------------------------------------------------
+
+
+def test_reserved_header_parameters_are_left_out_of_the_stored_schema() -> None:
+    """``Authorization``, ``Cookie``, ``Host`` header params get no property.
+
+    MEHO sets these headers itself. An ordinary header parameter and a
+    query parameter that shares a reserved name stay.
+    """
+    content = _SPEC_HEAD + (
+        "paths:\n"
+        "  /items:\n"
+        "    get:\n"
+        "      parameters:\n"
+        "        - {name: Authorization, in: header, required: true, schema: {type: string}}\n"
+        "        - {name: cookie, in: header, schema: {type: string}}\n"
+        "        - {name: HOST, in: header, schema: {type: string}}\n"
+        "        - {name: Content-Length, in: header, schema: {type: integer}}\n"
+        "        - {name: X-Request-Id, in: header, schema: {type: string}}\n"
+        "        - {name: host, in: query, schema: {type: string}}\n"
+        "      responses: {'200': {description: ok}}\n"
+    )
+    [row] = parse_openapi("headers.yaml", content=content)
+    props = row.parameter_schema["properties"]
+    assert set(props) == {"X-Request-Id", "host"}
+    assert props["X-Request-Id"]["x-meho-param-loc"] == "header"
+    assert props["host"]["x-meho-param-loc"] == "query"
+    assert "required" not in row.parameter_schema
+    assert row.parameter_schema["additionalProperties"] is False
