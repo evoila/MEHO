@@ -256,12 +256,12 @@ def test_go_npm_and_base_image_plans() -> None:
     go = _report(
         _vuln(pkg="golang.org/x/net", installed="0.30.0", fixed="0.33.0"),
         _vuln(vid="CVE-2026-0003", pkg="stdlib", installed="1.24.1", fixed="1.24.4"),
-        target="cli/go.mod",
+        target="tools/go.mod",
         kind="gomod",
     )
     [g] = patch.plan(go)
-    assert "(cd cli && go get golang.org/x/net@v0.33.0 && go mod tidy)" in g["commands"]
-    assert any("raise the go line of cli/go.mod to 1.24.4" in c for c in g["commands"])
+    assert "(cd tools && go get golang.org/x/net@v0.33.0 && go mod tidy)" in g["commands"]
+    assert any("raise the go line of tools/go.mod to 1.24.4" in c for c in g["commands"])
     npm = _report(_vuln(pkg="undici", installed="6.0.0", fixed="6.21.1"),
                   target="clients/web/package-lock.json", kind="npm")  # fmt: skip
     [n] = patch.plan(npm)
