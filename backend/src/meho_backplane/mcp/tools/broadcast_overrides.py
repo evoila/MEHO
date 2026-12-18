@@ -13,7 +13,9 @@ onto the MCP transport:
   T4's :class:`BroadcastOverrideCreate` Pydantic model.
 * ``meho_broadcast_overrides_remove`` — delete a rule by id.
 
-All three are ``tenant_admin``-required. RBAC enforcement happens at
+All three are ``tenant_admin``-required; ``set`` and ``remove`` are also
+for people only (a ``caller_check`` refuses agent, service and runner
+logins). RBAC enforcement happens at
 two layers: the registry filter (``required_role=TENANT_ADMIN``
 hides the tool from ``tools/list`` for non-admins) and the
 dispatcher's call-time re-check (``handle_tools_call`` raises
@@ -83,6 +85,7 @@ from meho_backplane.api.v1.broadcast_overrides import (
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.input_refusal import refusal_text
+from meho_backplane.mcp.human_only import person_only_check
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError
 
@@ -99,6 +102,14 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
     response-model change in T4 propagates here automatically).
     """
     return BroadcastOverrideRead.model_validate(row).model_dump(mode="json")
+
+
+#: Where a person sets or removes a rule; the end of the 403 text a machine
+#: login gets from ``set`` and ``remove``.
+_OVERRIDE_WRITE_HUMAN_PATH = (
+    "A person sets or removes a rule in the operator console or with the "
+    "meho CLI (`meho broadcast overrides set` or `remove`)."
+)
 
 
 def _http_to_mcp(exc: HTTPException) -> McpInvalidParamsError:
@@ -276,6 +287,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=person_only_check("meho_broadcast_overrides_set", _OVERRIDE_WRITE_HUMAN_PATH),
     ),
     handler=_set_handler,
 )
@@ -338,6 +350,9 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=person_only_check(
+            "meho_broadcast_overrides_remove", _OVERRIDE_WRITE_HUMAN_PATH
+        ),
     ),
     handler=_remove_handler,
 )

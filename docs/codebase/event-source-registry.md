@@ -73,6 +73,10 @@ soft-deleted tombstone frees the `name`/`slug` for re-use (the `targets`
 
 ## Control flow
 
+- **Who may write** — create, update and delete need `tenant_admin` and a
+  person, since they set the webhook secret. A service login with
+  `tenant_admin` gets 403 `human_principal_required` before any
+  lookup, body check or Vault write.
 - **Create** (`POST /api/v1/event-sources`, tenant_admin) — build the
   row (`tenant_id` and `created_by_sub` from the JWT, never the body);
   `flush()` so a duplicate `name`/`slug` 409s *before* any Vault write;
