@@ -48,6 +48,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from meho_backplane.agent.invocation import (
     AgentDisabledError,
     AgentNotFoundError,
+    AgentRevokedError,
     AgentRunNotFoundError,
     AgentRunOutcome,
     BudgetExceededError,
@@ -634,6 +635,31 @@ def test_run_post_disabled_agent_renders_409_inline() -> None:
     body = response.text
     assert 'data-role="run-error"' in body
     assert "disabled" in body.lower()
+
+
+def test_run_post_revoked_agent_login_says_the_login_is_revoked() -> None:
+    """An agent whose login is revoked gets a 409 that names the revoked
+    login, not the "enable it" hint of a disabled agent."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_agent(tenant_id=_TENANT_A, name="a1")
+    reset_agent_invoker_for_testing(_FakeInvoker(ensure_error=AgentRevokedError("a1")))
+    keypair, jwks = _make_keypair_and_jwks()
+    token = _operator_token(keypair)
+    session_id = _seed_session_sync(tenant_id=_TENANT_A, access_token=token, operator_sub=_OP_A)
+    client, mock, csrf = _authenticated_client(session_id=session_id, jwks=jwks, with_csrf=True)
+    try:
+        response = client.post(
+            "/ui/agents/a1/run",
+            data={"input": "run anyway"},
+            headers=_csrf_headers(csrf),
+        )
+    finally:
+        mock.stop()
+    assert response.status_code == 409, response.text
+    body = response.text
+    assert 'data-role="run-error"' in body
+    assert "agent login is revoked" in body
+    assert "Enable it from the agent detail page" not in body
 
 
 def test_run_post_budget_exceeded_renders_429_inline() -> None:

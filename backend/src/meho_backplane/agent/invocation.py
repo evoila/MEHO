@@ -139,7 +139,11 @@ from meho_backplane.operations.budget_enforcement import (
     evaluate_pre_run_budget,
 )
 from meho_backplane.operations.identity_budget import TokenUsage
-from meho_backplane.session_store.hosted_runs import RunEventLog, add_run_session
+from meho_backplane.session_store.hosted_runs import (
+    RunEventLog,
+    add_run_session,
+    end_run_session,
+)
 from meho_backplane.settings import Settings, get_settings
 
 if TYPE_CHECKING:
@@ -200,9 +204,9 @@ class AgentDisabledError(AgentInvocationError):
     404.
     """
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, message: str | None = None) -> None:
         self.name = name
-        super().__init__(f"agent definition {name!r} is disabled")
+        super().__init__(message or f"agent definition {name!r} is disabled")
 
 
 class AgentRevokedError(AgentDisabledError):
@@ -215,10 +219,7 @@ class AgentRevokedError(AgentDisabledError):
     """
 
     def __init__(self, name: str) -> None:
-        AgentInvocationError.__init__(
-            self, f"agent definition {name!r} cannot run: its agent login is revoked"
-        )
-        self.name = name
+        super().__init__(name, f"agent definition {name!r} cannot run: its agent login is revoked")
 
 
 class AgentNotOwnedError(AgentInvocationError):
@@ -996,6 +997,9 @@ class AgentInvoker:
                 if cancel_reason is not None:
                     row.error = cancel_reason
                     await run_lifecycle.transition(session, row, AgentRunStatus.CANCELLED)
+                    await end_run_session(
+                        session, run_id=row.id, outcome=AgentRunStatus.CANCELLED.value
+                    )
                     _record_cost(row, cost)
                 elif error is not None:
                     await run_lifecycle.fail_run(session, row, error=error, cost=cost)
@@ -1996,32 +2000,45 @@ class AgentInvoker:
             terminal_error = str(exc)
             raise
         finally:
-            # Close the runtime's stream here, in this task, when the client
-            # went away mid-run: left open, the loop would be closed later by
-            # the garbage collector in another task, where the loop's cancel
-            # scope does not belong.
-            aclose = getattr(stream, "aclose", None)
-            if aclose is not None:
-                with without_tenant_role_source():
-                    await aclose()
-            await heartbeat.close()
-            agent_run_audit_meta_var.reset(meta_token)
-            agent_session_id_var.reset(session_token)
-            current_agent_run_id_var.reset(run_token)
-            # No final and no error event: the stream stopped before the run
-            # ended (the client went away). The run did not succeed.
-            stopped = terminal_output is None and terminal_error is None
-            await _finish_despite_cancel(
-                self._finalize_run(
-                    run_id,
-                    output=terminal_output,
-                    error=terminal_error,
-                    usage=usage,
-                    turns=turns,
-                    request_usages=request_usages or tuple(usage_sink),
-                    cancel_reason=_STREAM_STOPPED_TEXT if stopped else None,
-                )
-            )
+            # The loop is over: a lost lease must not cancel this task while
+            # the run is closed.
+            heartbeat.settle()
+            try:
+                # Close the runtime's stream here, in this task, when the
+                # client went away mid-run: left open, the loop would be closed
+                # later by the garbage collector in another task, where the
+                # loop's cancel scope does not belong.
+                aclose = getattr(stream, "aclose", None)
+                if aclose is not None:
+                    with without_tenant_role_source():
+                        await aclose()
+            except Exception as exc:
+                # Closing the stream failed: the run ends failed, not cancelled.
+                if terminal_output is None and terminal_error is None:
+                    terminal_error = str(exc)
+                raise
+            finally:
+                try:
+                    await heartbeat.close()
+                finally:
+                    agent_run_audit_meta_var.reset(meta_token)
+                    agent_session_id_var.reset(session_token)
+                    current_agent_run_id_var.reset(run_token)
+                    # No final and no error event: the stream stopped before
+                    # the run ended (the client went away). The run did not
+                    # succeed.
+                    stopped = terminal_output is None and terminal_error is None
+                    await _finish_despite_cancel(
+                        self._finalize_run(
+                            run_id,
+                            output=terminal_output,
+                            error=terminal_error,
+                            usage=usage,
+                            turns=turns,
+                            request_usages=request_usages or tuple(usage_sink),
+                            cancel_reason=_STREAM_STOPPED_TEXT if stopped else None,
+                        )
+                    )
 
 
 async def _resolve_child_definition(

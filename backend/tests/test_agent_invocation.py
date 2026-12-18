@@ -87,7 +87,9 @@ from meho_backplane.db.models import AgentRun as AgentRunRow
 from meho_backplane.operations import agent_run as run_lifecycle
 from meho_backplane.operations import register_typed_operation, reset_dispatcher_caches
 from meho_backplane.operations._audit import work_ref_var
+from meho_backplane.operations._validate import _revoked_agent_denial
 from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
+from meho_backplane.session_store.models import AgentSessionRecord
 from meho_backplane.settings import get_settings
 
 pytestmark = pytest.mark.asyncio
@@ -2001,6 +2003,27 @@ async def test_child_resolver_refuses_service_logins_and_revoked_agents() -> Non
     assert await _resolve_child_definition(_make_operator(), "gone") is None
 
 
+async def test_dispatch_refuses_a_service_login_of_a_revoked_agent() -> None:
+    """A revoked agent login is refused at dispatch also when its token is a
+    service-account token (no ``principal_kind`` claim). A person, another
+    client and a second tenant's login are not refused."""
+    await _seed_definition(name="reader", tenant_id=_TENANT_A)
+    await _seed_definition(name="helper", tenant_id=_TENANT_B)
+    assert await _revoked_agent_denial(_service_login("agent:reader")) is None
+
+    await _revoke_principal("reader", tenant_id=_TENANT_A)
+
+    denial = await _revoked_agent_denial(_service_login("agent:reader"))
+    assert denial == "policy_denied: the agent login 'agent:reader' is revoked in MEHO"
+    assert await _revoked_agent_denial(_make_operator(sub="alice")) is None
+    assert await _revoked_agent_denial(_service_login("agent:other")) is None
+    assert await _revoked_agent_denial(_service_login(None)) is None
+    # Tenant A's revoked row is not read for a tenant B caller.
+    for client_id in ("agent:reader", "agent:helper"):
+        tenant_b = _service_login(client_id).model_copy(update={"tenant_id": _TENANT_B})
+        assert await _revoked_agent_denial(tenant_b) is None
+
+
 def _three_level_model(model_calls: list[str]) -> FunctionModel:
     """Parent invokes ``child`` once; the child invokes ``leaf`` every turn; the
     leaf answers. Each model request is noted in *model_calls* by level."""
@@ -2089,13 +2112,10 @@ async def test_cancelled_child_run_stops_and_the_parent_goes_on(
     gets no answer back, and the parent gets a retry it can answer, so the
     parent run ends on its own.
     """
-    import meho_backplane.agent.invocation as invocation_module
-
     real = get_settings()
     # A short lease, so the child's heartbeat finds the cancel within a second.
     monkeypatch.setattr(
-        invocation_module,
-        "get_settings",
+        "meho_backplane.agent.invocation.get_settings",
         lambda: real.model_copy(update={"agent_run_lease_ttl_seconds": 2}),
     )
     await _seed_definition(
@@ -2171,6 +2191,13 @@ async def test_stream_closed_before_the_run_ends_records_a_cancelled_run() -> No
     (row,) = await _all_run_rows()
     # A cost is stored, so the spend limit does not count it as still running.
     assert row.cost is not None
+    # The run's session record ends with the run: it is not left open.
+    async with get_sessionmaker()() as session:
+        record = await session.get(AgentSessionRecord, run_id)
+    assert record is not None
+    assert record.state == "unfinished"
+    assert record.outcome == "cancelled"
+    assert record.ended_at is not None
 
 
 async def test_stream_cancelled_while_the_model_works_records_a_cancelled_run() -> None:

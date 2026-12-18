@@ -795,8 +795,10 @@ Revoking an agent principal is its kill switch for hosted runs too. The
 definition loader refuses a definition whose agent login (`identity_ref`) is
 revoked in the tenant, also when a person starts the run, before a run row
 exists (`AgentRevokedError`, a kind of `AgentDisabledError`: REST 409
-`agent_disabled`, MCP the same message). `invoke_agent` does not resolve such
-a definition as a child.
+`agent_disabled`, MCP the same message; the console shows that the agent
+login is revoked). `invoke_agent` does not resolve such a definition as a
+child. Each operation call checks the same switch at dispatch, for an agent
+token and for a service-account token of that client alike.
 
 A direct run works "on behalf of" the person: the person stays the subject
 and the agent is the actor (RFC 8693 `sub` + `act`). `run` and
@@ -877,7 +879,8 @@ is charged to the person's spend cap like a run that is not streamed.
 A stream that stops before its `final` or `error` event (the client went
 away, so the server cancelled or closed the stream) ends the run
 `cancelled`, never `succeeded`. The run's error says the stream closed
-before the run ended, and the calls it made are charged. The invoker closes
+before the run ended, the calls it made are charged, and its session record
+ends `unfinished` with the outcome `cancelled`. The invoker closes
 the seam's stream in its own task; the seam then ends the loop as a cancel
 and yields no further event.
 

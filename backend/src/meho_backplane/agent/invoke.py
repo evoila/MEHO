@@ -507,17 +507,17 @@ def make_invoke_agent_tool(
         # the same lazy-import discipline the ``AgentRunError`` handler below
         # uses.
         child_heartbeat: asyncio.Task[None] | None = None
-        if child_run_id is not None and child_lease_owner is not None:
-            from meho_backplane.agent.invocation import _heartbeat_loop
-
-            def _stop_child() -> None:
-                child_task.cancel()
-
-            child_heartbeat = asyncio.create_task(
-                _heartbeat_loop(child_run_id, child_lease_owner, _stop_child),
-                name=f"agent-heartbeat-{child_run_id}",
-            )
         try:
+            if child_run_id is not None and child_lease_owner is not None:
+                from meho_backplane.agent.invocation import _heartbeat_loop
+
+                def _stop_child() -> None:
+                    child_task.cancel()
+
+                child_heartbeat = asyncio.create_task(
+                    _heartbeat_loop(child_run_id, child_lease_owner, _stop_child),
+                    name=f"agent-heartbeat-{child_run_id}",
+                )
             child_result = await child_task
         except asyncio.CancelledError:
             # Our own task was cancelled (the parent run stops): the await
@@ -587,6 +587,11 @@ def make_invoke_agent_tool(
             # never outlives the child loop. ``_stop_child_heartbeat`` is a
             # no-op when it was already stopped in the except branch.
             await _stop_child_heartbeat(child_heartbeat)
+            # The child loop never outlives this call either: on an early
+            # error or a cancel of this task, stop it and wait until it ends.
+            if not child_task.done():
+                child_task.cancel()
+                await asyncio.wait({child_task})
             agent_session_id_var.reset(session_token)
             current_agent_run_id_var.reset(run_id_token)
             _agent_name_chain_var.reset(chain_token)
