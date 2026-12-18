@@ -991,16 +991,19 @@ async def test_machine_tenant_admin_cannot_grant_a_runner_write(
 
 
 @pytest.mark.asyncio
-async def test_machine_grant_of_an_unknown_runner_is_403_not_404(client: TestClient) -> None:
+@pytest.mark.parametrize("kind", ["service", "agent"])
+async def test_machine_grant_of_an_unknown_runner_is_403_not_404(
+    client: TestClient, kind: str
+) -> None:
     """A machine login learns nothing about runner names: 403 comes before the lookup."""
     await _seed_tenants()
-    key = make_rsa_keypair("kid-machine-wa-ghost")
+    key = make_rsa_keypair(f"kid-machine-wa-ghost-{kind}")
     tok = mint_token(
         key,
-        sub="machine-agent",
+        sub=f"machine-{kind}",
         tenant_role=TenantRole.TENANT_ADMIN.value,
         tenant_id=str(_TENANT_A),
-        principal_kind="agent",
+        principal_kind=kind,
     )
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
