@@ -7,9 +7,10 @@
 against real rows (:mod:`tests._audit_own_rows_seed`) of a service login and
 of a person in one tenant. The service login gets only its own rows, also
 with the ``tenant_admin`` role. The tree shape holds only the rows of the
-caller's own calls, for a person too, whatever session id the
-``Mcp-Session-Id`` header names. A session that is not the caller's answers
-like a session that does not exist.
+caller's own calls, for a person too. A ``Mcp-Session-Id`` header that
+names the session of another login is refused before the call runs, so no
+row lands in that session. A session that is not the caller's answers like a
+session that does not exist.
 """
 
 from __future__ import annotations
@@ -129,14 +130,12 @@ async def test_tree_of_another_session_answers_like_a_missing_session(
 ) -> None:
     """The tree shape holds only the rows of the caller's own calls.
 
-    A header that names another session does not open it, for a person and
-    for a service login.
+    For a person and for a service login.
     """
 
-    def tree(operator: Operator, session_id: uuid.UUID, header: uuid.UUID | None = None) -> Any:
-        headers = {"Mcp-Session-Id": str(header)} if header else None
+    def tree(operator: Operator, session_id: uuid.UUID) -> Any:
         args = {"shape": "tree", "agent_session_id": str(session_id)}
-        return _tree(_tool(client, operator, "query_audit", args, headers=headers))
+        return _tree(_tool(client, operator, "query_audit", args))
 
     first = _tool(
         client,
@@ -151,13 +150,13 @@ async def test_tree_of_another_session_answers_like_a_missing_session(
 
     # A person: their own session replays, another session does not.
     assert tree(_PERSON, seeded.person_session)["row_count"] == 2
-    assert tree(_PERSON, seeded.service_session, header=seeded.service_session) == absent
+    assert tree(_PERSON, seeded.service_session) == absent
     person_mixed = tree(_PERSON, seeded.mixed_session)
     assert person_mixed["row_count"] == 1
     assert person_mixed["root"][0]["principal_sub"] == PERSON_SUB
 
     # A service login: the same, and only its own row of the mixed session.
-    assert tree(_SERVICE, seeded.person_session, header=seeded.person_session) == absent
+    assert tree(_SERVICE, seeded.person_session) == absent
     mixed = tree(_SERVICE, seeded.mixed_session)
     assert mixed["row_count"] == 1
     assert mixed["root"][0]["principal_sub"] == SERVICE_SUB
@@ -170,23 +169,34 @@ def _nodes(forest: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [n for node in forest for n in (node, *_nodes(node.get("children", [])))]
 
 
-async def test_tree_after_a_call_with_the_header_of_another_session_shows_only_own_rows(
+async def test_call_with_the_session_id_of_another_login_is_refused(
     client: TestClient, seeded: Seeded
 ) -> None:
-    """Two requests with the session id of another login in the header.
+    """A person sends the session id of the service login in the header.
 
-    The first request makes MEHO store a row of the person in the session of
-    the service login. The second request replays that session: the tree
-    holds the person's own row and no row of the service login.
+    MEHO refuses the request with HTTP 404 before the call runs (B-031), so
+    no row of the person lands in the session of the service login, and its
+    tree still holds only its own rows.
     """
-    header = {"Mcp-Session-Id": str(seeded.service_session)}
-    _tool(client, _PERSON, "query_audit", WINDOW, headers=header)
-    args = {"shape": "tree", "agent_session_id": str(seeded.service_session)}
-    nodes = _nodes(_tool(client, _PERSON, "query_audit", args, headers=header)["root"])
 
-    assert nodes, "the first request stored a row of the person in the session"
-    assert {n["principal_sub"] for n in nodes} == {PERSON_SUB}
-    assert not {n["id"] for n in nodes} & seeded.service.all_ids
+    async def _as_person() -> Operator:
+        return _PERSON
+
+    app.dependency_overrides[verify_mcp_jwt_and_bind] = _as_person
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "query_audit", "arguments": WINDOW},
+    }
+    response = post_mcp(client, body, headers={"Mcp-Session-Id": str(seeded.service_session)})
+    assert response.status_code == 404
+    assert "error" in response.json()
+
+    args = {"shape": "tree", "agent_session_id": str(seeded.service_session)}
+    nodes = _nodes(_tool(client, _SERVICE, "query_audit", args)["root"])
+    assert {n["principal_sub"] for n in nodes} == {SERVICE_SUB}
+    assert {n["id"] for n in nodes} <= seeded.service.all_ids
 
 
 async def test_meho_audit_replay_service_login_replays_only_own_sessions(

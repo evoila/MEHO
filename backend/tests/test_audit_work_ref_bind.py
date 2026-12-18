@@ -655,3 +655,27 @@ async def test_session_header_that_is_not_a_uuid_is_ignored(
     assert response.status_code == 200
     rows = await _fetch_audit_rows(isolated_audit_engine)
     assert [r.agent_session_id for r in rows] == [None]
+
+
+@pytest.mark.usefixtures("_http_settings_env")
+async def test_session_header_with_an_mcp_session_id_is_ignored(
+    isolated_audit_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B-031: a version-8 id is the shape of a signed MCP session id.
+
+    ``Meho-Session-Id`` is not signed, so a REST call that sends the MCP
+    session id of another person must not land in that person's replay.
+    """
+    from meho_backplane.mcp.session_binding import issue_session_id
+
+    owner = Operator(
+        sub="session-owner",
+        raw_jwt="fixture-jwt-not-real",
+        tenant_id=uuid.uuid4(),
+        tenant_role=TenantRole.OPERATOR,
+    )
+    owner_session = issue_session_id(owner)
+    response = _hit_health(monkeypatch, **{"Meho-Session-Id": str(owner_session)})
+    assert response.status_code == 200
+    rows = await _fetch_audit_rows(isolated_audit_engine)
+    assert [r.agent_session_id for r in rows] == [None]
