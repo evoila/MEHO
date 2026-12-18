@@ -112,7 +112,7 @@ Sanctioned exceptions:
 | `meho_backplane.ui.auth` | BFF auth subpackage. T3 (#864) landed `session_store` (encrypted token custody + RFC 9700 refresh-token rotation); T4 (#865) lands `/ui/auth/{login,callback,logout}` + session middleware; G0.25 (#1694) wires the rotation primitive into the request path (`refresh` + `errors` modules). |
 | `meho_backplane.ui.auth.session_store` | Fernet-encrypted server-side session storage. `create_session`, `load_session`, `load_session_for_update` (side-effect-free `SELECT ... FOR UPDATE` variant for the refresh path, G0.25 #1694), `revoke_session`, `rotate_refresh` against the `web_session` Postgres table. `rotate_refresh` optionally extends `expires_at` by a refreshed token's lifetime (`new_lifetime=`), monotonic and clamped to `created_at + ui_session_absolute_lifetime_seconds`, and accepts a caller-supplied clock (`now=`, default wall clock) so a caller that pre-checks `expires_at` (the inline refresh path) shares one reading with the internal replay gate -- two independent clock reads would leave a microsecond gap where the gate's "expired" branch self-deadlocks on the caller's own row lock. Replay of a used refresh token revokes the session and writes a `ui.session.refresh_replay` audit row on a dedicated transaction so the security signal survives caller rollback. `list_active_sessions(operator_sub)` returns the person's live sessions in every tenant (own `operator_sub`, `revoked_at IS NULL`, `expires_at > now()`, ordered `last_seen_at DESC`) as token-free `ActiveSessionRow` projections (the Fernet ciphertext columns are never read for a metadata listing) and `revoke_other_sessions(operator_sub, keep_session_id)` soft-deletes every active session of the person, in every tenant, except the current one -- both back the Account surface (G10.11-T1 #1892) and take `operator_sub` from the validated session context, never a form field. |
 | `meho_backplane.ui.auth.flow` | OAuth 2.1 + PKCE client primitives layered on authlib's `AsyncOAuth2Client`. `build_authorization_request` mints the Keycloak redirect URL (S256 PKCE + RFC 8707 `resource` parameter; with `fresh_sign_in=True` also `prompt=login` and `max_age=0`, so Keycloak asks for the credentials again also in a remembered browser), mints a second per-flow `browser_binding` secret (login-CSRF defence, F10 #272), and registers the verifier + binding + `return_to` in a server-side `PKCEVerifierStore`; it returns `(url, state, browser_binding)`. `exchange_code_for_tokens` pops the pending flow, **rejects it (`browser_binding_mismatch`) when the callback's replayed binding is missing or does not match — before the token exchange** (constant-time `hmac.compare_digest`), then exchanges code+verifier at the token endpoint. `resolve_oidc_endpoints` caches the discovery doc on the same TTL the JWKS cache uses. |
-| `meho_backplane.ui.auth.routes` | FastAPI `APIRouter` for `/ui/auth/{login,callback,logout}`. `build_router()` returns the router for T5 to mount. Login sets the short-lived `browser_binding` cookie (`login_binding_cookie_name(state)` = `meho_ob_<sha256(state)[:32]>`; `HttpOnly; Secure; SameSite=Lax; Path=/ui/auth; Max-Age=<flow TTL>`) — `Lax`, not `Strict`, so it survives the cross-site top-level callback navigation from a separately hosted Keycloak; the per-`state` name lets concurrent logins from one browser bind independently. Callback reads that cookie, passes it to `exchange_code_for_tokens` for the binding check, verifies the access token through the chassis JWT chain (`verify_jwt_for_audience`) so the BFF inherits issuer / audience / sub / tenant_id / tenant_role checks, sets `__Host-meho_session` (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`), and clears the single-use binding cookie on success. Logout revokes the session, clears the cookie, and 302s to Keycloak's `end_session_endpoint` (best-effort -- a missing endpoint falls back to a local `/ui/auth/login` redirect). |
+| `meho_backplane.ui.auth.routes` | FastAPI `APIRouter` for `/ui/auth/{login,callback,logout}`. `build_router()` returns the router for T5 to mount. Login sets the short-lived `browser_binding` cookie (`login_binding_cookie_name(state)` = `meho_ob_<sha256(state)[:32]>`; `HttpOnly; Secure; SameSite=Lax; Path=/ui/auth; Max-Age=<flow TTL>`) — `Lax`, not `Strict`, so it survives the cross-site top-level callback navigation from a separately hosted Keycloak; the per-`state` name lets concurrent logins from one browser bind independently. Callback reads that cookie, passes it to `exchange_code_for_tokens` for the binding check, verifies the access token through the chassis JWT chain (`verify_jwt_for_audience`) so the BFF inherits issuer / audience / sub / tenant_id / tenant_role checks, sets `__Host-meho_session` (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`), and clears the single-use binding cookie on success. `GET /ui/auth/logout` changes nothing: it shows a small "Sign out" page (`auth/sign_out.html`) whose button posts the CSRF token, and sets the matching `meho_csrf` cookie; with no session cookie it 302s to `/ui/auth/login`. `POST /ui/auth/logout` (CSRF-checked like every `/ui/*` POST) revokes the session, clears the cookie, and 303s to Keycloak's `end_session_endpoint` (best-effort -- a missing endpoint falls back to a local `/ui/auth/login` redirect). So a link or image on another site cannot sign a person out. |
 | `meho_backplane.ui.auth.middleware` | Pure-ASGI `UISessionMiddleware` for `/ui/*`. Loads operator identity from the session cookie on every request; 302s to login on missing/expired session (an htmx request gets `204` + `HX-Redirect` instead, with `return_to` taken from `HX-Current-URL`, the page and not the fragment; when the browser still sent a session cookie the login URL also carries `reason=session_ended`, #5518). Skips `/ui/static/*` (chassis assets) and `/ui/auth/*` (the BFF surfaces themselves). Per-request `UISessionContext` (frozen dataclass: `session_id`, `operator_sub`, `tenant_id`, plus `tenant_slug` + `tenant_name` populated from a same-transaction `tenant` PK lookup added by G0.15-T9 #1217) lands on `request.state.ui_session`; route handlers read it via `Depends(require_ui_session)`. Two role gates sit on top and share one load, verify and refresh chain (`_require_ui_role`): `require_ui_operator` (the `operator` floor; `read_only` gets `403 operator_required` on a read page and `403 insufficient_role` with the plain sentence on a change) and `require_ui_admin` (the `tenant_admin` floor). Both load + verify the stored access token through `meho_backplane.ui.auth.refresh`, so expired tokens silently refresh instead of 401ing (G0.25 #1694). `require_ui_read_operator` (`ui/routes/operator_read.py`) runs `require_ui_operator` and then returns a reader `Operator`. Most console pages, reads included, need the `operator` role, like their REST twins; a `read_only` session can open only the dashboard, account, tenant, memory, automation and approvals pages. After every successful row load the middleware also runs the drift-gated read-path revalidation (`meho_backplane.ui.auth.revalidation.revalidate_read_session`): past `ui_session_read_revalidation_seconds` (default 300; `0` = every request) without a validation, the stored token is re-presented to the JWKS-cached JWT chain -- an in-memory check on a cache hit, moving on to one reactive refresh only once the token is past `exp` -- and a terminal failure collapses to the same redirect-to-login as a missing session. This bounds IdP revocation / role-demotion lag on read renders to ~(access-token TTL + threshold) instead of the 10 h absolute session lifetime; the anchor is a process-local last-validated map (not `last_seen_at`, which active sessions bump every request, so a gap-based gate would never fire for exactly the sessions that matter). |
 | `meho_backplane.ui.auth.refresh` | Inline token-refresh lifecycle (G0.25 #1694). `load_fresh_session` (proactive: refresh when the row is within 60 s of `expires_at`), `verify_access_token_with_refresh` (reactive: refresh once on the JWT chain's `token_expired`, re-verify), both funnelling into `refresh_session_tokens` -- the `SELECT ... FOR UPDATE`-serialised chokepoint that POSTs the RFC 6749 § 6 refresh grant (single attempt, 5 s timeout) and rotates the row via `rotate_refresh` (RFC 9700 § 4.14). Concurrent refreshes: first wins; the loser observes the rotated pair under the lock and skips its network call. Failures log `ui_auth_token_refresh_failed` (reason: `invalid_grant` / `network_error` / `timeout` / `malformed_response`) and raise `401 session_expired`; successes log `ui_auth_token_refresh_succeeded` (session_id, old/new expires_at, time_cost_ms). No token material in logs. The refresh performs zero `Set-Cookie` operations -- `meho_session` and `meho_csrf` stay byte-identical, so in-flight pages and their CSRF tokens survive a rotation (no #1706-class cookie desync). The seam serves **token-presenting** dependencies: `require_ui_admin` and `require_ui_operator` (both through `_require_ui_role`), the session middleware's drift-gated read-path revalidation (`meho_backplane.ui.auth.revalidation`), plus (G10.x #121) every per-route operator lift that re-verifies the stored access token to surface `tenant_role` / `sub` — `agents.operator`, `connectors.operator` (and the topology write gates that reuse its `lift_operator_from_session`), `memory.operator`, and the `kb` / `runbooks` / `operations` / `audit` / `keycloak` / `vault` route resolvers. Each calls `load_fresh_session` then `verify_access_token_with_refresh` (mirroring the `approvals` / `corpus` / `retrieval` precedent) rather than bare `load_session` + `verify_jwt_for_audience`, so no token-consuming `/ui/*` route 401s on an expired-but-refreshable token. The soft-fail role probes (`runbooks` / `audit` `_resolve_role`, the `agents` / `connectors` `resolve_role_probe`) keep their `try/except` → "no role" floor: a terminal `session_expired` from an unavailable refresh is absorbed there, never a 5xx. The dashboard tray is a recent-operations card that `recent-ops-refresh.js` reloads every 5 seconds. The broadcast stream `/ui/broadcast/stream` needs the `operator` role (`require_ui_operator`). |
 | `meho_backplane.ui.auth.errors` | App-level `HTTPException` handler registered in `main.py` for the whole app (G0.25 #1694). Intercepts three recoverable shapes, for htmx requests and HTML navigations (`Accept: text/html`): (1) `401 session_expired` on `/ui/*` (G0.25 #1694) -> `302 /ui/auth/login?return_to=<path>&reason=session_ended` + `meho_session` cookie clear; an htmx request (`HX-Request: true`) gets the middleware's htmx answer instead, `204` + `HX-Redirect` to the same login URL with `return_to` from `HX-Current-URL` (#5518); (2) `400 authorization_state_expired` or `400 authorization_failed` on `/ui/*` (G0.29 #2089) -- a sign-in or passkey-touch link that cannot finish, raised by the login callback, the approval sign-in callback and the touch "finish" steps -> for a page load only (`is_document_navigation`), a `400` recovery page `auth/callback_failed.html` that says nothing was approved, with **Sign in again** (`/ui/auth/login`) and **Back to Approvals** (`/ui/approvals`) buttons; a page, not a redirect, because the installed console app has no address bar (no cookie touched); (3) `409 tenant_removed` on `/ui/*` (the token does not allow the session's tenant any more) -> `303 /ui/tenant?notice=removed`, or `204` + `HX-Redirect` for htmx. Non-HTML callers on either shape keep the structured JSON body (the `session_expired` case also clears the dead cookie). Every other HTTPException -- including the callback's token-endpoint `502` -- delegates byte-for-byte to FastAPI's stock `http_exception_handler`, so `/api/*` 401 codes and the non-recoverable callback errors are untouched. |
@@ -512,7 +512,9 @@ polls cannot stack duplicates. This is the client-side recovery path
 (Axis B); the refresh seam above reduces how *often* a 401 occurs
 (Axis A).
 
-Logout: revoke the row, clear the cookie, 302 to Keycloak's
+Logout is a CSRF-checked `POST /ui/auth/logout`; `GET` only
+shows the "Sign out" page with that form. The POST revokes the row,
+clears the cookie, and 303s to Keycloak's
 `end_session_endpoint` with `client_id` + `post_logout_redirect_uri`
 pointing back to `/ui/auth/login`. The IdP-side hop is best-effort
 -- the local session is already revoked when the redirect fires.
@@ -618,7 +620,8 @@ Knowledge use. It shows, at every screen width:
 - the MEHO logo and "Operator Console", linking to `/ui/`;
 - the **approvals bell** in the bar's notification slot (see below);
 - the **user menu**: the person's name and initials, with **Account**
-  (`/ui/account`) and **Sign out** (`/ui/auth/logout`, a GET as before).
+  (`/ui/account`) and **Sign out** (`/ui/auth/logout`). The link opens the "Sign out"
+  page; its button sends the CSRF-checked POST that ends the session.
   With no name it shows "Account" and a person glyph, never the `sub`.
   The bar computes the initials from the name itself: the first letters
   of the first two words ("Ada King Lovelace" is AK).
@@ -1709,6 +1712,71 @@ Code: `web_push/` (`keys.py`, `endpoints.py`, `models.py`, `store.py`,
 
 On iPhone and iPad, web push works only in the installed app (iOS 16.4 and
 newer), so the switch says to install MEHO first.
+
+## Approval passkeys
+
+The account page has an "Approval passkeys" card. A person adds a passkey
+(Touch ID, Windows Hello, a phone or a security key) for the current tenant,
+sees their passkeys (name, added date, last use) and removes one. A later
+step asks for a touch of one of these passkeys right on the approvals page;
+the touch check (`begin_assertion` / `verify_assertion`) is already in the
+service and tested, but no page uses it yet.
+
+**Routes** (console routes: session and CSRF token; the person and tenant
+always come from the session):
+
+| Route | What it does |
+|---|---|
+| `GET /ui/account/passkeys` | The list fragment. |
+| `POST /ui/account/passkeys/register/options` | A new challenge; answers the options for `navigator.credentials.create()` as JSON. |
+| `POST /ui/account/passkeys/register` | JSON `{"credential": ..., "label": "..."}`; 201 with the new id. |
+| `DELETE /ui/account/passkeys/{passkey_id}` | Removes one of the person's passkeys in this tenant; any other id is 404. |
+
+A refused answer is 422, an unknown passkey 404, and `BACKPLANE_URL` not set
+(or plain `http` on a host other than `localhost`) or a database error 503,
+each with one plain sentence; a database error never shows or logs the
+database text, which can hold a challenge. The options answer carries
+`Cache-Control: no-store`. The routes live under `/ui`, not `/api/v1`: the
+browser does the passkey step with its console session, and `/api/v1` takes
+bearer tokens only. They are not in the OpenAPI document.
+
+**The checks** (`auth/webauthn_service.py`, using the `webauthn` library):
+
+- The rp id is the host of `BACKPLANE_URL`; the origin is its scheme, host
+  and port (without a default port such as `:443`, as the browser sends it).
+  An answer for another origin or rp id is refused.
+- User verification is required (the `UV` flag). An answer without it is
+  refused, when adding and when touching.
+- A challenge is for one person, one tenant and one purpose (`register` or
+  `approve`), works for 5 minutes and only once. The first answer that names
+  it marks it used in its own commit, before the signature is checked, so a
+  replay is refused even after a failed try. An `approve` challenge carries
+  the hash of what the approver saw (`binding_hash`); a touch counts only for
+  that request.
+- A credential id MEHO has already, for anyone in any tenant, is refused.
+  The WebAuthn user handle is a hash of tenant and person, so the device never
+  stores the login id and a passkey of one tenant never replaces one of
+  another tenant on the same device.
+- A signature counter that does not go up (when the device counts) is
+  refused: the key may have been copied.
+- At most 20 passkeys per person and tenant, so the list is always complete.
+- At most 5 open challenges per person and tenant; a new one drops the oldest.
+
+**Storage** (migration `0212`): `webauthn_credentials` holds only public data
+(credential id, COSE public key, counter, transports, label, `aaguid`, added,
+last used, removed). `webauthn_challenges` holds the challenges. Both models
+live in `auth/webauthn_models.py`; `alembic/env.py` imports them, so they are
+in the metadata Alembic sees. Adding and
+removing write an `audit_log` row (`passkey.register`, `passkey.revoke`,
+class `security_event`) in the same transaction as the change. Logs and audit
+rows never hold the credential id, the key, a signature or a challenge.
+
+Code: `auth/webauthn_service.py`, `auth/webauthn_models.py`,
+`ui/routes/account_passkeys.py`, `templates/account/_passkeys.html` and
+`_passkeys_list.html`, `app/passkey-register.js`. Tests:
+`tests/test_auth_webauthn_service.py`, `tests/test_ui_account_passkeys.py`,
+`tests/test_ui_passkey_register_js.py` (answers come from a made-up device
+with a real key, `tests/_webauthn_soft_authenticator.py`).
 
 ## Your tools: sign out one tool kind
 
