@@ -721,15 +721,15 @@ func (c Connector) Render(
 // WriteErrorTrailer). Used as the default pretty-printer when a verb
 // passes none.
 func (c Connector) PrintGeneric(w io.Writer, opID string, r *CallResult) {
-	fmt.Fprintf(w, "%s %s — status=%s (%.0fms)\n", c.ID, opID, r.Status, r.DurationMs)
+	fmt.Fprintf(w, "%s %s — status=%s (%.0fms)\n", c.ID, opID, output.SafeText(r.Status), r.DurationMs)
 	if r.Status == "ok" {
 		if len(r.Result) > 0 && string(r.Result) != "null" {
 			pretty, err := PrettyJSON(r.Result)
 			if err == nil {
-				fmt.Fprintln(w, pretty)
+				fmt.Fprintln(w, output.SafeLines(pretty))
 				return
 			}
-			fmt.Fprintln(w, string(r.Result))
+			fmt.Fprintln(w, output.SafeLines(string(r.Result)))
 		}
 		return
 	}
