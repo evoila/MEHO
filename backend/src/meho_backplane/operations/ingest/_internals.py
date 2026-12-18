@@ -750,10 +750,16 @@ async def operator_disabled_op_ids(
 ) -> list[str]:
     """Return ``op_id``s the operator explicitly disabled via ``edit_op``.
 
-    Walks every :data:`OP_EDIT_OP` audit row; the most-recent row
-    per ``op_id`` wins. Returns the list of ``op_id``s whose most-
-    recent edit set ``is_enabled=False`` so
+    Walks the :data:`OP_EDIT_OP` audit rows that edited a row of
+    *scope*'s copy; the most-recent row per ``op_id`` wins. Returns the
+    list of ``op_id``s whose most-recent edit set ``is_enabled=False`` so
     :func:`cascade_is_enabled` can skip them.
+
+    Only edits of this copy count, so one tenant's edit of an ``op_id``
+    never cancels another tenant's, or the built-in row's, edit of the
+    same ``op_id``. A tenant's row is edited only from inside that tenant,
+    so for a tenant copy the query reads only that tenant's audit rows.
+    Each row must also name this copy (:func:`_edit_of_copy`).
 
     Implementation notes:
 
@@ -792,12 +798,14 @@ async def operator_disabled_op_ids(
         )
         .order_by(AuditLog.occurred_at.desc())
     )
+    if scope.tenant_id is not None:
+        stmt = stmt.where(AuditLog.tenant_id == scope.tenant_id)
     result = await session.execute(stmt)
     rows = list(result.scalars().all())
     latest_decision: dict[str, bool] = {}
     for row in rows:
         payload = row.payload
-        if not isinstance(payload, dict):
+        if not isinstance(payload, dict) or not _edit_of_copy(payload, scope.tenant_id):
             continue
         audit_op_id = payload.get("op_id")
         if not isinstance(audit_op_id, str) or audit_op_id not in valid_op_ids:
@@ -815,6 +823,20 @@ async def operator_disabled_op_ids(
             continue
         latest_decision[audit_op_id] = decision
     return [op_id for op_id, enabled in latest_decision.items() if enabled is False]
+
+
+def _edit_of_copy(payload: dict[str, object], tenant_id: UUID | None) -> bool:
+    """Return whether an :data:`OP_EDIT_OP` audit *payload* edited a row of the copy of *tenant_id*.
+
+    ``tenant_id`` ``None`` is the built-in copy. A row names the tenant of the
+    edited row in ``row_tenant_id``. Older rows do not: they name only the kind
+    of copy in ``scope`` (``"tenant"`` or ``"install"``), and rows older still
+    name neither, so they count for every copy, as they always did.
+    """
+    if "row_tenant_id" in payload:
+        return payload["row_tenant_id"] == (None if tenant_id is None else str(tenant_id))
+    scope_name = payload.get("scope")
+    return scope_name is None or scope_name == ("install" if tenant_id is None else "tenant")
 
 
 async def cascade_is_enabled(
