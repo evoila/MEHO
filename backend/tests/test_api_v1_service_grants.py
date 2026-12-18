@@ -347,8 +347,8 @@ def test_create_refuses_a_target_outside_the_tenant(client: TestClient, where: s
     assert listed.json()["grants"] == []
 
 
+def test_list_flags_orphaned_grant_with_remediation(client: TestClient) -> None:
     """A grant on a deleted target lists as orphaned (#3430); the other target's grant does not."""
-    """A grant whose target was deleted lists as orphaned (#3430); the other target's grant does not."""
     gone = _seed_target("old-appliance")
     kept = _seed_target("kept-appliance")
     key = make_rsa_keypair("kid-orphan")
