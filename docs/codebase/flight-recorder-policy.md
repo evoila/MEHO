@@ -32,7 +32,9 @@ REST + CLI, no MCP tool at all.)
   (`meho_backplane/api/v1/tenants.py`) — the three per-tenant policy fields.
   **Tenant-scoped to the caller's own tenant** (`operator.tenant_id` from the
   JWT); it accepts no tenant id in the path or body, so a cross-tenant write is
-  not expressible. `require_role(TenantRole.TENANT_ADMIN)`. Body
+  not expressible. `require_role(TenantRole.TENANT_ADMIN)`, and the caller
+  must be a person: a machine login (agent, service, runner) gets 403
+  `human_principal_required`, as on the settings import. Body
   `TenantFlightRecorderPolicyUpdate` (all fields optional-partial,
   `extra='forbid'`); returns the stored tenant values as a
   `TenantFlightRecorderPolicy`. The route calls the shared service

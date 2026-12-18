@@ -112,8 +112,12 @@ as both kinds of add-on. It fails for a signed-in route that is on no list:
 put the route on a list in `addon_routes.py`, or in
 `backend/tests/cross/addon_closed_routes.txt` to keep it closed.
 
-The MCP endpoint and the web console are not on the list: a paired add-on's
-token has the REST audience only, and it cannot sign in to the console.
+The MCP endpoint and the web console are not on the list. A paired add-on's
+token has the REST audience only, and it cannot sign in to the console. The
+MCP sign-in step (`verify_mcp_jwt_and_bind` in `mcp/auth.py`) still runs the
+same check (`reject_addon_on_mcp`), so a token minted for the MCP audience
+gets the answers of the table: 403 `addon_route_closed` for a paired add-on and
+403 `addon_login_not_paired` for an add-on login with no pairing.
 
 ## Contract negotiation and version skew
 

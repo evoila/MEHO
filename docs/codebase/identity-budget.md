@@ -199,7 +199,8 @@ runs itself.
   `operations/tenant_model_prices.py`.
 - **How to set them.** `GET` and `PATCH /api/v1/tenants/model-prices`, or
   `meho tenants model-prices list|set|remove`. Only a `tenant_admin` of the
-  tenant may call them; an agent token is never `tenant_admin`. A change is
+  tenant may call them; an agent token is never `tenant_admin`. Only a person
+  may change a price: a service login gets 403 `human_principal_required`. A change is
   named in the request's audit row (`agent_model_price_*`). Prices are 0 to
   100,000 with at most six decimals; a tenant can price at most 200 models.
 - **Which price a run uses.** `MODEL_PRICING` first: a model there always

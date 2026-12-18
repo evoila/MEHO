@@ -225,7 +225,7 @@ this is a delivery-authorization decision, so doubt reduces exposure. The deny
 holds for that one send only, so a transient error does not pin the tenant.
 
 **Operator surface.** Set/clear the override through
-`PATCH /api/v1/tenants/mail-recipient-policy` (tenant_admin) or
+`PATCH /api/v1/tenants/mail-recipient-policy` (tenant_admin, a person only) or
 `meho tenants mail-recipient-policy set --allowlist … | --clear`. The
 instance settings file can set it too
 (`spec.tenants[].policies.mail_recipient_allowlist`, see

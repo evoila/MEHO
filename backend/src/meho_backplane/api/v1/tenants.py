@@ -40,6 +40,10 @@ Scope + authorization:
   :func:`~meho_backplane.auth.rbac.require_role` -- the same gate the target
   PATCH and the tenant-convention writes use. ``operator`` / ``read_only``
   callers get 403 ``insufficient_role``.
+* **A person only.** A change needs a person, as the settings import that
+  writes the same columns does: a machine login (agent, service, runner)
+  with ``tenant_admin`` gets 403 ``human_principal_required``. The reads stay
+  open to it.
 
 Audit + cache: every applied change binds ``audit_*`` contextvars naming
 field / old / new, which :class:`~meho_backplane.audit.AuditMiddleware` folds
@@ -61,7 +65,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import ensure_human_principal, require_role
 from meho_backplane.auth.tenant_admins import platform_admin_count
 from meho_backplane.connectors.mail.allowlist import parse_recipient_allowlist
 from meho_backplane.db.engine import get_session
@@ -87,6 +91,12 @@ router = APIRouter(prefix="/api/v1/tenants", tags=["tenants"])
 #: satisfy ruff's B008 rule. Capture policy is governance config, gated at the
 #: admin tier (same as the target PATCH and tenant-convention writes).
 _require_tenant_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+
+#: The text of the 403 a machine login gets on a policy change.
+POLICY_CHANGE_NEEDS_PERSON = (
+    "a person must change a tenant policy. Sign in as a person and use the "
+    "`meho tenants` commands. A machine login can still read the policy."
+)
 
 
 class TenantFlightRecorderPolicy(BaseModel):
@@ -220,6 +230,7 @@ async def update_flight_recorder_policy(
     (field / old / new) and, once any change lands, the resolver's per-tenant
     cache is evicted so the next dispatch sees the new policy without a restart.
     """
+    ensure_human_principal(operator, remediation=POLICY_CHANGE_NEEDS_PERSON)
     tenant = await session.get(Tenant, operator.tenant_id)
     if tenant is None:
         # Defensive depth: every authenticated request runs the
@@ -320,6 +331,7 @@ async def update_mail_recipient_policy(
     column on every send, so the new value governs the next dispatched
     ``mail.send`` in every process as soon as this request commits.
     """
+    ensure_human_principal(operator, remediation=POLICY_CHANGE_NEEDS_PERSON)
     tenant = await session.get(Tenant, operator.tenant_id)
     if tenant is None:
         # Defensive depth, mirroring the flight-recorder route: the
@@ -425,6 +437,7 @@ async def update_model_price(
     policies here. The tenant row is locked for the change, so two changes at
     once do not lose one of them.
     """
+    ensure_human_principal(operator, remediation=POLICY_CHANGE_NEEDS_PERSON)
     if body.price is not None and is_model_priced(body.model):
         raise HTTPException(
             status_code=422,

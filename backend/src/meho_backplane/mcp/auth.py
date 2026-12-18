@@ -50,6 +50,7 @@ from __future__ import annotations
 import structlog
 from fastapi import Depends, Header, HTTPException, status
 
+from meho_backplane.auth.addon_routes import reject_addon_on_mcp
 from meho_backplane.auth.caller_record import bind_request_caller
 from meho_backplane.auth.conventions_drift_login import (
     SCOPE_VIOLATION as CONVENTIONS_DRIFT_SCOPE_VIOLATION,
@@ -245,6 +246,13 @@ async def verify_mcp_jwt_and_bind(
     reach ``/mcp``. No MCP surface is in a runner's read-only credential
     scope, so the rejection is unconditional (not path-scoped) and shares
     the REST cage's ``runner_scope_violation`` detail code.
+
+    Add-on cage
+    -----------
+    A paired add-on reaches only a short list of REST routes, and ``/mcp``
+    is not on it: 403 ``addon_route_closed``. A login with an add-on client
+    id and no pairing gets 403 ``addon_login_not_paired``
+    (:func:`~meho_backplane.auth.addon_routes.reject_addon_on_mcp`).
     """
     if operator.principal_kind is PrincipalKind.RUNNER:
         _log.warning("runner_scope_violation", operator_sub=operator.sub, surface="mcp")
@@ -272,6 +280,9 @@ async def verify_mcp_jwt_and_bind(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=CONVENTIONS_DRIFT_SCOPE_VIOLATION
         )
+    # The add-on login cage: the REST sign-in step refuses an add-on off
+    # its short list, and /mcp is on no list.
+    await reject_addon_on_mcp(operator)
     if not operator.tenant_chosen:
         # #5239: a session with no current tenant binds nothing, as the
         # REST status route does. The tenant fields hold a placeholder,

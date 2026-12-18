@@ -23,6 +23,11 @@ list gets ``insufficient_role`` and a plain message. Any other closed route
 gets ``addon_route_closed``. The role check of each route still runs after
 this check. A person, an agent login, a runner and a service login with no
 pairing record are not touched.
+
+The MCP endpoint is on no list. Its sign-in step does not pass through the
+REST one, so it runs :func:`reject_addon_on_mcp`: a paired add-on gets
+``addon_route_closed`` there too, and an add-on login with no pairing gets
+``addon_login_not_paired``.
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ __all__ = [
     "UNPAIRED_CODE",
     "UNPAIRED_MESSAGE",
     "is_paired_addon",
+    "reject_addon_on_mcp",
     "reject_paired_addon_off_its_routes",
 ]
 
@@ -145,24 +151,49 @@ def is_paired_addon(request: Request) -> bool:
     return getattr(request.state, "paired_addon", False) is True
 
 
+async def _pairing_or_refuse(operator: Operator) -> AddonPairing | None:
+    """The pairing record of a paired add-on, or ``None`` for any other login.
+
+    A token with an add-on client id and no pairing record is refused.
+    """
+    addon_form = (operator.client_id or "").startswith(ADDON_CLIENT_ID_PREFIX)
+    if operator.principal_kind is not PrincipalKind.SERVICE and not addon_form:
+        return None
+    pairing = await _pairing_of(operator)
+    if pairing is None and addon_form:
+        structlog.get_logger(__name__).warning(
+            "addon_login_without_pairing",
+            operator_sub=operator.sub,
+            client_id=operator.client_id,
+        )
+        raise RoleRefusedError(UNPAIRED_CODE, UNPAIRED_MESSAGE)
+    return pairing
+
+
+async def reject_addon_on_mcp(operator: Operator) -> None:
+    """Refuse a paired add-on, and an add-on login with no pairing, on ``/mcp``."""
+    pairing = await _pairing_or_refuse(operator)
+    if pairing is None:
+        return
+    structlog.get_logger(__name__).warning(
+        "addon_route_refused",
+        operator_sub=operator.sub,
+        addon=pairing.name,
+        method="POST",
+        path="/mcp",
+        code=CLOSED_CODE,
+    )
+    raise RoleRefusedError(CLOSED_CODE, CLOSED_MESSAGE)
+
+
 async def reject_paired_addon_off_its_routes(operator: Operator, request: Request) -> None:
     """Refuse a paired add-on on every route that is not on its short list.
 
     A token with an add-on client id and no pairing record is refused on
     every route.
     """
-    addon_form = (operator.client_id or "").startswith(ADDON_CLIENT_ID_PREFIX)
-    if operator.principal_kind is not PrincipalKind.SERVICE and not addon_form:
-        return
-    pairing = await _pairing_of(operator)
+    pairing = await _pairing_or_refuse(operator)
     if pairing is None:
-        if addon_form:
-            structlog.get_logger(__name__).warning(
-                "addon_login_without_pairing",
-                operator_sub=operator.sub,
-                client_id=operator.client_id,
-            )
-            raise RoleRefusedError(UNPAIRED_CODE, UNPAIRED_MESSAGE)
         return
     request.state.paired_addon = True
     route = (request.method.upper(), getattr(request.scope.get("route"), "path", ""))
