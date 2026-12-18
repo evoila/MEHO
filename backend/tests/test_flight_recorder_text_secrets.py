@@ -52,7 +52,9 @@ _INI_TEXT = "[database]\nhost = db.example.com\npassword = " + _SENTINEL + "\n"
 
 #: Each text above as the trace keeps it.
 _HIDDEN = {
-    _YAML_TEXT: 'db:\n  host: db.example.com\n  dbPassword: "[REDACTED:param_name]"\n  port: 5432\n',
+    _YAML_TEXT: (
+        'db:\n  host: db.example.com\n  dbPassword: "[REDACTED:param_name]"\n  port: 5432\n'
+    ),
     _XML_TEXT: "<config><user>svc</user><password>[REDACTED:param_name]</password></config>",
     _INI_TEXT: "[database]\nhost = db.example.com\npassword = [REDACTED:param_name]\n",
 }
