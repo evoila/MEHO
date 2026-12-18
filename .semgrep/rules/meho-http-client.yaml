@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-httpx-client-unpinned
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A connector builds its own httpx client with no transport. That client
+      skips the check of the caller's block before each request, and it
+      dials whatever address the name resolves to at connect time. Use
+      build_http_client(...) from connectors/_shared/http_client.py, or pass
+      a pinned transport (build_pinned_async_transport) as transport=.
+    metadata:
+      category: security
+      cwe: "CWE-918: Server-Side Request Forgery (SSRF)"
+    paths:
+      include:
+        - "/backend/src/meho_backplane/connectors/**"
+      exclude:
+        # The one place that builds the checked client.
+        - "/backend/src/meho_backplane/connectors/_shared/http_client.py"
+        # Reviewed: these call one fixed public vendor address (Microsoft
+        # login, GitHub API, Azure retail prices) or read only what a system
+        # says about itself, with no login and no secret (net fingerprint).
+        - "/backend/src/meho_backplane/connectors/_shared/microsoft_login.py"
+        - "/backend/src/meho_backplane/connectors/github/session.py"
+        - "/backend/src/meho_backplane/connectors/azure/cost_prices.py"
+        - "/backend/src/meho_backplane/connectors/net/fingerprint.py"
+    patterns:
+      - pattern-either:
+          - pattern: httpx.AsyncClient(...)
+          - pattern: httpx.Client(...)
+      - pattern-not: httpx.AsyncClient(..., transport=$T, ...)
+      - pattern-not: httpx.Client(..., transport=$T, ...)
+  - id: meho-tls-verify-off
+    languages: [python]
+    severity: ERROR
+    message: >-
+      verify=False turns off the TLS certificate check for every call of
+      this client. Keep the check on. For a self-signed system, store its CA
+      on the target and pass it as verify=, or use the reviewed opt-in of the
+      HTTP adapter, which logs a warning on each use.
+    metadata:
+      category: security
+      cwe: "CWE-295: Improper Certificate Validation"
+    paths:
+      include:
+        - "/backend/src/**"
+    pattern-either:
+      - pattern: $FUNC(..., verify=False, ...)
+      - pattern: $FUNC(..., ssl=False, ...)
