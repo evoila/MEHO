@@ -117,13 +117,39 @@ def _target_b() -> Any:
 
 
 def test_connector_extra_header_replaces_the_header_auth_headers_set() -> None:
-    """A plain mapping is connector code's own; its value wins on a clash."""
+    """A plain mapping is connector code's own; its value wins on a clash, in any case."""
     merged = request_headers(
-        {"X-Session-Token": "old", "Accept": "application/json"},
-        {"x-session-token": "new", "Accept": "application/vnd.v2+json"},
+        {"X-Session-Token": "old", "Accept": "application/json", "User-Agent": "meho"},
+        {"x-session-token": "new", " ACCEPT ": "application/vnd.v2+json"},
     )
-    assert merged["Accept"] == "application/vnd.v2+json"
-    assert merged["x-session-token"] == "new"
+    assert merged == {
+        "User-Agent": "meho",
+        "x-session-token": "new",
+        " ACCEPT ": "application/vnd.v2+json",
+    }
+
+
+@pytest.mark.parametrize(
+    "derive",
+    [
+        lambda h: h.copy(),
+        lambda h: h | {"X-Trace": "t"},
+        lambda h: {"X-Trace": "t"} | h,
+    ],
+    ids=["copy", "or", "ror"],
+)
+def test_copied_or_extended_call_headers_are_still_checked(derive: Any) -> None:
+    """An override that copies or extends the caller's headers keeps the check."""
+    derived = derive(CallHeaders({"Accept": _FORGED}))
+    assert isinstance(derived, CallHeaders)
+    with pytest.raises(ValueError, match="may not be set by a call"):
+        request_headers({"Accept": "application/json"}, derived)
+
+
+def test_call_headers_or_with_a_non_mapping_is_a_type_error() -> None:
+    """``|`` with a value that is not a mapping fails, as it does for ``dict``."""
+    with pytest.raises(TypeError):
+        CallHeaders({"X-A": "a"}) | [("X-B", "b")]  # type: ignore[operator]
 
 
 @pytest.mark.parametrize("extra", [None, {}, CallHeaders()])
@@ -164,20 +190,21 @@ async def test_typed_connector_session_and_accept_headers_reach_the_wire() -> No
             "GET",
             "/api/items",
             operator=_make_operator("tok"),
-            extra_headers={"Accept": "application/vnd.v2+json"},
+            extra_headers={"accept": "application/vnd.v2+json"},
         )
         await conn._post_json(
             _make_target(),
             "/api/items",
             operator=_make_operator("tok"),
             json={},
-            extra_headers={"X-Session-Token": "renewed-session"},
+            extra_headers={"x-session-token": "renewed-session"},
         )
     get_sent = get_route.calls.last.request.headers
-    assert get_sent["accept"] == "application/vnd.v2+json"
-    assert get_sent["x-session-token"] == "session-tok"
+    assert get_sent.get_list("accept") == ["application/vnd.v2+json"]
+    assert get_sent.get_list("x-session-token") == ["session-tok"]
     post_sent = post_route.calls.last.request.headers
     assert post_sent.get_list("x-session-token") == ["renewed-session"]
+    assert post_sent.get_list("accept") == ["application/json"]
     await conn.aclose()
 
 

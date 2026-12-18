@@ -53,7 +53,22 @@ class CallHeaders(dict[str, str]):
     The dispatcher builds one from the ``in: header`` parameters of the
     call. :func:`request_headers` checks it with :func:`merge_call_headers`.
     A plain ``dict`` is connector code's own headers and is not checked.
+    ``copy()`` and ``|`` keep the type, so a connector override that copies
+    or extends the headers before passing them on keeps the check.
     """
+
+    def copy(self) -> CallHeaders:
+        return CallHeaders(self)
+
+    def __or__(self, other: object) -> CallHeaders:
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return CallHeaders({**self, **other})
+
+    def __ror__(self, other: object) -> CallHeaders:
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return CallHeaders({**other, **self})
 
 
 def merge_call_headers(
@@ -90,8 +105,8 @@ def request_headers(
 
     :class:`CallHeaders` come from the caller and go through
     :func:`merge_call_headers`. Any other mapping is connector code's own,
-    and its value wins over a header of the same name in
-    *connector_headers*.
+    and its value replaces a header of the same name, in any case, in
+    *connector_headers*, so only one of them goes out.
 
     Raises:
         ValueError: *extra_headers* is :class:`CallHeaders` and one of its
@@ -99,4 +114,13 @@ def request_headers(
     """
     if isinstance(extra_headers, CallHeaders):
         return merge_call_headers(connector_headers, extra_headers)
-    return {**connector_headers, **(extra_headers or {})}
+    if not extra_headers:
+        return dict(connector_headers)
+    replaced = {name.strip().lower() for name in extra_headers}
+    merged = {
+        name: value
+        for name, value in connector_headers.items()
+        if name.strip().lower() not in replaced
+    }
+    merged.update(extra_headers)
+    return merged

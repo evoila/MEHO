@@ -1142,10 +1142,11 @@ request (an `X-API-Key` sign-in, for example). This also covers operations
 stored before the ingest rule. The error names the headers, never their values.
 
 A plain `dict` in `extra_headers` is connector code's own headers (a session
-token, an `Accept` version). It is not checked, and its value wins over a
-header `auth_headers` set (`request_headers` in `call_headers.py`). A
-connector that overrides `_post_json` and passes `extra_headers` on keeps the
-`CallHeaders` type, so the check still runs.
+token, an `Accept` version). It is not checked, and its value replaces a
+header `auth_headers` set with the same name in any case, so only one goes
+out (`request_headers` in `call_headers.py`). A connector that overrides
+`_post_json` and passes `extra_headers` on, or copies it with `copy()` or
+`|`, keeps the `CallHeaders` type, so the check still runs.
 
 ### `GroupProposal` / `GroupingResult` / `GroupingConfig` (`ingest/llm_groups.py`)
 
