@@ -113,15 +113,6 @@ def _stub_embedding() -> AsyncMock:
     return service
 
 
-class _FakeClient:
-    def __init__(self, recorder: _RecordingHarborConnector) -> None:
-        self._recorder = recorder
-
-    async def request(self, method: str, path: str, **_: Any) -> httpx.Response:
-        self._recorder.delete_calls.append((method, path))
-        return httpx.Response(200, request=httpx.Request(method, f"https://harbor.test{path}"))
-
-
 class _RecordingHarborConnector(HarborConnector):
     """A HarborConnector whose HTTP transport is canned + recorded.
 
@@ -144,8 +135,15 @@ class _RecordingHarborConnector(HarborConnector):
             "permissions": [{"kind": "project", "namespace": robot_project, "access": []}],
         }
 
-    async def _http_client(self, target: Any) -> _FakeClient:  # type: ignore[override]
-        return _FakeClient(self)
+    async def _http_client(self, target: Any) -> httpx.AsyncClient:  # type: ignore[override]
+        # A real client on a mock transport: ``_send_traced`` streams the answer.
+        def _answer(request: httpx.Request) -> httpx.Response:
+            self.delete_calls.append((request.method, request.url.path))
+            return httpx.Response(200)
+
+        return httpx.AsyncClient(
+            base_url="https://harbor.test", transport=httpx.MockTransport(_answer)
+        )
 
     async def _get_json(  # type: ignore[override]
         self, target: Any, path: str, *, operator: Operator, params: Any = None

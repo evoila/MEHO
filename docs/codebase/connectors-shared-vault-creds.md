@@ -572,7 +572,8 @@ from `connectors/_shared/cache_key.py`:
   secrets. These carry per-target settings (TLS check, CA pin, server
   name), so they must never be shared between targets.
 - **`credential_cache_key(target, *login_inputs, secret_ref=None)`** =
-  `(tenant_id, secret_ref, scheme, host, port, *login_inputs)`. One
+  `(tenant_id, secret_ref, scheme, host, port, secret_field_map,
+  *login_inputs)`. One
   entry per credential. Used for login tokens and sessions, and for the
   lock and the renewal around them (#5033).
 
@@ -599,6 +600,11 @@ Rules for the key:
   share one token. VCF Automation sends it as the `Host` header, and the
   appliance picks the organisation from it, so that connector passes the
   `fqdn` as a login input of both plane keys.
+- The target's `secret_field_map` is in the key, as one sorted text (`""`
+  when the map is empty). The map picks which fields of the secret the
+  login reads, so two targets with one secret but different maps sign in
+  as different users and must not share a token. The map counts only for
+  the target's own secret, never for a `secret_ref=` override.
 - `secret_ref=` replaces the target's own secret reference when the login
   uses another secret. The VCF Automation provider plane logs in with
   `provider_secret_ref`, so two targets with different tenant secrets and
