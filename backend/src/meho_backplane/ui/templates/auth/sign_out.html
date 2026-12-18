@@ -1,0 +1,37 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  Sign-out page, served by ``GET /ui/auth/logout``.
+
+  The page changes nothing. Its "Sign out" button sends
+  ``POST /ui/auth/logout`` with the CSRF token, which ends the session.
+  So a link or an image on another site cannot sign a person out
+  "Cancel" goes back to the console.
+
+  A standalone document, not ``base.html``: the ``/ui/auth/*`` routes
+  load no session, so there is no sidebar, tenant or account to show.
+-#}
+<!doctype html>
+<html lang="en" data-theme="evoila-system" class="h-full">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign out &middot; MEHO Operator Console</title>
+    {% include "_head_assets.html" %}
+  </head>
+  <body class="flex min-h-full items-center justify-center p-6">
+    {% include "_yolo_banner.html" %}
+    <main class="card bg-base-200 w-full max-w-md shadow-xl">
+      <div class="card-body items-center text-center">
+        <p data-testid="sign-out-message">Sign out of the MEHO Operator Console?</p>
+        <form method="post" action="{{ sign_out_url }}" class="card-actions mt-2" data-testid="sign-out-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button type="submit" class="btn btn-primary" data-testid="sign-out-submit">Sign out</button>
+          <a class="btn btn-ghost" href="/ui/" data-testid="sign-out-cancel">Cancel</a>
+        </form>
+      </div>
+    </main>
+  </body>
+</html>

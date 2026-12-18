@@ -1100,7 +1100,7 @@ def test_exchange_code_rejects_non_ascii_browser_binding() -> None:
 
 
 # ---------------------------------------------------------------------------
-# /ui/auth/logout -- revoke + clear + Keycloak end-session redirect (AC 3)
+# POST /ui/auth/logout -- revoke + clear + Keycloak end-session redirect (AC 3)
 # ---------------------------------------------------------------------------
 
 
@@ -1130,9 +1130,9 @@ def test_logout_revokes_session_and_clears_cookie_and_redirects_to_end_session()
         _mock_oidc_metadata(mock_router)
         client = TestClient(_build_app(), follow_redirects=False)
         client.cookies.set(SESSION_COOKIE_NAME, str(session_id))
-        response = client.get("/ui/auth/logout")
+        response = client.post("/ui/auth/logout")
 
-    assert response.status_code == 302
+    assert response.status_code == 303
     location = response.headers["location"]
     # End-session endpoint with the BFF's two parameters.
     assert location.startswith(_END_SESSION_ENDPOINT)
@@ -1162,18 +1162,21 @@ def test_logout_redirects_to_login_when_end_session_endpoint_absent() -> None:
     with respx.mock(assert_all_called=False) as mock_router:
         _mock_oidc_metadata(mock_router, include_end_session=False)
         client = TestClient(_build_app(), follow_redirects=False)
-        response = client.get("/ui/auth/logout")
-    assert response.status_code == 302
+        response = client.post("/ui/auth/logout")
+    assert response.status_code == 303
     assert response.headers["location"] == f"{_BACKPLANE_URL}/ui/auth/login"
 
 
 def test_logout_without_cookie_still_redirects_and_clears() -> None:
-    """An anonymous ``/ui/auth/logout`` hit drops nothing but still redirects."""
+    """An anonymous ``POST /ui/auth/logout`` drops nothing but still redirects.
+
+    This app has no CSRF middleware; the handler alone is under test.
+    """
     with respx.mock(assert_all_called=False) as mock_router:
         _mock_oidc_metadata(mock_router)
         client = TestClient(_build_app(), follow_redirects=False)
-        response = client.get("/ui/auth/logout")
-    assert response.status_code == 302
+        response = client.post("/ui/auth/logout")
+    assert response.status_code == 303
     # Still bounces to the end-session URL so an IdP-side session
     # the operator may have under a different tab also gets a
     # clean termination.
