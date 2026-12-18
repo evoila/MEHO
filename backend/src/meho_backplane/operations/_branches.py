@@ -202,13 +202,13 @@ def _substitute_path(path_template: str, path_params: dict[str, Any]) -> str:
     still percent-encoded -- only the reserved structural chars differ.
     ``?`` and ``#`` are never in the reserved safe set (see
     :data:`_RFC6570_RESERVED_SAFE`), so a value can never open a query string
-    or fragment; and before either form encodes the value, a ``..`` traversal
+    or fragment; and before either form encodes the value, a ``.`` or ``..``
     dot-segment (:func:`~meho_backplane.operations._rfc6570.has_dot_segment`)
     is rejected -- so the resolved wire path can never address a resource
     outside the op's declared template, which is what the governance/audit
     gate authorised on ``descriptor.op_id`` (#S04).
 
-    Missing path vars raise :class:`KeyError`, and a ``..`` dot-segment value
+    Missing path vars raise :class:`KeyError`, and a ``.`` or ``..`` value
     raises :class:`ValueError`, so the dispatcher's caller surfaces both as a
     caller-side ``invalid_params`` fault rather than producing a request with
     a literal ``{var}`` -- or a traversed path -- in the URL. The lookup is
@@ -223,8 +223,8 @@ def _substitute_path(path_template: str, path_params: dict[str, Any]) -> str:
         value = str(path_params[name])
         if has_dot_segment(value):
             raise ValueError(
-                f"path parameter {name!r} may not contain a '..' path-traversal "
-                "segment; supply a value without parent-directory references"
+                f"path parameter {name!r} may not contain a '.' or '..' path-traversal "
+                "segment; supply a value without dot segments"
             )
         safe = _RFC6570_RESERVED_SAFE if operator in ("+", "#") else ""
         return quote(value, safe=safe)

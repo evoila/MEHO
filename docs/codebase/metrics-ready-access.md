@@ -15,8 +15,9 @@ The backplane serves these pages without the JWT auth chain:
 What is true now:
 
 - `/metrics` and the `features` block of `/ready` answer only a caller that
-  sends the metrics token. A chart install always has one: the chart makes
-  it (see "The chart" below).
+  sends the metrics token. With no token set they answer no one, unless
+  `METRICS_ALLOW_UNAUTHENTICATED` is on. A chart install has a token by
+  default: the chart makes it (see "The chart" below).
 - The API docs pages are off unless `API_DOCS_ENABLED` is set.
 - `/ready` runs its probes at most once per short window, so a caller who
   needs no login cannot make the probes run on every call.
@@ -25,18 +26,25 @@ What is true now:
 
 `meho_backplane/metrics_access.py` has two pieces:
 
-- `has_metrics_access(request) -> bool` — `True` when the token is unset, or
+- `has_metrics_access(request) -> bool` — with the token set, `True` only
   when the request sends `Authorization: Bearer <token>` with the matching
-  token. It never logs and never raises.
+  token. With no token, `True` only when `METRICS_ALLOW_UNAUTHENTICATED` is
+  on. It never logs and never raises.
 - `verify_metrics_access` — a FastAPI dependency built on that check. It
   raises `401` when the check fails. Only `/metrics` declares it.
 
 Behaviour:
 
 - **No token.** When `Settings.metrics_auth_token` (`METRICS_AUTH_TOKEN`) is
-  empty, both endpoints are open and `/ready` returns the full body. That is
-  the state of a bare image run, and of a chart install with
-  `metricsAuth.enabled: false`.
+  empty (or only spaces), the guard fails closed: `/metrics` answers
+  `401 metrics_auth_required` to every caller, and `/ready` gives the
+  verdict and checks but no `features`. That is the state of a bare image
+  run.
+- **No token, opted in.** With `METRICS_ALLOW_UNAUTHENTICATED` set to a true
+  value (`Settings.metrics_allow_unauthenticated`), both endpoints are open
+  and `/ready` returns the full body. Only the exact true spellings count;
+  any other value keeps the guard closed. The chart sets it for
+  `metricsAuth.enabled: false`. It is ignored once a token is set.
 - **`/metrics` with the token set.** It requires
   `Authorization: Bearer <token>`. A missing / malformed / mismatched header is
   refused `401 metrics_auth_required` with a `WWW-Authenticate: Bearer`
@@ -107,7 +115,9 @@ liveness and readiness probes need no change and no header.
 - The readiness probe is unchanged: `/ready` gives the verdict without a
   header.
 - `metricsAuth.existingSecret` names an operator-owned Secret instead;
-  `metricsAuth.enabled: false` sets no token.
+  `metricsAuth.enabled: false` sets no token and sets
+  `METRICS_ALLOW_UNAUTHENTICATED=true`, so both endpoints stay open as the
+  values file says.
 
 ## `/ready` runs the probes at most once per window
 
@@ -133,8 +143,11 @@ the schema use it in-process. In the chart, set the env var with `extraEnv`.
 
 ## Tests
 
-- `backend/tests/test_metrics_access.py` — `/metrics` 401s without the
-  token (missing / wrong / non-bearer) and admit with the correct bearer,
+- `backend/tests/test_metrics_access.py` — with no token, `/metrics` 401s
+  and `/ready` has no `features` for every caller (also for a blank token
+  and an unclear opt-in value); the opt-in opens both and is ignored once
+  a token is set; the token never shows in a refusal. With the token,
+  `/metrics` 401s without it (missing / wrong / non-bearer) and admits the correct bearer,
   `/ready` verdict without `features` for no / wrong / non-bearer headers
   (503 not ready and 200 ready), `/ready` full body with the correct bearer,
   and `/healthz` always 200.
@@ -148,4 +161,5 @@ the schema use it in-process. In the chart, set the env var with `extraEnv`.
 - `backend/tests/test_chart_metrics_auth.py` — the chart renders the Secret,
   the `secretKeyRef` env and the ServiceMonitor `authorization` block by
   default, uses an operator-named Secret instead when given one, and renders
-  none of them with `metricsAuth.enabled: false`.
+  none of them with `metricsAuth.enabled: false` (which sets
+  `METRICS_ALLOW_UNAUTHENTICATED=true` instead).

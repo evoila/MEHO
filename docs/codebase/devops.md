@@ -3928,9 +3928,47 @@ path. Migration backward-compat (`migration-compat.yml`), dependency
 license scan (`dependency-license-check.yml`), secret scan
 (`secret-scan.yml`), and the SAST stack (`security-scan.yml`) all stay
 in their dedicated workflows. There, the `Semgrep SAST` job sends every
-finding of its four rule packs (error, warning and info) to the GitHub
-Security tab and shows new ones as annotations on pull requests, but it
-fails only on a finding from an error-level rule.
+finding of its four rule packs and the MEHO rules (error, warning and
+info) to the GitHub Security tab and shows new ones as annotations on
+pull requests, but it fails only on a finding from an error-level rule.
+
+### MEHO Semgrep rules (`.semgrep/rules/`)
+
+The `Semgrep SAST` job also runs MEHO's own rules. They check the rules of
+this codebase that the registry packs cannot know. Every rule is error
+level, so a finding fails the required check.
+
+| Rule | Reports |
+|---|---|
+| `meho-shell-command` | `shell=True`, `os.system`, `os.popen`, `asyncio.create_subprocess_shell` |
+| `meho-ssh-command-from-params` | a value from the operation's `params` in an SSH command (`_run_command`) without `shlex.quote`, `int(...)` or a check against a fixed list |
+| `meho-powershell-script-from-params` | a value from `params` in a `pwsh_run` or `encode_pwsh_command` script without `ps_single_quote`, `int(...)` or a check against a fixed list |
+| `meho-sql-string-built` | SQL text built with an f-string, `+`, `%` or `.format` in `text(...)`, `.execute(...)` and the like |
+| `meho-httpx-client-unpinned` | a connector `httpx` client with no `transport=` (use `build_http_client` or a pinned transport) |
+| `meho-tls-verify-off` | `verify=False` or `ssl=False` |
+| `meho-vault-direct-call` | `hvac.Client(...)` or a KV call outside the reviewed Vault files |
+| `meho-yaml-unsafe-load` | a YAML load that is not safe (`yaml.load` without `SafeLoader`, `unsafe_load`, `full_load`) |
+| `meho-xml-stdlib-parse` | XML parsed with the standard library or `lxml` (use `defusedxml`) |
+| `meho-route-without-login` | a route with no signed-in caller or login check in its parameters and no `dependencies=`. A login check counts only as the type (`Operator`), inside `Depends(...)`/`Security(...)`, or as a module-level name such as `_require_operator`; a plain `verify_tls: bool` or `is_admin: bool` does not |
+
+The taint rules (`params` into a command or script) treat a call to a
+helper as safe, so a helper that builds and quotes the text is trusted.
+Only string building (f-string, `+`, `.format`, `.join`) carries a value
+through.
+
+Each rule has a fixture file in `.semgrep/rules/tests/` with the same
+name: `# ruleid:` marks a line the rule must report, `# ok:` a line it
+must not. The step "Test the MEHO rules" runs
+`semgrep --test --config .semgrep/rules .semgrep/rules/tests`. Run the same
+command, and `semgrep scan --config .semgrep/rules --error .`, before you
+change a rule. Default Semgrep scans skip folders named `tests`, so the
+registry packs never read the fixtures.
+
+A reviewed exception goes in the rule, with the reason in a comment: a
+file in `paths.exclude` (the SQL, HTTP client, Vault and YAML rules) or a
+handler name and route path in the public-route list of
+`meho-route-without-login`. Do not use `# nosemgrep`: the reason then
+sits far from the rule, and some registry rules do not honour it.
 
 ### Secret scan (`secret-scan.yml`)
 
@@ -3981,6 +4019,44 @@ so a NUL byte or a `-diff` attribute cannot hide an added line.
   sets or changes the secret. To make the check required, register the
   context `Private name check` in branch protection (a manual step, as for
   the other required contexts).
+
+### Nightly fuzz run (`fuzz-nightly.yml`)
+
+Every night the workflow sends made-up input to the parsers and the API of
+`main`, to find a crash (an unhandled error, a 500) before a caller does.
+
+- **Parsers** (`backend/tests/fuzz/test_fuzz_parsers.py`, Hypothesis): the
+  OpenAPI import, the YAML loader of the console imports, the SOAP fault
+  parser (XML), webhook bodies of every event source kind, and JSONFlux
+  `result_query` arguments run on stored rows. A parser must answer or
+  raise the error its callers turn into a clean refusal.
+- **API** (`backend/tests/fuzz/api_fuzz.py`, Schemathesis): made-up requests
+  to every route of the in-process app, without its lifespan, on the
+  per-test SQLite database. The requests carry no sign-in. A 500 fails.
+- **The checks can fail.** `test_fuzz_seeded_bugs.py` and the last tests of
+  `api_fuzz.py` plant a malformed-input bug and expect the same check to
+  catch it.
+- **Two profiles** (`backend/tests/fuzz/_profile.py`, `MEHO_FUZZ_PROFILE`):
+  the parser tests also run in the unit shards of every pull request with
+  `ci` (40 fixed inputs per test). The nightly run uses `nightly` (3000
+  random inputs). `api_fuzz.py` has no `test_` prefix, so only the nightly
+  run collects it.
+- **Schemathesis is in the `fuzz` dependency group**, not `dev`. The
+  nightly `api` job installs it with `uv sync --locked --group fuzz`; the
+  pull request jobs get it through `--all-groups`. It brings `jsonschema-rs`,
+  which `openapi-spec-validator` then picks. The OpenAPI import builds its
+  own `jsonschema` validator (`_metaschema_validator`), so its refusals keep
+  the same text with or without `jsonschema-rs`.
+- The security fuzz tests of `backend/tests/test_fuzz_*.py` (quoting, path
+  parameters, the address guard, redaction) are separate: they run on every
+  pull request with one fixed setting (`tests/_fuzz_settings.py`).
+- **Crash reports stay private.** The job log shows only the counts. The
+  pytest output and the failing inputs are encrypted with the repository
+  secret `FUZZ_REPORT_KEY` and kept as a 14-day artifact. Decrypt with
+  `gpg --decrypt fuzz-report.tar.gz.gpg | tar -xz`. A failed run with no
+  key set fails its report step too.
+- A failing input found at night goes into the test as an `@example`
+  with its fix, so the pull request run checks it from then on.
 
 ### Coverage handoff to SonarCloud
 
@@ -4283,11 +4359,14 @@ their isolation posture:
 | `dependency-license-check.yml` | yes (`pip install -e ./backend` runs the build backend) | **route**, all 3 jobs (#6325); the jobs are skipped in the merge queue (#6350) |
 | `readme-version-check.yml` | yes (inline shell over PR content) | **route** (#6325); no merge-queue trigger (#6350) |
 | `plugin-version-check.yml` | yes (runs `check_plugin_version.py`) | **route** (#6325) for pull requests; the merge-queue run uses a hosted runner (#6350) |
+| `advisory-ledger-check.yml` | yes (runs `scripts/release/check_advisory_ledger.py` over the CHANGELOG and the advisory ledger) | **route**; no merge-queue trigger. On a `v*` tag push it also fails a GA tag (v1.0.0 and later) with an *Owed* ledger row; `image.yml` runs the same check on a tag before it builds |
 | `linux-server-test.yml` | yes (shellcheck, and the unit tests run `deploy/linux-server/install.sh` against stub commands) | **route**: fork PR → disposable GitHub-hosted runner |
+| `k8s-policies.yml` | yes (runs `scripts/ci/check_k8s_policies.sh`: kubeconform, `kyverno test`, the Policy Controller tester and `falco -V` over `deploy/k8s-policies/`) | **hosted runner** for every event; path-scoped and advisory; reads no secret. See [k8s-policy-bundle.md](k8s-policy-bundle.md) |
 | `secret-scan.yml` | yes (`docker run` TruffleHog and a second scanner binary over PR content) | **hosted runner** for pull requests; both scanner jobs are skipped in the merge queue (#6350) |
 | `security-scan.yml` | yes (Semgrep over PR content) | **fork guard** on the Semgrep job (skip on fork PR — the job pulls its scan image from the internal image proxy, which a GitHub-hosted runner cannot reach; the required context still runs on `merge_group` + `push`); the `python-deps` job runs on GitHub-hosted `ubuntu-latest` for pull requests, is skipped in the merge queue (#6350), and only reads `backend/uv.lock` |
 | `private-names-check.yml` | yes (runs `scripts/ci/check_private_names.py` from the checkout of the pull request over its added lines) | **hosted runner** for every event, also the merge queue; a fork pull request gets no secrets, so the job prints a note and skips the checkout |
 | `security-weekly.yml` | no (`schedule` and `workflow_dispatch` only; trivy reads the lock files of `main`) | GitHub-hosted `ubuntu-latest`; built-in token is `contents: read`; the findings go to a private repo with a separate token (repository secrets `SECURITY_FINDINGS_REPO` and `SECURITY_FINDINGS_TOKEN`, so the log masks the repo name), so a finding is never public before its fix. all severities are reported. `scripts/ci/security_weekly_issue.py` opens one issue or comments only the new findings |
+| `fuzz-nightly.yml` | no (`schedule` and `workflow_dispatch` only; fuzzes the code of `main`) | GitHub-hosted `ubuntu-latest`; built-in token is `contents: read`; the log shows only counts, and the crash report is kept only encrypted with the repository secret `FUZZ_REPORT_KEY`, so a crash input is never public before its fix. See "Nightly fuzz run" |
 | `unit-test-map-check.yml` | no (`workflow_run` after a nightly CI run; checks out nothing and only reads the API) | GitHub-hosted `ubuntu-latest`; job token `actions: read` only (the job's own `permissions` list replaces the workflow's `contents: read`) |
 | `docs-site.yml`, `quality-gate.yml` | n/a | already on GitHub-hosted `ubuntu-latest` / `workflow_run` (trusted); `docs-site.yml` `build` stays in the merge queue on a hosted runner (#6350) |
 
@@ -4320,7 +4399,8 @@ their isolation posture:
   Trusted refs (same-repo PR, `push`, `merge_group`) stay on the internal
   pool. `migration-compat.yml`, `linux-server-test.yml`, `compat-gates.yml`,
   `dependency-license-check.yml`, `migration-heads.yml`,
-  `plugin-version-check.yml` and `readme-version-check.yml` use this
+  `plugin-version-check.yml`, `readme-version-check.yml` and
+  `advisory-ledger-check.yml` use this
   expression. (#4626 step 2 had moved the last five to plain
   `ubuntu-latest`; #6325 moved them back, so a busy evening of hosted jobs
   does not stop them.)

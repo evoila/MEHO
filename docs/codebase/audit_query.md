@@ -900,7 +900,9 @@ client).
   `Meho-Session-Id` header. When no agent run or MCP session is bound,
   the rows of that request carry it as `agent_session_id`, and their
   payload has `session_from_client: true`. That key tells a CLI login
-  session apart from an agent run or an MCP session.
+  session apart from an agent run or an MCP session. The header is not
+  read on `/mcp`, and a version-8 id in it is ignored (B-031), so it
+  cannot put rows in a signed MCP session.
 - A call without either header (a plain REST call, an MCP client that
   sends none) still lands with a NULL `agent_session_id`.
 
@@ -1025,8 +1027,11 @@ trace route give the same 404, a list gives no row.
 The `shape="tree"` path of `query_audit` passes the caller's own `sub` as
 `owner_sub` for every caller, a person too. Each stored row names the login
 of the checked token. So a session id the client sends, also in the
-`Mcp-Session-Id` header, shows no row of another login, even when the
-caller wrote rows of its own into that session. A runner never reaches these routes
+`Mcp-Session-Id` header, shows no row of another login. The MCP endpoint
+also refuses a `Mcp-Session-Id` that MEHO did not give to the calling login
+in its tenant (HTTP 404, B-031, `mcp/session_binding.py`), so a caller cannot write rows
+of its own into the session of another login, and the tenant_admin replay
+of a session holds only the rows of its owner. A runner never reaches these routes
 (`runner_scope_violation`), and an agent acts with at most the operator
 role, so it never reaches the tenant_admin replay paths. The rows of a
 call that a person approved and ran are the person's rows: the agent that

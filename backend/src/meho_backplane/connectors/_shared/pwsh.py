@@ -125,11 +125,13 @@ from typing import Any
 import structlog
 
 __all__ = [
+    "PS_WILDCARD_PATTERN",
     "PWSH_DEFAULT_DEPTH",
     "PwshRunError",
     "encode_pwsh_command",
     "ps_single_quote",
     "pwsh_run",
+    "refuse_ps_wildcard",
     "strip_clixml",
 ]
 
@@ -273,6 +275,29 @@ def ps_single_quote(value: str) -> str:
     if not isinstance(value, str):
         raise TypeError(f"ps_single_quote expects a str, got {type(value).__name__}")
     return "'" + "".join(c + c if c in _PS_SINGLE_QUOTES else c for c in value) + "'"
+
+
+#: The wildcard characters of a PowerShell ``-Name`` pattern. Many write
+#: cmdlets (``Stop-Service``, ``Stop-VM``, ``Remove-VMSnapshot``) read
+#: ``-Name`` as a pattern, so ``'*'`` acts on every object that matches.
+#: Single quotes do not stop this: the cmdlet, not the parser, expands it.
+#: Use it as a schema ``not.pattern`` and in :func:`refuse_ps_wildcard`.
+PS_WILDCARD_PATTERN: str = "[*?\\[\\]]"
+_PS_WILDCARD_RE: re.Pattern[str] = re.compile(PS_WILDCARD_PATTERN)
+
+
+def refuse_ps_wildcard(value: str, *, what: str, cmdlet: str) -> None:
+    """Raise :exc:`ValueError` when *value* holds ``*``, ``?``, ``[`` or ``]``.
+
+    A write must act on one exact object. The handler calls this before it
+    builds the script, so a value that skipped the schema check still sends
+    nothing.
+    """
+    if _PS_WILDCARD_RE.search(value):
+        raise ValueError(
+            f"{what} {value!r} has a wildcard character (* ? [ ]); "
+            f"{cmdlet} would act on every one that matches. Give one exact name."
+        )
 
 
 def _connector_seam(connector: Any, attr: str, default: str) -> str:

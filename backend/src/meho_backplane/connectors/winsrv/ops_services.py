@@ -20,6 +20,9 @@ The operator-supplied service ``name`` is interpolated only inside a
 single-quoted PowerShell literal via
 :func:`~meho_backplane.connectors._shared.pwsh.ps_single_quote` (embedded
 ``'`` doubled — complete escaping inside a single-quoted PowerShell string).
+``Start-Service`` / ``Stop-Service`` / ``Restart-Service`` read ``-Name`` as
+a wildcard pattern, so the lifecycle writes refuse a name with ``*``, ``?``,
+``[`` or ``]``: ``Stop-Service -Name '*'`` would stop every service.
 The transport is ``powershell -EncodedCommand`` (base64 UTF-16LE), so the
 shell never parses the script — only the PowerShell parser does.
 
@@ -35,7 +38,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
-from meho_backplane.connectors._shared.pwsh import ps_single_quote, pwsh_run
+from meho_backplane.connectors._shared.pwsh import (
+    PS_WILDCARD_PATTERN,
+    ps_single_quote,
+    pwsh_run,
+    refuse_ps_wildcard,
+)
 from meho_backplane.connectors.winsrv.ops import SSH_TRANSPORT_NOTE, WinsrvOp, normalise_json_rows
 from meho_backplane.operations.attribute_rules import Credential
 from meho_backplane.operations.effect_sentence import register_effect_sentence
@@ -125,6 +133,7 @@ async def _service_action(
     :class:`~meho_backplane.connectors._shared.pwsh.PwshRunError`. On success
     the trailing ``Get-Service`` reads back the resulting ``Status``.
     """
+    refuse_ps_wildcard(name, what="service name", cmdlet=cmdlet)
     quoted = ps_single_quote(name)
     script = (
         "$ErrorActionPreference = 'Stop'; "
@@ -179,6 +188,16 @@ _NAME_PROP: dict[str, Any] = {
     "minLength": 1,
     "pattern": "\\S",
     "description": "The Windows service short name (the ``Name`` column, e.g. ``MSSQLSERVER``).",
+}
+
+#: The name of a lifecycle write: one exact service, never a wildcard pattern.
+_ACTION_NAME_PROP: dict[str, Any] = {
+    **_NAME_PROP,
+    "not": {"pattern": PS_WILDCARD_PATTERN},
+    "description": (
+        "The Windows service short name (the ``Name`` column, e.g. ``MSSQLSERVER``). "
+        "One exact name: ``*``, ``?``, ``[`` and ``]`` are refused."
+    ),
 }
 
 _LIST_RESPONSE_SCHEMA: dict[str, Any] = {
@@ -238,7 +257,7 @@ def _action_op(
         ),
         parameter_schema={
             "type": "object",
-            "properties": {"name": _NAME_PROP},
+            "properties": {"name": _ACTION_NAME_PROP},
             "required": ["name"],
             "additionalProperties": False,
         },

@@ -44,6 +44,10 @@ The start step `check_removed_variables` in
   value, also `false`, only gets the warning. A start that stops first
   writes the warning of every variable that is set, also of the one that
   stops it.
+- The migration runner (`python -m meho_backplane.db.migrate`, the chart's
+  migration Job and init container) runs the same step before it opens
+  the database. A variable that stops the start also stops the migration,
+  so the database of such an install is not migrated first.
 
 `removed_variables.py` is the only file under `meho_backplane` that names
 these variables. The Helm chart has no keys for them.
@@ -175,11 +179,9 @@ routing:
   click in the web console, and an agent login, a service login or a
   hosted agent run is refused before anything waits.
 - The part is accepted, stored, shown in the diff and exported on every
-  install. The routes (`/api/v1/policy/validate`, `import`, `export`)
-  and `policy.apply` (its approval card and its run) pass
-  `custom_policy=True` to `build_plan`, `apply_policy` and
-  `export_policy`, so they always read the `risk_levels` part and list
-  what personal agent rules let run at once.
+  install. `build_plan`, `apply_policy` and `export_policy` always read
+  the `risk_levels` part, and the plan always lists what personal agent
+  rules let run at once.
 - A tenant's file that holds the key `limits` is refused whatever its
   value: "`limits` belongs to the install's policy file. Only a platform
   admin sets the outer limit; a tenant's file stays inside it." An empty
@@ -192,12 +194,7 @@ routing:
 - The export of the install's file writes `limits`, and the exported file
   imports again with "No change.".
 - `agent_limit(install_document, caller)` in `policy/limits.py` reads the
-  stored limit of one kind of agent. `personal_agent_limit(...,
-  custom_policy=...)` is the reader of the old personal agent rules; the
-  import plan calls it with `custom_policy=True`, and without it the answer
-  is `safe`. `install_personal_agent_limit(session,
-  custom_policy=...)` reads the install's stored policy (`tenant_id IS
-  NULL`) with it. A stored value that MEHO cannot read (not a mapping, or
+  stored limit of one kind of agent. A stored value that MEHO cannot read (not a mapping, or
   not a limit level) never counts as a looser limit: the answer is `safe`,
   the strictest limit, and one warning `policy_limit_not_readable` names
   the stored place (for example `install:limits.personal_agent`). No call
@@ -1076,26 +1073,9 @@ is one sentence that names the entry:
 - Two entries that give one operation a different category (or a different
   value for one label key) at the same level.
 - **Routing** (`policy/routing.py`, `routing_mistakes`): an unknown
-  category or risk level in `match`; a group kind that may approve none of
-  the changes the entry routes ("`routing[N]` asks `ROLE`, but `ROLE` has
-  no `approve` rule for these changes."); and a risk level that no group
-  kind of the entry may approve ("A LEVEL change in category CAT can wait,
-  but no role may approve it. It would wait until it expires."). An entry
-  without `risk` is checked on all four risk levels. Readers never
-  approve; Operators approve only `safe` and `caution`
-  changes of other people.
-- **Routing and the role floor** (`policy/validate.py`,
-  `_routing_floor_mistakes`): only Admins approve an operation that needs
-  the `tenant_admin` role (for example `targets.register`). For each known
-  operation with that floor, the check works like the run: for each risk
-  level the operation can wait at (its level and every level above), the
-  first entry that fits wins (by its category, its connector, and a
-  `risk` that is that level, or no `risk`). Only that entry is checked.
-  When it does not ask Admins, that is a mistake ("`routing[N]` fits
-  `OP` of connector `C`, but only MEHO-Admins may approve it and the entry
-  does not ask them. It would wait until it expires."). So an earlier
-  entry with `risk: caution` that asks Admins covers the `caution` level,
-  and a later entry is not checked at that level.
+  category or risk level in `match`. The section is stored as data and
+  decides nothing, so the import does not check who an entry asks: the
+  approve rule and the `approvals` part decide who may approve.
 
 - **Limits** (`policy/limits.py`, `limits_mistakes`): the check reads
   whether the file has the key `limits`, not whether it has a value. A

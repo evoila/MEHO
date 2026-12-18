@@ -684,6 +684,50 @@ async def test_k8s_ls_namespace_kind_with_rbac_403_records_error() -> None:
     assert kinds_by_label["pods"]["count"] == 0
 
 
+@pytest.mark.asyncio
+async def test_k8s_ls_kind_error_shows_api_message_without_headers() -> None:
+    """An API error answer on one kind shows its status and message, not the headers."""
+    from kubernetes_asyncio.client.exceptions import ApiException
+
+    header_secret = "made" + "UpCookieValue" + "42"
+    answer = MagicMock(
+        status=403,
+        reason="Forbidden",
+        data=b'{"kind": "Status", "message": "events is forbidden", "code": 403}',
+    )
+    answer.getheaders.return_value = {"Set-Cookie": f"session={header_secret}"}
+    forbidden = ApiException(http_resp=answer)
+    connector = _make_connector()
+    core_v1_instance = MagicMock()
+    for kind_label, method_name in K8S_NAMESPACED_KIND_LISTERS:
+        if kind_label == "events":
+            setattr(core_v1_instance, method_name, AsyncMock(side_effect=forbidden))
+        else:
+            resp = MagicMock()
+            resp.items = []
+            resp.metadata = V1ListMeta(remaining_item_count=0)
+            setattr(core_v1_instance, method_name, AsyncMock(return_value=resp))
+    with (
+        patch(
+            "kubernetes_asyncio.config.new_client_from_config_dict",
+            new_callable=AsyncMock,
+            return_value=MagicMock(close=AsyncMock()),
+        ),
+        patch(
+            "meho_backplane.connectors.kubernetes.connector.client.CoreV1Api",
+            return_value=core_v1_instance,
+        ),
+    ):
+        result = await connector.k8s_ls(_make_operator(), _TARGET, {"path": "/argocd"})
+
+    kinds_by_label = {entry["kind"]: entry for entry in result["kinds"]}
+    assert kinds_by_label["events"]["count"] is None
+    assert kinds_by_label["events"]["error"] == (
+        "ApiException: HTTP 403 Forbidden: events is forbidden"
+    )
+    assert header_secret not in repr(result)
+
+
 # ---------------------------------------------------------------------------
 # Tests -- k8s.ls /<namespace>/<kind> forwarding via execute()
 # ---------------------------------------------------------------------------

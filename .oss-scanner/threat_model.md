@@ -136,9 +136,13 @@ Kubernetes cluster.
     - PowerShell runs over SSH with `-EncodedCommand`, and values are
       single-quoted (`connectors/_shared/pwsh.py`). Used by the Windows,
       Active Directory, DNS, failover cluster and Hyper-V connectors.
+      Writes whose cmdlet reads `-Name` as a pattern refuse `*`, `?`,
+      `[` and `]` (`refuse_ps_wildcard`, used by winsrv and Hyper-V).
     - URL paths: path parameters are percent-encoded, and dot segments
       (`.` or `..` in a path) are refused (`_substitute_path` in
-      `operations/_branches.py`).
+      `operations/_branches.py`). Kubernetes API requests with an encoded
+      `/` or a dot segment in the path are refused before they are sent
+      (`connectors/kubernetes/_path_parts.py`).
     - SQL and database commands: Postgres sessions are read-only
       (`connectors/postgres/session.py`); MSSQL checks identifiers and
       binds parameters (`connectors/mssql/session.py`); MongoDB allows a
@@ -419,6 +423,11 @@ cd /src/cli && go test ./...
   - Backend: a pytest test under `backend/tests/` that uses the
     in-process app and the helpers above.
   - CLI: a Go test under `cli/`.
+- Check backend reproducers offline before you send them:
+  `python .oss-scanner/hunt.py verify findings.json`. It keeps only the
+  findings whose reproducer fails on every run with no network.
+  `python .oss-scanner/hunt.py prompt --slice <path>` prints a hunting
+  brief for one part of the code.
 - Add a fix as a `git diff` against `main`, with a test that fails
   before the fix and passes after it.
 - Send it to security@meho.ai. We follow the coordinated disclosure

@@ -298,6 +298,38 @@ async def test_service_actions_build_cmdlet(handler: Any, cmdlet: str, action: s
     }
 
 
+@pytest.mark.parametrize(
+    ("op_id", "handler"),
+    [
+        ("winsrv.service.start", winsrv_service_start),
+        ("winsrv.service.stop", winsrv_service_stop),
+        ("winsrv.service.restart", winsrv_service_restart),
+    ],
+)
+@pytest.mark.parametrize("name", ["*", "Win*", "W32Tim?", "[a-z]*", "SSH]"])
+async def test_service_actions_refuse_a_wildcard_name(op_id: str, handler: Any, name: str) -> None:
+    """``-Name`` of these cmdlets is a wildcard pattern: ``*`` would act on every service.
+
+    Refused in the schema and again in the handler, before any command runs.
+    """
+    op = next(op for op in WINSRV_OPS if op.op_id == op_id)
+    assert validate_params(op.parameter_schema, {"name": name}) != []
+    connector = WinsrvConnector()
+    run_mock = _run('{"ok":true,"name":"x","status":"Running"}')
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(ValueError, match="wildcard"),
+    ):
+        await handler(connector, _TARGET, {"name": name})
+    run_mock.assert_not_awaited()
+
+
+async def test_service_get_still_takes_any_name() -> None:
+    """The read keeps its schema: a wildcard there only widens a read."""
+    op = next(op for op in WINSRV_OPS if op.op_id == "winsrv.service.get")
+    assert validate_params(op.parameter_schema, {"name": "W32*"}) == []
+
+
 # ---------------------------------------------------------------------------
 # features group
 # ---------------------------------------------------------------------------

@@ -19,13 +19,16 @@ Route inventory
   :class:`PairAddonRequest`. 201 with a one-time
   :class:`PairAddonResult` (the freshly-minted ``client_secret``); 409 on a
   contract-version skew or a duplicate pairing; 422 on a bad name; 503/502
-  when Keycloak admin is unconfigured / failing. Role: ``tenant_admin``.
+  when Keycloak admin is unconfigured / failing. Role: ``tenant_admin``,
+  and a person only: a service, agent or runner login gets 403
+  ``human_principal_required``.
 * ``GET /api/v1/addons/pairings`` — list active pairings (``{items,
   next_cursor}`` envelope). Role: ``operator``.
 * ``GET /api/v1/addons/pairings/{name}`` — fetch one pairing. 404 when
   absent / cross-tenant. Role: ``operator``.
 * ``DELETE /api/v1/addons/pairings/{name}`` — unpair. 204 on success; 404
-  when absent; 503/502 on Keycloak admin failure. Role: ``tenant_admin``.
+  when absent; 503/502 on Keycloak admin failure. Role: ``tenant_admin``,
+  and a person only (403 ``human_principal_required`` for a machine login).
 * ``POST /api/v1/addons/pairings/{name}/heartbeat`` — the paired add-on
   reports liveness (stamps ``last_seen_at``). Requires a **service**
   principal (403 otherwise); 404 when the add-on is not paired.
@@ -49,7 +52,7 @@ from meho_backplane.auth.keycloak_admin import (
     KeycloakAdminNotConfiguredError,
 )
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import ensure_human_principal, require_role
 from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.operations.addon_pairing import (
     AddonAlreadyPairedError,
@@ -79,6 +82,20 @@ router = APIRouter(prefix="/api/v1/addons/pairings", tags=["addon-pairing"])
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
 _require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
 _require_jwt = Depends(verify_jwt_and_bind)
+
+_PAIRING_NEEDS_PERSON: Final[str] = (
+    "only a person can pair or unpair an add-on, because pairing makes a "
+    "lasting login with its own secret. A person with the tenant_admin role "
+    "runs `meho addon pair <name>` or `meho addon unpair <name>` with their "
+    "own sign-in."
+)
+
+
+def _require_person(operator: Operator = _require_jwt) -> Operator:
+    """Refuse a service, agent or runner login before the route runs."""
+    ensure_human_principal(operator, remediation=_PAIRING_NEEDS_PERSON)
+    return operator
+
 
 _OP_IDS: Final[dict[str, str]] = {
     "list": "addon.list",
@@ -114,7 +131,12 @@ def _handle_admin_error(exc: KeycloakAdminError) -> HTTPException:
     )
 
 
-@router.post("", response_model=PairAddonResult, status_code=http_status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=PairAddonResult,
+    status_code=http_status.HTTP_201_CREATED,
+    dependencies=[Depends(_require_person)],
+)
 async def pair_addon(
     payload: PairAddonRequest,
     operator: Operator = _require_admin,
@@ -190,7 +212,11 @@ async def show_pairing(
     return entry
 
 
-@router.delete("/{name}", status_code=http_status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{name}",
+    status_code=http_status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(_require_person)],
+)
 async def unpair_addon(
     name: Annotated[str, Path()],
     operator: Operator = _require_admin,

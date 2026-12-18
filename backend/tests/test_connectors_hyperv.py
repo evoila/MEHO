@@ -61,6 +61,7 @@ from meho_backplane.connectors.hyperv.ops_vms import (
     hyperv_vms_state,
 )
 from meho_backplane.connectors.registry import product_impl_id_round_trips
+from meho_backplane.operations._validate import validate_params
 from meho_backplane.settings import get_settings
 
 
@@ -524,6 +525,87 @@ async def test_power_stop_rejects_bad_mode() -> None:
     with patch.object(connector, "_run_command", run_mock), pytest.raises(ValueError):
         await hyperv_power_stop(connector, _TARGET, {"vm_name": "vm", "mode": "nuke"})
     run_mock.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# wildcard names on writes
+# ---------------------------------------------------------------------------
+
+#: Values PowerShell reads as a ``-Name`` pattern; ``*`` matches every object.
+_WILDCARD_NAMES = ["*", "sql-*", "sql-0?", "[a-z]*", "sql]"]
+
+#: Each write, a good set of params, and the field that is set to a wildcard.
+_WILDCARD_CASES = [
+    ("hyperv.power.start", hyperv_power_start, {"vm_name": "sql-01"}, "vm_name"),
+    ("hyperv.power.stop", hyperv_power_stop, {"vm_name": "sql-01", "mode": "turnoff"}, "vm_name"),
+    ("hyperv.export.vm", hyperv_export_vm, {"vm_name": "sql-01", "path": "E:\\x"}, "vm_name"),
+    ("hyperv.checkpoints.create", hyperv_checkpoints_create, {"vm_name": "sql-01"}, "vm_name"),
+    (
+        "hyperv.checkpoints.create",
+        hyperv_checkpoints_create,
+        {"vm_name": "sql-01", "checkpoint_name": "pre-cut"},
+        "checkpoint_name",
+    ),
+    *(
+        (op_id, handler, {"vm_name": "sql-01", "checkpoint_name": "pre-cut"}, field)
+        for op_id, handler in (
+            ("hyperv.checkpoints.revert", hyperv_checkpoints_revert),
+            ("hyperv.checkpoints.delete", hyperv_checkpoints_delete),
+        )
+        for field in ("vm_name", "checkpoint_name")
+    ),
+]
+
+
+@pytest.mark.parametrize(("op_id", "handler", "params", "field"), _WILDCARD_CASES)
+@pytest.mark.parametrize("wild", _WILDCARD_NAMES)
+async def test_writes_refuse_a_wildcard_name(
+    op_id: str, handler: Any, params: dict[str, Any], field: str, wild: str
+) -> None:
+    """``Stop-VM -Name '*'`` stops every VM; ``Remove-VMSnapshot`` deletes every checkpoint.
+
+    Refused in the schema and again in the handler, before any command runs.
+    """
+    op = next(op for op in HYPERV_OPS if op.op_id == op_id)
+    assert validate_params(op.parameter_schema, params) == []
+    bad = {**params, field: wild}
+    assert validate_params(op.parameter_schema, bad) != []
+    connector = HypervConnector()
+    run_mock = _run('{"ok":true}')
+    with (
+        patch.object(connector, "_run_command", run_mock),
+        pytest.raises(ValueError, match="wildcard"),
+    ):
+        await handler(connector, _TARGET, bad)
+    run_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize("name", ["sql-01", "web (old)", "pre'cut", "a.b_c-d"])
+async def test_writes_still_take_an_exact_name(name: str) -> None:
+    """Names without ``* ? [ ]`` still reach the cmdlet, single-quoted."""
+    connector = HypervConnector()
+    run_mock = _run('{"ok":true}')
+    with patch.object(connector, "_run_command", run_mock):
+        await hyperv_checkpoints_delete(
+            connector, _TARGET, {"vm_name": name, "checkpoint_name": name}
+        )
+    quoted = "'" + name.replace("'", "''") + "'"
+    assert f"Remove-VMSnapshot -Name {quoted} -VMName {quoted}" in _script_from_call(run_mock)
+
+
+def test_checkpoint_list_still_takes_a_pattern() -> None:
+    """The read keeps its schema: a wildcard there only widens a read."""
+    op = next(op for op in HYPERV_OPS if op.op_id == "hyperv.checkpoints.list")
+    assert validate_params(op.parameter_schema, {"vm_name": "sql-*"}) == []
+
+
+def test_stop_preview_names_the_wildcard_check() -> None:
+    """The approver reads that a wildcard name is refused before anything runs."""
+    from meho_backplane.connectors.hyperv.ops_power import _stop_sentence
+
+    sentence = _stop_sentence({"vm_name": "sql-01", "mode": "shutdown"})
+    assert "wildcard" in sentence
+    assert "Stop-VM -Name 'sql-01' -Force" in sentence
 
 
 # ---------------------------------------------------------------------------

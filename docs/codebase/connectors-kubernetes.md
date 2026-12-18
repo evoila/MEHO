@@ -1151,6 +1151,21 @@ raises from aiohttp). The discovery reads that
 path, but a denied discovery read still ends in an error (usually
 `ResourceNotFoundError`), not a false success.
 
+**Error text of an `ApiException`.** `str()` of an `ApiException` puts
+the whole `HTTP response headers` dump before the body, so the
+256-character cap of `extras.exception_message` cut off the API server's
+message, and the headers can hold a cookie or a token. The error builder
+`result_connector_error` uses `kubernetes_api_error_text`
+(`connectors/_shared/k8s_api_error.py`) instead: `HTTP <status> <reason>:
+<message>`, where the message is the `message` of the JSON `Status` body,
+else its `reason`, else the body text. The headers are never part of it.
+For an answer with a status, the result also has `extras.http_status` and
+the message in `extras.upstream_message`, like an httpx error. The
+`k8s.ls` count row and the `k8s.apply` dry-run note use the same text,
+and so does the reason of any preview builder that raises an
+`ApiException` (`preview_failure_reason` in `operations/_preview.py`), which
+a refused park shows as `the preview builder failed: ...`.
+
 **`k8s.apply` API-server warnings (#3842).** The API server can accept
 an apply and still send `Warning` response headers, for example when the
 manifest uses a deprecated `apiVersion`. Each entry in `applied` has a
@@ -2013,6 +2028,19 @@ conditional on a versioned entry being present.
    #750) — large row lists materialize into a `ResultHandle`, small
    ones pass through — writes the audit row, fires the broadcast event,
    and wraps the result in `OperationResult.status="ok"`.
+
+### Path check per API request (`_path_parts.py`)
+
+The client puts a value into the path with `/` encoded as `%2F`, but the API
+server decodes the path before it routes it. So a name like
+`node-a/proxy/configz` in a safe read (`k8s.cr.info`) would reach the node
+proxy, and a `.` or `..` name would drop a part of the path. The wrapper
+that `instrument_api_client()` puts on `RESTClientObject.request` first calls
+`check_path_parts(url)`: a path with an encoded `/`, or with a `.` / `..` part
+after one decode, raises `HiddenPathPartError` (a `ValueError`) and nothing is
+sent. A Kubernetes name never holds these, so no real call is refused. The
+check covers every typed call and `k8s.apply`; the `k8s.exec` websocket uses
+the name of the pod it found, not a caller value.
 
 ### Flight-recorder span per API request (`_wire_span.py`, #3841)
 

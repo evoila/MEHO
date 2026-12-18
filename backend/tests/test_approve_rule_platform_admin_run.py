@@ -71,7 +71,6 @@ async def _ask_for_a_tenant_import(embedding: AsyncMock) -> ApprovalRequest:
             scope="tenant",
             tenant_id=h.TENANT,
             content=FILE_NO_RULES.encode(),
-            custom_policy=True,
         )
     asked = await dispatch(
         operator=_tenant_admin_with_a_token(),

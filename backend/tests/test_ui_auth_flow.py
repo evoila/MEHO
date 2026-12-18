@@ -698,13 +698,36 @@ def test_callback_rejects_missing_state() -> None:
     assert response.json()["detail"] == AUTHORIZATION_STATE_EXPIRED_DETAIL
 
 
-def test_callback_expired_state_html_redirects_to_login() -> None:
-    """AC 1/2: an HTML navigation on expired ``state`` gets a 303 login restart.
+def _assert_recovery_page(response: Any, *, detail: str, message: str) -> None:
+    """The callback answered a browser with the styled recovery page, not JSON."""
+    assert response.status_code == 400
+    assert response.headers["content-type"].startswith("text/html")
+    body = response.text
+    assert f'data-error-code="{detail}"' in body
+    assert message in body
+    # The two ways back, for the installed app that has no address bar.
+    assert 'href="/ui/auth/login"' in body
+    assert "Sign in again" in body
+    assert 'href="/ui/approvals"' in body
+    assert "Back to Approvals" in body
+    # The console theme, as on every other console page.
+    assert 'data-theme="evoila-system"' in body
+    # Never cached, and never shown inside another site's frame.
+    assert response.headers.get("cache-control") == "no-store"
+    assert response.headers.get("x-frame-options") == "DENY"
+    # The callback runs before any session exists: no cookie is set.
+    assert SESSION_COOKIE_NAME not in response.cookies
 
-    The whole point of #2089 Leg 1: instead of the raw-JSON dead-end a
-    browser would render for ``{"detail": "..."}``, an operator who let
-    the login window lapse is bounced back to ``/ui/auth/login`` on one
-    click -- no hand-navigation, no cookie to clear (pre-session).
+
+_EXPIRED_MESSAGE = "This sign-in or touch link expired. Nothing was approved."
+
+
+def test_callback_expired_state_html_shows_the_recovery_page() -> None:
+    """A browser on an expired ``state`` gets a page with a way back, not raw JSON.
+
+    The installed console app has no address bar: a JSON body left the
+    person stranded. The page says nothing was approved and offers
+    "Sign in again" and "Back to Approvals".
     """
     with respx.mock(assert_all_called=False) as mock_router:
         _mock_oidc_metadata(mock_router)
@@ -713,23 +736,70 @@ def test_callback_expired_state_html_redirects_to_login() -> None:
             "/ui/auth/callback?code=test-code&state=not-a-real-state",
             headers=_HTML_ACCEPT,
         )
-    assert response.status_code == 303
-    assert response.headers["location"] == "/ui/auth/login"
-    # No dead ``meho_session`` cookie is set -- the callback runs before
-    # any session exists, so there is nothing to clear.
-    assert SESSION_COOKIE_NAME not in response.cookies
-    # Never re-cache a redirect the browser might replay stale.
-    assert response.headers.get("cache-control") == "no-store"
+    _assert_recovery_page(
+        response, detail=AUTHORIZATION_STATE_EXPIRED_DETAIL, message=_EXPIRED_MESSAGE
+    )
 
 
-def test_callback_missing_state_html_redirects_to_login() -> None:
-    """AC 1/2: a missing-``state`` HTML navigation also restarts the login flow."""
+def test_callback_missing_state_html_shows_the_recovery_page() -> None:
+    """A browser on a callback with no ``state`` gets the same page."""
     with respx.mock(assert_all_called=False) as mock_router:
         _mock_oidc_metadata(mock_router)
         client = TestClient(_build_app(), follow_redirects=False)
         response = client.get("/ui/auth/callback?code=test-code", headers=_HTML_ACCEPT)
-    assert response.status_code == 303
-    assert response.headers["location"] == "/ui/auth/login"
+    _assert_recovery_page(
+        response, detail=AUTHORIZATION_STATE_EXPIRED_DETAIL, message=_EXPIRED_MESSAGE
+    )
+
+
+def test_callback_page_load_without_accept_still_shows_the_page() -> None:
+    """``Sec-Fetch-Dest: document`` alone marks a page load, whatever ``Accept`` says."""
+    with respx.mock(assert_all_called=False) as mock_router:
+        _mock_oidc_metadata(mock_router)
+        client = TestClient(_build_app(), follow_redirects=False)
+        response = client.get(
+            "/ui/auth/callback?code=test-code&state=not-a-real-state",
+            headers={"sec-fetch-dest": "document", "accept": "*/*"},
+        )
+    _assert_recovery_page(
+        response, detail=AUTHORIZATION_STATE_EXPIRED_DETAIL, message=_EXPIRED_MESSAGE
+    )
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({"accept": "*/*"}, id="no-html-accept"),
+        pytest.param({}, id="no-accept-header"),
+        pytest.param({"accept": "text/html", "hx-request": "true"}, id="htmx"),
+        pytest.param({"accept": "text/html", "sec-fetch-dest": "empty"}, id="fetch"),
+    ],
+)
+def test_callback_expired_state_is_json_when_not_a_page_load(headers: dict[str, str]) -> None:
+    """Scripts, htmx and ``fetch`` keep the machine-readable body."""
+    with respx.mock(assert_all_called=False) as mock_router:
+        _mock_oidc_metadata(mock_router)
+        client = TestClient(_build_app(), follow_redirects=False)
+        response = client.get(
+            "/ui/auth/callback?code=test-code&state=not-a-real-state", headers=headers
+        )
+    assert response.status_code == 400
+    assert response.json() == {"detail": AUTHORIZATION_STATE_EXPIRED_DETAIL}
+
+
+def test_callback_recovery_page_does_not_repeat_the_link() -> None:
+    """Nothing from the address reaches the page: not the code, not the state."""
+    code = "made-up-secret-code-7f3a9c"
+    state = "made-up-secret-state-<script>alert(1)</script>"
+    with respx.mock(assert_all_called=False) as mock_router:
+        _mock_oidc_metadata(mock_router)
+        client = TestClient(_build_app(), follow_redirects=False)
+        response = client.get(
+            "/ui/auth/callback", params={"code": code, "state": state}, headers=_HTML_ACCEPT
+        )
+    assert response.status_code == 400
+    assert "made-up-secret" not in response.text
+    assert "<script>alert(1)</script>" not in response.text
 
 
 def test_callback_propagates_idp_error_to_400() -> None:
@@ -744,13 +814,12 @@ def test_callback_propagates_idp_error_to_400() -> None:
     assert response.json()["detail"] == "authorization_failed"
 
 
-def test_callback_idp_error_html_is_not_collapsed_to_login_restart() -> None:
-    """AC 4: a genuine IdP decline is NOT swept into the "start over" affordance.
+def test_callback_idp_error_html_shows_its_own_recovery_page() -> None:
+    """A login-server decline shows a page in a browser, with its own words.
 
-    Even with an HTML ``Accept``, ``?error=access_denied`` stays a 400
-    ``authorization_failed`` JSON body -- it is distinct from the
-    recoverable expired-state class and must remain diagnosable rather
-    than looping the operator back to a login that will decline again.
+    The page keeps the decline apart from an expired link: it names the
+    login server, and its code is ``authorization_failed``. The text the
+    login server sent is not put on the page.
     """
     with respx.mock(assert_all_called=False) as mock_router:
         _mock_oidc_metadata(mock_router)
@@ -759,8 +828,12 @@ def test_callback_idp_error_html_is_not_collapsed_to_login_restart() -> None:
             "/ui/auth/callback?error=access_denied&error_description=user-cancelled",
             headers=_HTML_ACCEPT,
         )
-    assert response.status_code == 400
-    assert response.json()["detail"] == "authorization_failed"
+    _assert_recovery_page(
+        response,
+        detail="authorization_failed",
+        message="The login server did not finish this sign-in. Nothing was approved.",
+    )
+    assert "user-cancelled" not in response.text
 
 
 def test_callback_502s_when_token_endpoint_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:

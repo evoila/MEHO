@@ -1101,9 +1101,10 @@ so the property key and the lookup key can never drift (the keying-vs-rendering
 mismatch that made these ops undispatchable at v0.19.0). Reserved expansion
 keeps `/` literal by design, so `_substitute_path` hardens the value before it
 renders (#S04): the reserved safe set excludes `?` / `#` (a path value can
-never open a query string or fragment) and a `..` traversal dot-segment
+never open a query string or fragment) and a `.` or `..` dot-segment
 (`operations/_rfc6570.has_dot_segment` — the same shared leaf) is rejected with
-`ValueError` before encoding, so the resolved wire path can never leave the op's
+`ValueError` before encoding (the HTTP client drops a `.` part, so `id="."`
+would also reach another endpoint), so the resolved wire path can never leave the op's
 declared template that the audit gate authorised. A spec declaring both
 `path` and `+path` as **path** parameters collapses onto the same bare key and
 raises `InvalidSchemaError` rather than silently dropping one. The collision
@@ -1615,9 +1616,7 @@ for their tenant, not a write to the shared row. Every other field of a
 built-in row still needs `platform_admin`.
 
 **Surfaces.** REST `PATCH /api/v1/connectors/{id}/operations/{op_id}`
-(body field `reason`), the console review drawer (the approval toggle
-asks for a reason; the risk level select offers only levels at or above
-the classification), the CLI `meho connector edit-op --safety
+(body field `reason`), the CLI `meho connector edit-op --safety
 safe|caution|dangerous|destructive --reason <text>`, and the MCP tool
 `meho_connector_edit_op`. The MCP tool passes `tighten_only=True`: it
 refuses `requires_approval=false` and any level below the current one
@@ -1628,6 +1627,10 @@ answers `202` and waits until an admin approves it in the web console;
 the ask needs no fresh sign-in (see `policy.md`, "Risk level and approval
 edits"). The MCP tool also refuses an install-wide edit that would lower
 the level of a tenant's own copy.
+The console review drawer has no control for the risk level or approval:
+each operation row shows them as read-only badges with a link to the
+Policy page (`/ui/policy`), which sets them. The row edits only the
+catalog: the enabled switch and the custom description.
 
 **Audit.** The `meho_connector_edit_op` row carries `changes`
 (`{field: {"old", "new"}}` for the risk level, approval and
@@ -1732,7 +1735,10 @@ the operation.
   checks this for the single step and for the bulk step, with the same
   text (`refuse_hidden_rows`), as the first check. In the bulk table
   such a group has no tick box, and its row gives this text first, also
-  when another operation of the group has no delete answer.
+  when another operation of the group has no delete answer. The group body
+  shows its "Confirm as suggested" turned off with the same text
+  (`GroupAttributes.not_confirmable`, from `not_confirmable_reason`), so
+  the table and the group never disagree.
 - **Who.** The role is checked against the group's scope after MEHO finds
   the group: an Admin of the tenant for a tenant import, a platform admin
   for an install import, and only a person: a machine login gets
@@ -1803,9 +1809,10 @@ the operation.
   implementation, operation id), in the tenant or for the whole install.
   The tenant's import and the install-wide import share that name, so the
   override holds for both. When the id has a tenant copy and an
-  install-wide copy, each operation row shows these two values read-only,
-  with one sentence that they hold for this tenant's import and the
-  install-wide import and are not changed in this view. A console request
+  install-wide copy, each operation row shows these two values read-only;
+  one sentence at the top of the group body says that they hold for this
+  tenant's import and the install-wide import and are not changed in this
+  view. A console request
   that changes them anyway is refused with `400
   policy_holds_for_every_copy` and stores nothing. A copy under a former
   product name has a product name of its own, so its override is its own:
@@ -1902,10 +1909,11 @@ the operation.
   credential, address from the caller. Groups with a delete, a credential
   or an address from the caller come first. A group with an operation
   whose suggestion has no delete answer, or with an imported operation of
-  a connector package that is not installed, has no tick box: its row says
-  why (a new import of the API file or the person's own answers; or the
-  package that is not installed), and a line above the table says how many
-  such groups there are. An Admin
+  a connector package that is not installed, has no tick box: its row has
+  a short badge ("needs a new import" or "from a missing package"), with the
+  full reason as its tooltip, and one banner above the table says how many
+  such groups there are and what each badge means. With no row to tick,
+  the table shows no confirm button. An Admin
   ticks the other groups (or "select all"); the button names the totals
   (`static/src/app/review-bulk-confirm.js`). The click
   (`POST .../review/confirm-groups`) needs a web session, the CSRF token

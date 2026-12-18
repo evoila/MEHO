@@ -1499,6 +1499,7 @@ working (`ops_meho_own_login_guard.py`):
 | `client.update` | every other change of a client MEHO itself signs in with | `name`, `description`; a new address in `redirectUris` or `webOrigins` when every address the client has stays; `enabled: true`; `authenticationFlowBindingOverrides` set to `""` (the client uses the realm's login flow again), but not on the approval clients (`KEYCLOAK_CLI_APPROVE_CLIENT_ID`, `UI_KEYCLOAK_APPROVE_CLIENT_ID`): their own login flow is the approval sign-in, so MEHO refuses every change of it |
 | `protocol_mapper.create` | a new mapper on a client MEHO itself signs in with: it changes the client's `protocolMappers`, which `client.update` refuses too | a new mapper on any other client |
 | `client_scope.protocol_mapper.update` | a change of a mapper of a client scope that a client MEHO itself signs in with has in `defaultClientScopes` or `optionalClientScopes` (`refuse_scope_mapper_write`) | a mapper change on any other client scope |
+| `authflow.ensure_approval_flow` | binding the approval sign-in flow as the login flow of a client MEHO itself signs in with that is not an approval client: `client.update` refuses that change too | the approval clients (the op's default `meho-cli-approve`) and any other client |
 | `realm.update` | every other change of the login realm, for example `enabled: false`, a new `realm` name, `sslRequired`, `attributes` such as `frontendUrl`, a login flow, `defaultSignatureAlgorithm` | `displayName`, `displayNameHtml`; `smtpServer`; the event settings (`eventsEnabled`, `eventsExpiration`, `eventsListeners`, `enabledEventTypes`, `adminEventsEnabled`, `adminEventsDetailsEnabled`); the languages (`internationalizationEnabled`, `supportedLocales`, `defaultLocale`); `enabled: true`; `browserFlow: "browser"` |
 
 - **MEHO's own clients** come from MEHO's settings
@@ -1530,7 +1531,13 @@ working (`ops_meho_own_login_guard.py`):
   of the SMTP password) and again when the call runs
   (`keycloak_client_update`, `keycloak_client_delete`,
   `keycloak_realm_update`, `keycloak_protocol_mapper_create`,
-  `keycloak_client_scope_protocol_mapper_update`). The run-time check reads the client or realm
+  `keycloak_client_scope_protocol_mapper_update`,
+  `keycloak_authflow_ensure_approval_flow`). The op
+  `authflow.ensure_approval_flow` registers its own check before approval
+  (`approval_flow_park_check`): it finds the client by its exact client id,
+  so the check decides on the name in the call and reads Keycloak only for
+  the realm, and only for one of MEHO's own clients that is not an approval
+  client. The run-time check reads the client or realm
   once and writes back that same read. So no approval, no standing grant
   and no run approval lets these writes through. A client that becomes one
   of MEHO's own while the request waits is refused when it runs.

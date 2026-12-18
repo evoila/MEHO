@@ -248,6 +248,7 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "memory_expiry_enabled",
         "memory_expiry_tick_interval_seconds",
         "memory_user_default_ttl_days",
+        "metrics_allow_unauthenticated",
         "metrics_auth_token",
         "openai_api_key",
         "openai_base_url",

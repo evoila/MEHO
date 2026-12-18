@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Test pods for kyverno-test.yaml. CI checks them against the real
+# registry and the public Sigstore log, so the expected results prove the
+# policy lets a release in and turns everything else away.
+#
+# The images have a digest, as in a cluster: there Kyverno first changes
+# each tag to its digest (mutateDigest), and the CLI does not.
+#   v0.51.1  sha256:c50fcfc902b8c2658f6e0cd7b106f81750e6190699cbbaed8228198e290d083b
+#   a build of the main branch (17 Dec 2026)
+#            sha256:03feba43b2df7ce93874c680c7ca295a23f2009f857ad3977cf0657896a69922
+
+# A release image: signed by image.yml on a release tag. Must pass.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: meho-release
+  namespace: meho
+spec:
+  containers:
+    - name: meho
+      image: ghcr.io/evoila/meho:v0.51.1@sha256:c50fcfc902b8c2658f6e0cd7b106f81750e6190699cbbaed8228198e290d083b
+---
+# A release image next to an image of another project. The MEHO container
+# is checked; the other one is left to the cluster's own rules. Must pass.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: meho-release-with-sidecar
+  namespace: meho
+spec:
+  containers:
+    - name: meho
+      image: ghcr.io/evoila/meho:v0.51.1@sha256:c50fcfc902b8c2658f6e0cd7b106f81750e6190699cbbaed8228198e290d083b
+    - name: pause
+      image: registry.k8s.io/pause:3.10
+---
+# A build of the main branch: signed, but as refs/heads/main. Must fail.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: meho-main-build
+  namespace: meho
+spec:
+  containers:
+    - name: meho
+      image: ghcr.io/evoila/meho@sha256:03feba43b2df7ce93874c680c7ca295a23f2009f857ad3977cf0657896a69922
+---
+# The main build in an init container, where the database migration runs.
+# Must fail, even though the main container is a release.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: meho-main-build-in-init-container
+  namespace: meho
+spec:
+  initContainers:
+    - name: migrate
+      image: ghcr.io/evoila/meho@sha256:03feba43b2df7ce93874c680c7ca295a23f2009f857ad3977cf0657896a69922
+  containers:
+    - name: meho
+      image: ghcr.io/evoila/meho:v0.51.1@sha256:c50fcfc902b8c2658f6e0cd7b106f81750e6190699cbbaed8228198e290d083b
+---
+# The main build with the registry name in capital letters. The registry
+# is the same, so the policy must still check it. Must fail.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: meho-main-build-capital-registry
+  namespace: meho
+spec:
+  containers:
+    - name: meho
+      image: GHCR.IO/evoila/meho@sha256:03feba43b2df7ce93874c680c7ca295a23f2009f857ad3977cf0657896a69922
+---
+# A MEHO digest that does not exist. No signature can be read, so the pod
+# must fail, not pass.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: meho-missing-image
+  namespace: meho
+spec:
+  containers:
+    - name: meho
+      image: ghcr.io/evoila/meho@sha256:0000000000000000000000000000000000000000000000000000000000000000
+---
+# A MEHO image with a tag only. Must fail: the check needs a digest, so
+# the node cannot run another image under the same tag later.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: meho-tag-without-digest
+  namespace: meho
+spec:
+  containers:
+    - name: meho
+      image: ghcr.io/evoila/meho:v0.51.1
+---
+# Only an image of another project. Nothing to check. Must pass.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: other-image
+  namespace: meho
+spec:
+  containers:
+    - name: pause
+      image: registry.k8s.io/pause:3.10

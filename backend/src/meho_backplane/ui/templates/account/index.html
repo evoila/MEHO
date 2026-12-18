@@ -197,6 +197,9 @@
   {% include "account/_push.html" %}
   {% endif %}
 
+  {# ---------- Approval passkeys ---------- #}
+  {% include "account/_passkeys.html" %}
+
   {# ---------- Revoke-others confirm modal ---------- #}
   <dialog id="account-revoke-others-modal" class="modal">
     <div class="modal-box">
@@ -231,6 +234,9 @@
 {% endblock %}
 
 {% block scripts %}
+{% if passkeys_ready %}
+<script src="/ui/static/src/app/passkey-register.js" defer></script>
+{% endif %}
 {% if push_public_key %}
 <script src="/ui/static/src/app/push-subscribe.js" defer></script>
 {% endif %}

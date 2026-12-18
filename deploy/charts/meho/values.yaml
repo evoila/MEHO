@@ -267,8 +267,9 @@ serviceMonitor:
 # header, and `/healthz` is always open. The backplane reads the token as
 # `METRICS_AUTH_TOKEN`.
 metricsAuth:
-  # -- Give the backplane a metrics token. `false` sets no token: `/metrics`
-  # and the whole `/ready` body then answer every caller.
+  # -- Give the backplane a metrics token. `false` sets no token and sets
+  # `METRICS_ALLOW_UNAUTHENTICATED=true`: `/metrics` and the whole `/ready`
+  # body then answer every caller.
   enabled: true
   # -- Name of a Secret you own that holds the token under `secretKey`.
   # Empty: the chart makes `<release>-metrics-auth` with a random

@@ -116,6 +116,8 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
 from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.operations._preview import (
+    BLAST_RADIUS_KEY,
+    blast_radius_hidden_for_agent,
     proposed_effect_for_agent,
     without_internal_effect_keys,
     without_person_only_effect_keys,
@@ -858,7 +860,9 @@ def _proposed_effect_for(operator: Operator, row: ApprovalRequest) -> dict[str, 
     so the ``env`` values of ``linux.script.run`` and the ``run_commands``
     of ``k8s.apply`` stay out. Every other card
     is the stored one, without the person-only keys for a caller that is not
-    a person (:func:`without_person_only_effect_keys`). No caller reads the
+    a person (:func:`without_person_only_effect_keys`), and without its
+    ``blast_radius`` block while that caller may not read it
+    (:func:`blast_radius_hidden_for_agent`). No caller reads the
     internal keys (:func:`without_internal_effect_keys`). The view of the op
     and the parts that only a platform admin reads shape the card for its
     reader in one step
@@ -870,12 +874,24 @@ def _proposed_effect_for(operator: Operator, row: ApprovalRequest) -> dict[str, 
     return shown
 
 
+def _without_blast_radius(effect: dict[str, Any]) -> dict[str, Any]:
+    """*effect* without its ``blast_radius`` block, at the top and in the preview."""
+    shown = {key: value for key, value in effect.items() if key != BLAST_RADIUS_KEY}
+    preview = shown.get("preview")
+    if isinstance(preview, dict) and BLAST_RADIUS_KEY in preview:
+        shown["preview"] = {key: value for key, value in preview.items() if key != BLAST_RADIUS_KEY}
+    return shown
+
+
 def _effect_for_kind(operator: Operator, row: ApprovalRequest) -> dict[str, Any]:
     """The ``proposed_effect`` of *row* for the kind of login *operator* is."""
     if _reads_whole_card(operator):
         return without_internal_effect_keys(row.proposed_effect)
     if row.op_id not in _PERSON_ONLY_REST_CARD_OPS and not has_effect_sentence(row.op_id):
-        return without_person_only_effect_keys(row.proposed_effect)
+        stored = without_person_only_effect_keys(row.proposed_effect)
+        if blast_radius_hidden_for_agent(row.op_id):
+            return _without_blast_radius(stored)
+        return stored
     shown = proposed_effect_for_agent(
         row.op_id,
         row.proposed_effect,
@@ -1308,7 +1324,11 @@ async def get_approval_request(
         # resolver never raises, so a resolution miss just omits the block.
         reviewer_context = _reviewer_context_view(await resolve_reviewer_context(session, row))
         if not _reads_whole_card(operator):
-            shown = without_switched_object_field(row.op_id, reviewer_context.blast_radius)
+            shown = (
+                None
+                if blast_radius_hidden_for_agent(row.op_id)
+                else without_switched_object_field(row.op_id, reviewer_context.blast_radius)
+            )
             reviewer_context = reviewer_context.model_copy(update={"blast_radius": shown})
         delegation = await get_decision_delegation(session, row)
         policy = await load_approve_policy(operator.tenant_id, session)

@@ -56,6 +56,7 @@ from kubernetes_asyncio import client
 from kubernetes_asyncio.client.exceptions import ApiException
 from kubernetes_asyncio.dynamic import DynamicClient
 
+from meho_backplane.connectors._shared.k8s_api_error import kubernetes_api_error_text
 from meho_backplane.connectors.kubernetes._apply_manifest import parse_numbered_manifest
 from meho_backplane.connectors.kubernetes.ops_write_dangerous import (
     _reject,
@@ -118,7 +119,9 @@ class _NotDecidedError(Exception):
 def _safe_text(ctx: PreviewContext, exc: Exception) -> str:
     """The text of *exc* for the agent: names as on the card, secret-shaped text hidden."""
     _name_objects_as_on_card(ctx, exc)
-    message = str(exc) or "the request to the cluster failed"
+    message = (
+        kubernetes_api_error_text(exc) if isinstance(exc, ApiException) else str(exc)
+    ) or "the request to the cluster failed"
     text = _redact_preview_message(message).replace("\x00", "\\0")
     if len(text) > _PREVIEW_ERROR_MAX_LEN:
         text = text[:_PREVIEW_ERROR_MAX_LEN] + " [truncated]"

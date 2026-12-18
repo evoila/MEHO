@@ -48,7 +48,9 @@ works in another tenant is listed (with its tenant) and can be revoked.
 
 The page also lists the person's tenants with the role in each (#5240);
 switching happens on the tenant picker (:mod:`meho_backplane.ui.routes.tenant`).
-With ``MCP_CLIENT_PER_TOOL_KIND`` on, it has a "Your tools" section with a
+It has an "Approval passkeys" section
+(:mod:`meho_backplane.ui.routes.account_passkeys`). With
+``MCP_CLIENT_PER_TOOL_KIND`` on, it has a "Your tools" section with a
 sign-out per tool kind (:mod:`meho_backplane.ui.routes.account_tools`).
 
 Out of scope (Keycloak-owned / future): role editing, password / MFA /
@@ -83,6 +85,10 @@ from meho_backplane.ui.auth.session_store import (
 )
 from meho_backplane.ui.auth.tenant import TenantChangedError, TenantRemovedError
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.routes.account_passkeys import (
+    build_account_passkeys_router,
+    passkeys_ready,
+)
 from meho_backplane.ui.routes.account_push import build_account_push_router
 from meho_backplane.ui.routes.account_tools import build_account_tools_router, tools_section
 from meho_backplane.ui.routes.connectors.operator import _lift_operator
@@ -223,6 +229,8 @@ async def _render_page(
         "csrf_token": csrf_token,
         # None while the admin setting is off: no notification switch.
         "push_public_key": push_public_key(),
+        # False while BACKPLANE_URL cannot carry passkeys: a note, no button.
+        "passkeys_ready": passkeys_ready(),
         # None while MCP_CLIENT_PER_TOOL_KIND is off: no "Your tools" section.
         "tools": await tools_section(db_session, session_ctx),
         "tools_result": None,
@@ -410,6 +418,8 @@ def build_account_router() -> APIRouter:
     )
     # "Notify me about approvals" (account_push.py); 404 while the setting is off.
     router.include_router(build_account_push_router())
+    # "Approval passkeys" (account_passkeys.py).
+    router.include_router(build_account_passkeys_router())
     # "Your tools" (account_tools.py); 404 while MCP_CLIENT_PER_TOOL_KIND is off.
     router.include_router(build_account_tools_router())
     return router

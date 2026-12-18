@@ -257,7 +257,6 @@ async def _preview(tenant_id: uuid.UUID, content: str = FILE, **kwargs: Any) -> 
             scope="tenant",
             tenant_id=tenant_id,
             content=content.encode(),
-            custom_policy=True,
             **kwargs,
         )
 
@@ -453,7 +452,6 @@ async def test_a_plan_without_the_run_lists_keeps_the_install_warnings(
                     scope="install",
                     tenant_id=None,
                     content=lowered.encode(),
-                    custom_policy=True,
                     runs_at_once=runs,
                 )
             )

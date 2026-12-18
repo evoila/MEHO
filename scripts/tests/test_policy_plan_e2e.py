@@ -690,6 +690,27 @@ class RunnerTest(_RunsTheRunner, unittest.TestCase):
         self.assertEqual(len(fail_lines), 1)
         self.assertIn(failed[0]["audit_id"], fail_lines[0])
 
+    def test_a_stand_in_level_is_the_registered_level_of_its_preview(self) -> None:
+        # The preview shows each level operation as registered at safe.
+        self.install.override = {"preview": {"registered_level": "safe"}}
+        _, _, _, lines = self.run_runner()
+        for level in ("caution", "dangerous", "destructive"):
+            line = next(x for x in lines if x["cell"] == f"approve:Admin:{level}:any_agent")
+            self.assertEqual(line["result"], "not covered")
+            self.assertIn(f"for {level} has the level safe here", line["note"])
+        self.assertFalse([x for x in lines if "for safe has the level" in x["note"]])
+
+    def test_a_stand_in_preview_with_no_registered_level_fails_never_not_covered(self) -> None:
+        for value in (None, "", 7, ["caution"], "extreme"):
+            with self.subTest(value=value):
+                self.install.override = {"preview": {"registered_level": value}}
+                code, _, _, lines = self.run_runner()
+                self.assertEqual(code, 1)
+                line = next(x for x in lines if x["cell"] == "approve:Admin:caution:any_agent")
+                self.assertEqual(line["result"], "fail")
+                self.assertIn("for caution: the preview gave no registered level (", line["note"])
+                self.assertFalse([x for x in lines if "has the level" in x["note"]])
+
     def test_a_missing_stand_in_is_not_covered_never_passed(self) -> None:
         def drop(data: dict[str, Any]) -> None:
             del data["levels"]["caution"]
@@ -742,17 +763,28 @@ class RunnerTest(_RunsTheRunner, unittest.TestCase):
         self.assertNotIn("person", {r["caller_kind"] for r in self.install.rows.values()})
 
     def test_it_refuses_an_install_that_is_not_a_test_install(self) -> None:
-        self.install.health = {"status": "ok", "sandbox_mode": "off", "yolo_mode": "off"}
+        self.install.health = {"status": "ok", "yolo_mode": "off"}
         code, _, err, lines = self.run_runner()
         self.assertEqual(code, 2)
         self.assertIn("not a test install", err)
         self.assertEqual(lines, [])
         self.assertEqual([x["path"] for x in self.install.log], ["/api/v1/health"])
 
-    def test_sandbox_mode_counts_while_that_field_exists(self) -> None:
-        self.install.health = {"status": "ok", "sandbox_mode": "on"}
-        code, text, _, _ = self.run_runner()
-        self.assertEqual(code, 0, text)
+    def test_an_old_sandbox_mode_field_does_not_make_a_test_install(self) -> None:
+        for health in (
+            {"status": "ok", "sandbox_mode": "on"},
+            {"status": "ok", "sandbox_mode": "on", "yolo_mode": "off"},
+            {"status": "ok", "sandbox_mode": "on", "yolo_mode": True},
+        ):
+            with self.subTest(health=health):
+                self.install.health = health
+                self.install.log.clear()
+                code, _, err, lines = self.run_runner()
+                self.assertEqual(code, 2)
+                self.assertIn("not a test install", err)
+                self.assertNotIn("sandbox_mode", err)
+                self.assertEqual(lines, [])
+                self.assertEqual([x["path"] for x in self.install.log], ["/api/v1/health"])
 
     def test_no_token_or_password_appears_in_any_output(self) -> None:
         self.install.wrong_rest_answer = ("caution", "service_agent")
@@ -1427,6 +1459,7 @@ class RunnerTest(_RunsTheRunner, unittest.TestCase):
                 "status": odd,
                 "policy_verdict": {"x": odd},
                 "safety_level": odd,
+                "registered_level": odd,
                 "approvers": [odd],
                 "extras": {"error_code": odd},
             }
@@ -2099,19 +2132,21 @@ class RaisedLevelTest(_RunsTheRunner, unittest.TestCase):
         self.assertEqual({x["result"] for x in others}, {"pass"})
 
     def test_another_stored_level_fails_the_imported_line(self) -> None:
-        self.install.raised[IMPORTED_OPS["caution:safe"]] = {"safety_level": "safe"}
+        self.install.raised[IMPORTED_OPS["caution:safe"]] = {"registered_level": "safe"}
         code, _, _, lines = self.run_cases()
         self.assertEqual(code, 1)
         line = lines["imported_level:caution:safe"]
         self.assertEqual(line["result"], "fail")
-        self.assertIn("registered level (safety_level): expected caution, got safe", line["note"])
+        self.assertIn(
+            "registered level (registered_level): expected caution, got safe", line["note"]
+        )
 
     def test_a_preview_with_no_stored_level_or_a_wrong_shape_fails(self) -> None:
         for value in (None, "", 7, ["safe"], "extreme"):
             with self.subTest(value=value):
                 self.install.raised = {
-                    IMPORTED_OPS["dangerous:safe"]: {"safety_level": value},
-                    HIGH_RISK_OPS["inside_meho"]: {"safety_level": value},
+                    IMPORTED_OPS["dangerous:safe"]: {"registered_level": value},
+                    HIGH_RISK_OPS["inside_meho"]: {"registered_level": value},
                 }
                 code, _, _, lines = self.run_cases()
                 self.assertEqual(code, 1)
@@ -2170,8 +2205,21 @@ class RaisedLevelTest(_RunsTheRunner, unittest.TestCase):
         self.assertEqual(line["result"], "fail")
         self.assertIn("reading the target of demo.hr.grant_role answered HTTP 404", line["note"])
 
+    def test_a_high_risk_preview_that_shows_the_stored_level_as_in_force_fails(self) -> None:
+        # The field shape before v0.51.0: safety_level was the stored level.
+        self.install.raised[HIGH_RISK_OPS["inside_meho"]] = {"safety_level": "caution"}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        line = lines["high_risk:inside_meho"]
+        self.assertEqual(line["result"], "fail")
+        self.assertEqual(line["got"]["registered"], "caution")
+        self.assertIn(
+            "level in force (safety_level): the reason text says destructive, got caution",
+            line["note"],
+        )
+
     def test_an_operation_stored_at_the_raised_level_is_not_covered(self) -> None:
-        self.install.raised[HIGH_RISK_OPS["inside_meho"]] = {"safety_level": "destructive"}
+        self.install.raised[HIGH_RISK_OPS["inside_meho"]] = {"registered_level": "destructive"}
         code, text, _, lines = self.run_cases()
         self.assertEqual(code, 0, text)
         line = lines["high_risk:inside_meho"]
@@ -2426,18 +2474,117 @@ class MissingAttributeTest(_RunsTheRunner, unittest.TestCase):
         line = lines[("import_no_preview:service_agent", "mcp_preview")]
         # The word has the form of a level, but it is not one of the four.
         self.assertEqual(line["got"]["level"], "(str of length 6)")
-        self.assertEqual(line["note"], "level in force: expected dangerous, got (str of length 6)")
+        # The preview shows the same word as safety_level: that fails too.
+        self.assertEqual(
+            line["note"],
+            "the preview gave no level in force (safety_level): got (str of length 6); "
+            "level in force: expected dangerous, got (str of length 6)",
+        )
 
     def test_another_registered_level_fails_the_preview_line_of_a_package_row(self) -> None:
         self.install.missing = {"package_caution": {"shown": "dangerous"}}
         code, _, _, lines = self.run_cases()
         self.assertEqual(code, 1)
-        note = "registered level (safety_level): expected caution, got dangerous"
+        # The fake still shows caution in force: below the registered level, so that fails too.
+        note = (
+            "registered level (registered_level): expected caution, got dangerous; "
+            "level in force (safety_level) caution is below the registered level dangerous"
+        )
         for caller in ("personal_agent", "service_agent"):
             line = lines[(f"package_caution:{caller}", "mcp_preview")]
             self.assertEqual((line["result"], line["note"]), ("fail", note))
         failed = [key for key, line in lines.items() if line["result"] == "fail"]
         self.assertEqual(len(failed), 2)
+
+    def test_a_package_row_raised_above_its_registered_level_passes(self) -> None:
+        # As v0.51.0 shows it: safety_level is the level in force (dangerous) and
+        # registered_level the level the package registered (caution).
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        for caller in ("personal_agent", "service_agent"):
+            line = lines[(f"package_caution_marked:{caller}", "mcp_preview")]
+            self.assertEqual((line["result"], line["note"]), ("pass", ""))
+            self.assertEqual(line["got"]["registered"], "caution")
+            self.assertEqual(line["got"]["level"], "dangerous")
+
+    def test_a_preview_with_no_registered_level_fails_and_reads_no_other_field(self) -> None:
+        # safety_level holds the expected registered word, but it is not read for it.
+        for value in (None, "", 7, ["caution"], "extreme"):
+            with self.subTest(value=value):
+                self.install.override = {
+                    "preview": {"registered_level": value, "safety_level": "caution"}
+                }
+                code, _, _, lines = self.run_cases()
+                self.assertEqual(code, 1)
+                line = lines[("package_caution:service_agent", "mcp_preview")]
+                self.assertEqual(line["result"], "fail")
+                self.assertIn(
+                    "registered level (registered_level): expected caution, got (", line["note"]
+                )
+                self.assertNotEqual(line["got"]["registered"], "caution")
+                # A preview line that does not compare the registered level fails too.
+                previews = {cell: x for (cell, way), x in lines.items() if way == "mcp_preview"}
+                self.assertTrue(previews)
+                for cell, x in previews.items():
+                    self.assertEqual(x["result"], "fail", cell)
+                    self.assertIn("registered_level", x["note"], cell)
+                line = lines[("import_no_preview:service_agent", "mcp_preview")]
+                self.assertIn(
+                    "the preview gave no registered level (registered_level): got ", line["note"]
+                )
+                self.assertNotIn("registered", line["got"])
+
+    def test_a_level_in_force_below_the_registered_level_fails_a_line_without_one(self) -> None:
+        # The plan names no registered level for an imported row; MEHO still shows no less in force.
+        self.install.missing = {"import_no_preview": {"shown": "destructive"}}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        note = "level in force (safety_level) dangerous is below the registered level destructive"
+        for caller in ("personal_agent", "service_agent"):
+            line = lines[(f"import_no_preview:{caller}", "mcp_preview")]
+            self.assertEqual((line["result"], line["note"]), ("fail", note))
+            self.assertNotIn("registered", line["got"])
+        failed = [key for key, line in lines.items() if line["result"] == "fail"]
+        self.assertEqual(len(failed), 2)
+
+    def test_a_preview_with_no_level_in_force_fails(self) -> None:
+        for value in (None, "", 7, ["dangerous"], "extreme"):
+            with self.subTest(value=value):
+                self.install.override = {"preview": {"safety_level": value}}
+                code, _, _, lines = self.run_cases()
+                self.assertEqual(code, 1)
+                for (cell, way), line in lines.items():
+                    if way == "mcp_preview":
+                        self.assertEqual(line["result"], "fail", cell)
+                        self.assertIn(
+                            "the preview gave no level in force (safety_level)", line["note"]
+                        )
+                    elif way != "console":
+                        self.assertEqual(line["result"], "pass", (cell, way))
+
+    def test_a_level_in_force_below_the_registered_level_fails(self) -> None:
+        self.install.missing = {"package_caution_marked": {"level": "safe"}}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        line = lines[("package_caution_marked:service_agent", "mcp_preview")]
+        self.assertEqual(line["result"], "fail")
+        self.assertIn(
+            "level in force (safety_level) safe is below the registered level caution",
+            line["note"],
+        )
+
+    def test_a_level_in_force_that_differs_from_the_reason_text_fails(self) -> None:
+        # The old field shape: safety_level shows the registered level, not the one in force.
+        self.install.override = {"preview": {"safety_level": "caution"}}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        note = "level in force (safety_level): the reason text says dangerous, got caution"
+        for caller in ("personal_agent", "service_agent"):
+            line = lines[(f"package_caution_marked:{caller}", "mcp_preview")]
+            self.assertEqual((line["result"], line["note"]), ("fail", note))
+        # Explain shows no safety_level: its lines still pass.
+        line = lines[("package_caution_marked:service_agent", "explain")]
+        self.assertEqual(line["result"], "pass")
 
     def test_the_stored_level_of_an_imported_row_is_not_compared(self) -> None:
         # The plan names no stored level for an imported row.

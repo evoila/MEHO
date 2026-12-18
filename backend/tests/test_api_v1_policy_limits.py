@@ -45,7 +45,7 @@ from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.agent_rules import AGENTS_IN_INSTALL_FILE
 from meho_backplane.policy.document import file_sha256
-from meho_backplane.policy.limits import personal_agent_limit
+from meho_backplane.policy.limits import agent_limit
 from meho_backplane.policy.risk_levels import RISK_LEVELS_NOT_IN_THIS_VERSION
 from meho_backplane.policy.service import apply_policy, build_plan
 from meho_backplane.policy.validate import check_document
@@ -187,9 +187,7 @@ async def _approve(request_id: uuid.UUID) -> Any:
 
 async def _store(content: str) -> None:
     async with get_sessionmaker()() as session, session.begin():
-        plan = await build_plan(
-            session, scope="install", tenant_id=None, content=content.encode(), custom_policy=True
-        )
+        plan = await build_plan(session, scope="install", tenant_id=None, content=content.encode())
         await apply_policy(
             session,
             scope="install",
@@ -199,7 +197,6 @@ async def _store(content: str) -> None:
             based_on=plan.based_on,
             imported_by="fixture",
             approved_by="fixture",
-            custom_policy=True,
         )
 
 
@@ -244,7 +241,7 @@ async def test_a_stored_limit_is_exported_and_an_import_without_it_removes_it(
     assert stored is not None
     assert "limits" not in stored
     assert {"match": {"op": "limapi.*"}, "category": "network"} in stored["classifications"]
-    assert personal_agent_limit(stored, custom_policy=True) == "safe"
+    assert agent_limit(stored, "personal_agent") == "safe"
 
 
 # ---------------------------------------------------------------------------
@@ -419,15 +416,12 @@ async def test_the_install_file_holds_limits() -> None:
                 scope="install",
                 tenant_id=None,
                 content=f"policy: v1\n{_SEVEN_FILES[name]}\n".encode(),
-                custom_policy=True,
             )
             # The import reads `risk_levels` (policy/risk_levels.py).
             expected = _RISK_LEVELS_NOT_A_LIST if name == "risk_levels" else _not_read(name)
             assert plan.mistakes == [expected]
         content = f"policy: v1\n{_SEVEN_FILES['limits']}\n".encode()
-        plan = await build_plan(
-            session, scope="install", tenant_id=None, content=content, custom_policy=True
-        )
+        plan = await build_plan(session, scope="install", tenant_id=None, content=content)
     assert plan.mistakes == []
     document = plan.document
     assert document is not None

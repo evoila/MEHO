@@ -46,6 +46,7 @@ from uuid import UUID
 
 import httpx
 import jsonschema
+from kubernetes_asyncio.client.exceptions import ApiException
 from pydantic import ValidationError
 
 from meho_backplane.auth.store_errors import (
@@ -60,6 +61,10 @@ from meho_backplane.connectors._shared.credential_backend import (
     DEFAULT_CREDENTIAL_BACKEND,
     parse_credential_scheme,
     split_credential_ref,
+)
+from meho_backplane.connectors._shared.k8s_api_error import (
+    kubernetes_api_error_text,
+    kubernetes_status_message,
 )
 from meho_backplane.connectors._shared.log_host import (
     REDIRECT_TEXT_WITHHELD,
@@ -1892,6 +1897,11 @@ def result_connector_error(
     sets the same ``http_status`` and ``upstream_message`` keys from the
     values the connector read at its boundary.
 
+    A Kubernetes :exc:`~kubernetes_asyncio.client.exceptions.ApiException`
+    gets the text of :func:`kubernetes_api_error_text` (status, reason and the
+    ``Status`` message, never the response headers) and the same
+    ``http_status`` and ``upstream_message`` keys.
+
     #3567: ``extras.upstream_fault`` is set from the response body as above,
     or from a SOAP fault the ESXi path attached to *exc* (see
     :func:`_add_attached_upstream_fault`).
@@ -1911,6 +1921,8 @@ def result_connector_error(
         or (
             refusal_text(exc)
             if isinstance(exc, ValidationError | jsonschema.ValidationError)
+            else kubernetes_api_error_text(exc)
+            if isinstance(exc, ApiException)
             else text_without_store_detail(exc)
         )
     )
@@ -1944,6 +1956,12 @@ def result_connector_error(
             _sanitize_free_text(exc.upstream_message, cap=_UPSTREAM_MESSAGE_CAP)
             if exc.upstream_message
             else None
+        )
+    elif isinstance(exc, ApiException) and isinstance(exc.status, int) and exc.status > 0:
+        extras["http_status"] = exc.status
+        upstream = kubernetes_status_message(exc.body)
+        extras["upstream_message"] = (
+            _sanitize_free_text(upstream, cap=_UPSTREAM_MESSAGE_CAP) if upstream else None
         )
     if not withheld:
         _add_attached_upstream_fault(extras, exc)

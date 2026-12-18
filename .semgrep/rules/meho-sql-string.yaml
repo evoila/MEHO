@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-sql-string-built
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This SQL statement is built from strings (an f-string, +, % or
+      .format). A value in it can change the statement. Write the SQL as a
+      plain string literal and pass values as bound parameters, for example
+      text("... WHERE id = :id") with {"id": value}, or use the SQLAlchemy
+      query builder.
+    metadata:
+      category: security
+      cwe: "CWE-89: SQL Injection"
+    paths:
+      include:
+        - "/backend/src/**"
+      exclude:
+        # The JSONFlux query engine runs SQL on an in-memory DuckDB copy of
+        # one stored result. Its statements are built by design, from
+        # checked table names; no tenant data or database login is reachable.
+        - "/backend/src/meho_backplane/jsonflux/query/engine.py"
+        # GRANT statements need the role name in the text (a role name
+        # cannot be a bound parameter). The role is checked against a plain
+        # name pattern first.
+        - "/backend/src/meho_backplane/db/runtime_role.py"
+    patterns:
+      - pattern-either:
+          - pattern: $FUNC(f"...", ...)
+          - pattern: $FUNC("..." % $VALUE, ...)
+          - pattern: $FUNC("..." + $VALUE, ...)
+          - pattern: $FUNC($VALUE + "...", ...)
+          - pattern: $FUNC($TEMPLATE.format(...), ...)
+          - pattern: $FUNC($TEMPLATE % $VALUE, ...)
+      - metavariable-regex:
+          metavariable: $FUNC
+          regex: ^(text|sqlalchemy\.text|.+\.(execute|executemany|exec_driver_sql|fetch|fetchrow|fetchval))$

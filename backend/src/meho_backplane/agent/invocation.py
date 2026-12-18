@@ -119,7 +119,7 @@ from meho_backplane.auth.delegation import (
 )
 from meho_backplane.auth.jwt import verify_jwt_for_audience
 from meho_backplane.auth.machine_logins import note_machine_login
-from meho_backplane.auth.operator import Operator, PrincipalKind
+from meho_backplane.auth.operator import Operator, PrincipalKind, is_human_principal
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AgentRun as AgentRunRow
 from meho_backplane.db.models import AgentRunStatus, AgentRunTrigger
@@ -2184,9 +2184,23 @@ def run_output_visible_to(row: AgentRunRow, operator: Operator, *, root_trigger:
     memory notes, so only that person reads its output and error. Other
     people in the tenant see its state and token usage. A scheduled or
     event run, and each child run under it, acts as the agent's own
-    login, so everyone in the tenant reads it.
+    login. Its output and error are for the people in the tenant and for
+    that login itself. Another agent or service login, and every hosted
+    agent run that acts for a person, see only its state: such a run can
+    hold rights the reader lacks. A hosted run is refused even for the
+    same agent, because its agent ID (the sign-in client name) is not the
+    same kind of ID as the run's login ID, so the two cannot be matched.
+    A run of another tenant is never visible.
     """
-    return root_trigger in _AGENT_OWN_LOGIN_TRIGGERS or row.identity_sub == operator.sub
+    if row.tenant_id != operator.tenant_id:
+        return False
+    if row.identity_sub == operator.sub:
+        return True
+    if root_trigger not in _AGENT_OWN_LOGIN_TRIGGERS:
+        return False
+    if resolve_actor_sub() is not None:
+        return False
+    return is_human_principal(operator)
 
 
 def _row_to_view(

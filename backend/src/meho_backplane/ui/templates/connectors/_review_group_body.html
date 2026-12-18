@@ -30,9 +30,25 @@
                             the role against the group's scope.
     * ``copy_query``     -- str: ``?prefer=<copy>`` of the picked copy, or
                             empty; the confirm and each row edit use it.
+
+  When MEHO would refuse "Confirm as suggested" (``attributes.not_confirmable``,
+  the same reason the "not confirmed" table shows), the button is shown
+  turned off with that reason, so the table and the group never disagree.
 -#}
 {%- set copy_query = copy_query | default("") %}
 {#- #7327: who confirmed the attributes of the group's imported operations. -#}
+{% if ops %}
+  {%- set imported = attributes.imported_op_count -%}
+  <p class="text-xs text-muted mb-1" data-group-op-split>
+    {{ ops | length }} operation{{ "" if ops | length == 1 else "s" }}
+    {%- if imported and imported < ops | length %}:
+      {{ imported }} imported + {{ ops | length - imported }} typed.
+      Only the imported ones need a confirm.
+    {%- elif imported %}, all imported.
+    {%- else %}, all typed.
+    {%- endif %}
+  </p>
+{% endif %}
 {% if attributes.suggestions %}
   <div class="text-xs mb-2" data-group-attributes="{{ group_key }}">
     {% if attributes.confirmed_by %}
@@ -54,7 +70,13 @@
         </p>
       {% endif %}
     {% endif %}
-    {% if can_confirm %}
+    {% if can_confirm and attributes.not_confirmable %}
+      <button type="button" class="btn btn-xs mt-1" disabled
+              data-action="confirm-attributes-blocked">
+        Confirm as suggested
+      </button>
+      <p class="text-warning" data-group-not-confirmable>{{ attributes.not_confirmable }}</p>
+    {% elif can_confirm %}
       <button
         type="button"
         class="btn btn-xs btn-primary mt-1"

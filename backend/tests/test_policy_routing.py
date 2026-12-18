@@ -35,7 +35,7 @@ from meho_backplane.policy.document import (
     document_of,
     parse_policy_file,
 )
-from meho_backplane.policy.routing import routing_mistakes, today_kinds
+from meho_backplane.policy.routing import routing_mistakes
 from meho_backplane.policy.service import _routing_diff, build_plan, export_policy
 from meho_backplane.policy.validate import KnownOp, check_document
 from meho_backplane.settings import get_settings
@@ -99,16 +99,6 @@ async def _approve(request_id: uuid.UUID, operator: Operator) -> ApprovalRequest
 
 
 # ---------------------------------------------------------------------------
-# The kinds of today's approve rule (no database)
-# ---------------------------------------------------------------------------
-
-
-def test_today_kinds_never_hold_readers() -> None:
-    for level in ("safe", "caution", "dangerous", "destructive", None, "unknown"):
-        assert "Readers" not in today_kinds(level, "demo.x")
-
-
-# ---------------------------------------------------------------------------
 # The file: parse, import checks, diff, export
 # ---------------------------------------------------------------------------
 
@@ -162,51 +152,19 @@ def test_a_file_without_routing_keeps_its_stored_form() -> None:
     assert "routing" not in document_of(parsed.model)
 
 
-def test_a_kind_that_may_approve_none_of_the_changes_is_a_mistake() -> None:
-    mistakes = routing_mistakes(
-        [{"match": {"category": "network"}, "approvers": ["Readers", "Admins"]}], DEFAULT_TAXONOMY
-    )
-
-    assert mistakes == [
-        "`routing[0]` asks `Readers`, but `Readers` has no `approve` rule for these changes."
-    ]
-
-
-def test_a_change_nobody_may_approve_is_a_mistake() -> None:
-    mistakes = routing_mistakes(
-        [{"match": {"category": "network"}, "approvers": ["Operators"]}], DEFAULT_TAXONOMY
-    )
-
-    assert mistakes == [
-        (
-            "A dangerous change in category network can wait, but no role may approve it. "
-            "It would wait until it expires."
-        ),
-        (
-            "A destructive change in category network can wait, but no role may approve it. "
-            "It would wait until it expires."
-        ),
-    ]
-
-
-def test_an_entry_for_one_risk_level_is_checked_on_that_level_only() -> None:
-    fine = routing_mistakes(
-        [{"match": {"category": "network", "risk": "caution"}, "approvers": ["Operators"]}],
-        DEFAULT_TAXONOMY,
-    )
-    wrong = routing_mistakes(
-        [{"match": {"connector": "nsx-*", "risk": "destructive"}, "approvers": ["Readers"]}],
-        DEFAULT_TAXONOMY,
-    )
-
-    assert fine == []
-    assert wrong == [
-        "`routing[0]` asks `Readers`, but `Readers` has no `approve` rule for these changes.",
-        (
-            "A destructive change matched by `routing[0]` can wait, but no role may approve it. "
-            "It would wait until it expires."
-        ),
-    ]
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"match": {"category": "network"}, "approvers": ["Readers", "Admins"]},
+        {"match": {"category": "network"}, "approvers": ["Operators"]},
+        {"match": {"connector": "nsx-*", "risk": "destructive"}, "approvers": ["Readers"]},
+        {"match": {"risk": "dangerous"}, "approvers": ["SA-Operators", "Approvers"]},
+    ],
+)
+def test_who_an_entry_asks_is_not_checked(entry: dict[str, Any]) -> None:
+    # The section decides nothing, so an entry that asks a kind the approve
+    # rule never lets approve is stored as data, not refused.
+    assert routing_mistakes([entry], DEFAULT_TAXONOMY) == []
 
 
 def test_an_unknown_category_or_risk_level_is_a_mistake() -> None:
@@ -225,108 +183,41 @@ def test_an_unknown_category_or_risk_level_is_a_mistake() -> None:
 def test_check_document_runs_the_routing_checks() -> None:
     document = {
         "classifications": [],
-        "routing": [{"match": {"risk": "safe"}, "approvers": ["Readers"]}],
+        "routing": [
+            {"match": {"risk": "safe"}, "approvers": ["Readers"]},
+            {"match": {"risk": "extreme"}, "approvers": ["Admins"]},
+        ],
     }
 
     mistakes = check_document(document, scope="tenant", install_document=None, ops=[])
 
-    assert "`routing[0]` asks `Readers`" in mistakes[0]
+    assert len(mistakes) == 1
+    assert mistakes[0].startswith("`routing[1].match.risk` `extreme` is not a risk level")
 
 
-def _floored_op(level: str = "caution") -> KnownOp:
-    """``targets.register``: only Admins may approve it (the ``tenant_admin`` role floor)."""
-    return KnownOp(
+@pytest.mark.parametrize("scope", ["install", "tenant"])
+def test_routing_an_admin_only_operation_to_other_kinds_is_not_a_mistake(scope: str) -> None:
+    # ``targets.register`` has the ``tenant_admin`` role floor: only Admins
+    # approve it, whatever the routing entry says.
+    op = KnownOp(
         coords=OpCoordinates("targets-registry-1.x", "targets", "targets.register"),
-        safety_level=level,
+        safety_level="caution",
         shows_secret=False,
         caller_address=False,
     )
+    document = {
+        "classifications": [],
+        "routing": [{"match": {"risk": "caution"}, "approvers": ["Operators"]}],
+    }
 
-
-def _check_with_floored_op(routing: list[dict[str, Any]], **kwargs: Any) -> list[str]:
-    document = {"classifications": kwargs.pop("classifications", []), "routing": routing}
     mistakes = check_document(
-        document, scope="install", install_document=None, ops=[_floored_op(**kwargs)]
-    )
-    return mistakes
-
-
-def test_routing_an_admin_only_operation_to_other_kinds_is_a_mistake() -> None:
-    mistakes = _check_with_floored_op([{"match": {"risk": "caution"}, "approvers": ["Operators"]}])
-
-    assert mistakes == [
-        (
-            "`routing[0]` fits `targets.register` of connector `targets-registry-1.x`, but only "
-            "MEHO-Admins may approve it and the entry does not ask them. It would wait until it "
-            "expires."
-        )
-    ]
-
-
-def test_routing_an_admin_only_operation_by_its_category_is_checked() -> None:
-    classifications = [{"match": {"connector": "targets-*"}, "category": "identity"}]
-
-    wrong = _check_with_floored_op(
-        [{"match": {"category": "identity", "risk": "caution"}, "approvers": ["Operators"]}],
-        classifications=classifications,
-    )
-    other_category = _check_with_floored_op(
-        [{"match": {"category": "network", "risk": "caution"}, "approvers": ["Operators"]}],
-        classifications=classifications,
-    )
-
-    assert len(wrong) == 1 and "`routing[0]` fits `targets.register`" in wrong[0]
-    assert other_category == []
-
-
-def test_an_entry_that_asks_admins_or_does_not_fit_the_operation_is_fine() -> None:
-    with_admins = _check_with_floored_op(
-        [{"match": {"connector": "targets-*"}, "approvers": ["Operators", "Admins"]}]
-    )
-    other_connector = _check_with_floored_op(
-        [{"match": {"connector": "nsx-*", "risk": "caution"}, "approvers": ["Operators"]}]
-    )
-    lower_risk = _check_with_floored_op(
-        [{"match": {"risk": "caution"}, "approvers": ["Operators"]}], level="dangerous"
-    )
-
-    assert with_admins == []
-    assert other_connector == []
-    assert lower_risk == []
-
-
-def test_an_earlier_entry_that_always_fits_shadows_a_later_one() -> None:
-    mistakes = _check_with_floored_op(
-        [
-            {"match": {"connector": "targets-*"}, "approvers": ["Admins"]},
-            {"match": {"risk": "caution"}, "approvers": ["Operators"]},
-        ]
+        document,
+        scope=scope,  # type: ignore[arg-type]
+        install_document=None,
+        ops=[op],
     )
 
     assert mistakes == []
-
-
-def test_an_earlier_entry_with_a_risk_level_shadows_a_later_one_at_that_level() -> None:
-    mistakes = _check_with_floored_op(
-        [
-            {"match": {"connector": "targets-*", "risk": "caution"}, "approvers": ["Admins"]},
-            {"match": {"risk": "caution"}, "approvers": ["Operators"]},
-        ]
-    )
-
-    assert mistakes == []
-
-
-def test_a_later_entry_is_checked_at_the_levels_an_earlier_one_does_not_fit() -> None:
-    mistakes = _check_with_floored_op(
-        [
-            {"match": {"connector": "targets-*", "risk": "caution"}, "approvers": ["Admins"]},
-            {"match": {"connector": "targets-*"}, "approvers": ["Operators"]},
-        ]
-    )
-
-    assert mistakes
-    assert all("`routing[1]`" in text and "`routing[0]`" not in text for text in mistakes)
 
 
 def test_the_diff_names_added_changed_and_removed_routing_entries() -> None:

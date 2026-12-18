@@ -9,6 +9,22 @@ for each breaking one.
 MEHO is under active development. Each release below links to its full
 notes.
 
+## [v0.51.1](https://github.com/evoila/meho/releases/tag/v0.51.1) — 2026-12-17
+
+- **Patch a Linux host.** Four new `linux-ssh` operations work with `apt`,
+  `dnf` and `zypper`: list installed packages, list pending updates, install
+  updates, and reboot. Installing updates is `destructive` and waits for a
+  person. The approval card lists every package and version, and MEHO
+  refuses the run if the list changed after the approval. A reboot is
+  `dangerous`, waits for a person, and starts 1 to 60 minutes later.
+- **Clearer Kubernetes errors.** An error from the Kubernetes API now shows
+  its HTTP status and the API server's message, not the start of the HTTP
+  headers.
+- **Passkey touch guide.** The approvals guide lists every approval that
+  needs a passkey touch with `required`, and the audit row each one writes.
+- **Before the upgrade.** Nothing to do. No new database migration since
+  `v0.51.0` (schema head stays `0211`) and no new upgrade row.
+
 ## [v0.51.0](https://github.com/evoila/meho/releases/tag/v0.51.0) — 2026-12-17
 
 - **Passkey touch can be required.** Set `APPROVAL_PRESENCE_TOUCH` to

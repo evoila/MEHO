@@ -56,11 +56,11 @@ id as fields of its own (:func:`name_op_in_audit_row`).
 Governance footgun
 ------------------
 
-A loosening edit (``is_enabled=true``, ``requires_approval=false``, or a
-``safety_level`` relaxation) widens the boundary, so each loosening
-control is confirm-gated via ``hx-confirm`` in the rendered row before it
-fires. Tightening edits (disable, add approval, raise safety) apply
-directly. The confirm decision is markup-only -- the server applies
+The row shows the risk level and the approval setting read-only, with a
+link to the Policy, which sets them. Its controls edit only the catalog:
+the enabled switch and the custom description. An enable makes the
+operation callable, so the row asks first via ``hx-confirm``; a disable
+applies directly. The confirm is markup-only -- the server applies
 whatever legal edit arrives (the REST handler is the authority).
 """
 
@@ -244,7 +244,6 @@ def _op_context(op: ConnectorReviewOp) -> dict[str, Any]:
         "custom_description": op.custom_description,
         "safety_level": op.safety_level,
         "requires_approval": op.requires_approval,
-        "classified_safety_level": op.classified_safety_level or "safe",
         "is_enabled": op.is_enabled,
         "tenant_enabled": op.tenant_enabled,
         "tags": op.tags,
@@ -446,6 +445,7 @@ async def render_review_drawer(
         "version": payload.version,
         "impl_id": payload.impl_id,
         "total_op_count": payload.total_op_count,
+        "ungrouped_op_count": payload.ungrouped_op_count,
         "groups": [_group_summary_context(group) for group in payload.groups],
         "kind": payload.kind,
         "dispatchable": payload.dispatchable,
@@ -542,7 +542,6 @@ async def render_group_body(
             and await _tenant_switches_reach(connector_id, operator, payload)
         ),
         "can_confirm": writable and (is_tenant_admin or operator.platform_admin),
-        "op_policy_shared": shared,
         "csrf_token": csrf_token,
     }
     response = get_templates().TemplateResponse(
@@ -565,7 +564,6 @@ def render_op_row(
     tenant_settable: bool = False,
     group_key: str | None = None,
     prefer: CopyName | None = None,
-    op_policy_shared: bool = False,
     suggested: str | None = None,
     state_changed: str | None = None,
 ) -> HTMLResponse:
@@ -579,7 +577,6 @@ def render_op_row(
     ``tenant_settable`` shows the switches of the tenant's own setting:
     an Admin of the tenant, on an install-wide connector the tenant has no
     copy of. They send ``group_key``, the group of the row.
-    *op_policy_shared* shows the risk level and approval read-only.
     *suggested* is MEHO's suggestion of the attributes of the operation, as
     the group body shows it. *state_changed* is the line of a tenant switch
     that stored nothing because the stored state is not the shown one.
@@ -594,7 +591,6 @@ def render_op_row(
             "is_tenant_admin": is_tenant_admin,
             "tenant_settable": tenant_settable,
             "group_key": group_key,
-            "op_policy_shared": op_policy_shared,
             "csrf_token": csrf_token,
             "warnings": warnings or [],
             "state_changed": state_changed,
@@ -811,7 +807,6 @@ async def _render_edited_row(
         ),
         group_key=group_key,
         prefer=picked_copy(prefer, connector_id, payload.tenant_id, payload.product),
-        op_policy_shared=shared,
         suggested=attributes.suggestions.get(op_id),
         state_changed=state_changed,
     )

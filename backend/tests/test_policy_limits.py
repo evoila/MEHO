@@ -9,14 +9,12 @@
   ``baseline`` are refused with one sentence, whatever their value; the
   parser keeps ``agents`` for the checks (``test_policy_agent_rules.py``).
 * The checks: a tenant's file that holds the key ``limits`` is refused; the
-  install's file that holds it is accepted with any state of the switch.
+  install's file that holds it is accepted.
 * The import: an install file with a limit is stored,
   exported and imported again with "No change."; the diff shows the limit.
-* The reader :func:`~meho_backplane.policy.limits.personal_agent_limit`:
-  ``safe`` with the switch off, without a limit, or with a stored value
-  that is not a mapping; the stored level with the switch on.
 * The reader :func:`~meho_backplane.policy.limits.agent_limit`: the limit
-  of each kind of agent, with any state of the switch.
+  of each kind of agent; ``safe`` without a limit or with a stored value
+  that is not a mapping.
 """
 
 from __future__ import annotations
@@ -37,7 +35,6 @@ from meho_backplane.policy.document import (
 from meho_backplane.policy.limits import (
     agent_limit,
     limits_diff,
-    personal_agent_limit,
 )
 from meho_backplane.policy.service import (
     NO_CHANGE,
@@ -121,7 +118,7 @@ def test_a_reserved_key_is_refused_by_the_parser(key: str, value: str) -> None:
     assert mistakes == [_NOT_READ.format(key)]
 
 
-def test_the_import_with_the_switch_on_lets_risk_levels_through_and_keeps_it_out() -> None:
+def test_the_import_lets_risk_levels_through_and_keeps_it_out() -> None:
     text = b"policy: v1\nrisk_levels: [example-value-7]\nbaseline: x\n"
     parsed = parse_policy_file(text, read_risk_levels=True)
     assert parsed.mistakes == [_NOT_READ.format("baseline")]
@@ -158,7 +155,7 @@ def test_a_tenant_file_with_limits_is_refused() -> None:
     ]
 
 
-def test_limits_are_accepted_with_any_state_of_the_switch() -> None:
+def test_the_install_file_accepts_limits() -> None:
     document = _document(
         "policy: v1\nlimits:\n  personal_agent: caution\n  service_agent: dangerous\n"
     )
@@ -183,7 +180,7 @@ def test_limits_are_accepted_with_any_state_of_the_switch() -> None:
     ],
 )
 def test_the_reader_says_safe_without_a_limit(document: Any, level: str) -> None:
-    assert personal_agent_limit(document, custom_policy=True) == level
+    assert agent_limit(document, "personal_agent") == level
 
 
 @pytest.mark.parametrize(
@@ -203,18 +200,9 @@ def test_the_limit_of_each_kind_of_agent(limits: Any, personal: str, service: st
     assert agent_limit(document, "service_agent") == service
 
 
-def test_with_the_switch_off_the_reader_says_safe() -> None:
-    document = {"limits": {"personal_agent_up_to": "dangerous"}}
-    assert personal_agent_limit(document) == "safe"
-    assert personal_agent_limit(document, custom_policy=False) == "safe"
-
-
 @pytest.mark.parametrize("stored", [["example"], "example", 7])
-@pytest.mark.parametrize("custom_policy", [True, False])
-def test_a_stored_document_that_is_not_a_mapping_is_no_limit(
-    stored: Any, custom_policy: bool
-) -> None:
-    assert personal_agent_limit(stored, custom_policy=custom_policy) == "safe"
+def test_a_stored_document_that_is_not_a_mapping_is_no_limit(stored: Any) -> None:
+    assert agent_limit(stored, "personal_agent") == "safe"
     assert limits_diff(stored, {}) == {}
 
 
@@ -231,7 +219,7 @@ def test_a_stored_limit_that_is_not_a_map_is_no_limit_in_the_diff() -> None:
 
 def test_the_shipped_install_policy_has_no_limit() -> None:
     assert "limits" not in builtin_install_document()
-    assert personal_agent_limit(builtin_install_document()) == "safe"
+    assert agent_limit(builtin_install_document(), "personal_agent") == "safe"
 
 
 # ---------------------------------------------------------------------------
@@ -239,14 +227,13 @@ def test_the_shipped_install_policy_has_no_limit() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _apply_install(content: str, *, custom_policy: bool = True) -> dict[str, Any]:
+async def _apply_install(content: str) -> dict[str, Any]:
     async with get_sessionmaker()() as session, session.begin():
         plan = await build_plan(
             session,
             scope="install",
             tenant_id=None,
             content=content.encode(),
-            custom_policy=custom_policy,
         )
         return await apply_policy(
             session,
@@ -257,7 +244,6 @@ async def _apply_install(content: str, *, custom_policy: bool = True) -> dict[st
             based_on=plan.based_on,
             imported_by="platform-admin",
             approved_by="platform-admin",
-            custom_policy=custom_policy,
         )
 
 
@@ -276,13 +262,11 @@ async def test_an_install_limit_is_imported_exported_and_no_change_again() -> No
     assert answer["summary"]["limits_added"] == 1
     stored = await _stored_install()
     assert stored is not None
-    assert personal_agent_limit(stored, custom_policy=True) == "dangerous"
+    assert agent_limit(stored, "personal_agent") == "dangerous"
 
     async with get_sessionmaker()() as session:
-        text = await export_policy(session, scope="install", tenant_id=None, custom_policy=True)
-        plan = await build_plan(
-            session, scope="install", tenant_id=None, content=text.encode(), custom_policy=True
-        )
+        text = await export_policy(session, scope="install", tenant_id=None)
+        plan = await build_plan(session, scope="install", tenant_id=None, content=text.encode())
     assert "limits:\n  personal_agent_up_to: dangerous\n" in text
     assert plan.mistakes == []
     assert plan.no_change is True
@@ -299,7 +283,6 @@ async def test_a_lower_limit_is_read_at_once() -> None:
             scope="install",
             tenant_id=None,
             content=_install_file("caution").encode(),
-            custom_policy=True,
         )
     assert plan.diff is not None
     assert plan.diff["limits"] == {
@@ -308,19 +291,7 @@ async def test_a_lower_limit_is_read_at_once() -> None:
         "removed": [],
     }
     await _apply_install(_install_file("caution"))
-    assert personal_agent_limit(await _stored_install(), custom_policy=True) == "caution"
-
-
-@pytest.mark.asyncio
-async def test_with_the_switch_off_the_import_stores_and_exports_limits() -> None:
-    answer = await _apply_install(_install_file("caution"), custom_policy=False)
-    assert answer["summary"]["limits_added"] == 1
-    stored = await _stored_install()
-    assert stored is not None
-    assert stored["limits"] == {"personal_agent_up_to": "caution"}
-    async with get_sessionmaker()() as session:
-        text = await export_policy(session, scope="install", tenant_id=None)
-    assert "limits:\n  personal_agent_up_to: caution\n" in text
+    assert agent_limit(await _stored_install(), "personal_agent") == "caution"
 
 
 @pytest.mark.asyncio
@@ -331,7 +302,7 @@ async def test_a_policy_without_limits_has_the_same_diff_as_before() -> None:
     assert plan.mistakes == []
     assert plan.diff is not None
     assert "limits" not in plan.diff
-    answer = await _apply_install(content, custom_policy=False)
+    answer = await _apply_install(content)
     assert not any(key.startswith("limits_") for key in answer["summary"])
 
 
@@ -344,30 +315,7 @@ async def test_a_removed_limit_shows_in_the_diff() -> None:
             scope="install",
             tenant_id=None,
             content=b"policy: v1\nclassifications: []\n",
-            custom_policy=True,
         )
     assert plan.mistakes == []
     assert plan.diff is not None
     assert plan.diff["limits"]["removed"] == [{"key": "personal_agent_up_to", "value": "caution"}]
-
-
-@pytest.mark.asyncio
-async def test_with_the_switch_off_an_import_without_limits_removes_the_stored_limit() -> None:
-    await _apply_install(_install_file("caution"))
-    content = "policy: v1\nclassifications: []\n"
-    async with get_sessionmaker()() as session:
-        plan = await build_plan(
-            session,
-            scope="install",
-            tenant_id=None,
-            content=content.encode(),
-            custom_policy=False,
-        )
-    assert plan.mistakes == []
-    assert plan.diff is not None
-    assert plan.diff["limits"]["removed"] == [{"key": "personal_agent_up_to", "value": "caution"}]
-    answer = await _apply_install(content, custom_policy=False)
-    assert answer["summary"]["limits_removed"] == 1
-    stored = await _stored_install()
-    assert stored is not None
-    assert "limits" not in stored

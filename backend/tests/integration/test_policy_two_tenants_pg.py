@@ -494,7 +494,6 @@ async def test_install_plan_that_lowers_the_limits_names_only_tenant_a(world: _W
             scope="install",
             tenant_id=None,
             content=_INSTALL_LOWERED_FILE.encode(),
-            custom_policy=True,
         )
 
     sentences = [
@@ -518,7 +517,6 @@ async def test_install_plan_that_keeps_the_limits_names_no_tenant(world: _World)
             scope="install",
             tenant_id=None,
             content=_INSTALL_SAME_FILE.encode(),
-            custom_policy=True,
         )
 
     assert plan.mistakes == []

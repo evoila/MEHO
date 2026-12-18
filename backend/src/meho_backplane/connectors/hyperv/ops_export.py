@@ -44,7 +44,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from meho_backplane.connectors._shared.pwsh import ps_single_quote, pwsh_run
+from meho_backplane.connectors._shared.pwsh import (
+    PS_WILDCARD_PATTERN,
+    ps_single_quote,
+    pwsh_run,
+    refuse_ps_wildcard,
+)
 from meho_backplane.connectors.hyperv.ops import (
     DRIVE_LETTER_PATH_PATTERN,
     SSH_TRANSPORT_NOTE,
@@ -91,6 +96,7 @@ async def hyperv_export_vm(
     docstring on long-running semantics).
     """
     vm_name = params["vm_name"]
+    refuse_ps_wildcard(vm_name, what="VM name", cmdlet="Export-VM")
     path = drive_letter_path(params["path"])
     timeout = _validate_timeout(params.get("timeout_seconds"))
     script = (
@@ -130,7 +136,11 @@ EXPORT_OPS: tuple[HypervOp, ...] = (
                     "type": "string",
                     "minLength": 1,
                     "pattern": "\\S",
-                    "description": "The VM name to export (``Export-VM -Name``).",
+                    "not": {"pattern": PS_WILDCARD_PATTERN},
+                    "description": (
+                        "The VM name to export (``Export-VM -Name``). One exact "
+                        "name: ``*``, ``?``, ``[`` and ``]`` are refused."
+                    ),
                 },
                 "path": {
                     "type": "string",

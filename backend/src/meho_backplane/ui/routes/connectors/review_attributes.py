@@ -39,6 +39,11 @@ from meho_backplane.db.models import EndpointDescriptor, OperationGroup
 from meho_backplane.operations.attribute_rules import OperationFacts
 from meho_backplane.operations.ingest.attribute_suggestion import suggestion_for
 from meho_backplane.operations.ingest.connector_copies import CopyName
+from meho_backplane.operations.ingest.group_attributes import (
+    hidden_row_count,
+    not_confirmable_reason,
+    unknown_delete_op_ids,
+)
 from meho_backplane.operations.ingest.payload import ConnectorReviewPayload
 from meho_backplane.ui.routes.approvals.sign_in import console_run_auth, fresh_sign_in_url
 from meho_backplane.ui.routes.connectors.review_copy import (
@@ -64,13 +69,18 @@ class GroupAttributes:
     """The drawer's view of one group: its mark and one suggestion per imported operation.
 
     *new_deletes* holds the op ids that the import found to delete while the
-    stored answer says they do not delete.
+    stored answer says they do not delete. *not_confirmable* says why
+    "Confirm as suggested" would be refused, so the button can say so first;
+    ``None`` when it would not be. *imported_op_count* counts the group's
+    imported operations; the rest of its operations are typed.
     """
 
     confirmed_by: str | None = None
     confirmed_at: datetime | None = None
     suggestions: dict[str, str] = field(default_factory=dict)
     new_deletes: list[str] = field(default_factory=list)
+    not_confirmable: str | None = None
+    imported_op_count: int = 0
 
 
 def describe_facts(facts: OperationFacts) -> str:
@@ -122,13 +132,18 @@ async def load_group_attributes(payload: ConnectorReviewPayload, group_key: str)
             .scalars()
             .all()
         )
+        suggested = [(row.op_id, suggestion_for(row)) for row in rows]
         return GroupAttributes(
             confirmed_by=group.attributes_confirmed_by,
             confirmed_at=group.attributes_confirmed_at,
-            suggestions={row.op_id: describe_facts(suggestion_for(row)) for row in rows},
+            suggestions={op_id: describe_facts(facts) for op_id, facts in suggested},
             new_deletes=sorted(
                 row.op_id for row in rows if row.deletes_at_import is True and row.deletes is False
             ),
+            not_confirmable=not_confirmable_reason(
+                await hidden_row_count(session, group), len(unknown_delete_op_ids(suggested))
+            ),
+            imported_op_count=len(rows),
         )
 
 
