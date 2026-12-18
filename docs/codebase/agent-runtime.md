@@ -782,12 +782,21 @@ starts it, through `run_scheduled`). The two use identity like this:
 | Grants that limit each call | the person's **and** the agent's (stricter wins) | the agent's |
 | Role and flags of each tool call | the person's role, but at most `operator`; no `approver`, self-approval or `platform_admin` flag | the agent's (`operator`) |
 
-An agent login can also start a direct run, but only of its own definition:
-the one whose `identity_ref` is the agent's client id (the `azp` claim of its
-token). The check sits in the invoker's definition loader, so the run route,
-the event stream and the scheduled path all refuse the same case. REST
-answers 403 `agent_not_owned`, MCP a permission refusal with the same
-message. A person may start any definition of the tenant.
+A machine login (an agent, or a service account such as an agent client
+whose token has no `principal_kind` claim) can also start a direct run, but
+only of its own definition: the one whose `identity_ref` is the login's
+client id (the `azp` claim of its token). The check sits in the invoker's
+definition loader, so the run route, the event stream and the scheduled path
+all refuse the same case. REST answers 403 `agent_not_owned`, MCP a
+permission refusal with the same message. A person may start any definition
+of the tenant. `invoke_agent` uses the same owner rule for a child.
+
+Revoking an agent principal is its kill switch for hosted runs too. The
+definition loader refuses a definition whose agent login (`identity_ref`) is
+revoked in the tenant, also when a person starts the run, before a run row
+exists (`AgentRevokedError`, a kind of `AgentDisabledError`: REST 409
+`agent_disabled`, MCP the same message). `invoke_agent` does not resolve such
+a definition as a child.
 
 A direct run works "on behalf of" the person: the person stays the subject
 and the agent is the actor (RFC 8693 `sub` + `act`). `run` and
@@ -864,6 +873,13 @@ The `final` event also carries the run's usage (`usage` and
 `request_usages`, with the requests of child runs), outside `data`. The
 invoker passes it to `_finalize_run`, so a streamed run gets its cost and
 is charged to the person's spend cap like a run that is not streamed.
+
+A stream that stops before its `final` or `error` event (the client went
+away, so the server cancelled or closed the stream) ends the run
+`cancelled`, never `succeeded`. The run's error says the stream closed
+before the run ended, and the calls it made are charged. The invoker closes
+the seam's stream in its own task; the seam then ends the loop as a cancel
+and yields no further event.
 
 ### Fronts
 
@@ -1091,7 +1107,16 @@ whichever it hits first:
   the parent's `RunUsage` accumulator is shared with the child. The shared
   `UsageLimits(request_limit=...)` is enforced against the running total, so a
   deep-but-narrow cascade and a shallow-but-wide one both trip the same budget.
-  The framework raises `UsageLimitExceeded`, surfaced as `AgentRunError`.
+  The child's own limit is capped at its parent's, so a child with a larger
+  `turn_budget` cannot spend past the parent's. The framework raises
+  `UsageLimitExceeded`, surfaced as `AgentRunError`. The child's tokens are in
+  the parent's total, so the parent run pays for them.
+
+A child loop runs in its own task, and its lease heartbeat cancels that task
+when the lease is lost (a person cancelled the child run, or the reaper took
+it). The child makes no more model or tool calls, its row keeps the
+`cancelled` (or reaped) state, and the parent model gets a `ModelRetry` that
+says the child was cancelled.
 
 An over-depth invocation (and an unresolvable agent name, and a failed child
 run) surfaces to the model as a `ModelRetry` — a structured, agent-reasonable

@@ -479,35 +479,66 @@ def make_invoke_agent_tool(
             operator_sub=operator.sub,
             tenant_id=str(operator.tenant_id),
         )
-        # Heartbeat the child's lease for the duration of its loop (#1501).
-        # The child runs inline under the parent task; if the parent task
-        # dies mid-child both stop, the child's lease lapses, and the reaper
-        # reclaims the child row instead of leaving it stuck ``running``. The
-        # sidecar is cancelled in the ``finally`` once the child loop ends.
-        # A local import avoids the module-scope cycle with
-        # ``meho_backplane.agent.invocation`` (which imports this module to
-        # wire the ``invoke_agent`` tool) -- the same lazy-import discipline
-        # the ``AgentRunError`` handler below uses.
-        child_heartbeat: asyncio.Task[None] | None = None
-        if child_run_id is not None and child_lease_owner is not None:
-            from meho_backplane.agent.invocation import _heartbeat_loop
-
-            child_heartbeat = asyncio.create_task(
-                _heartbeat_loop(child_run_id, child_lease_owner),
-                name=f"agent-heartbeat-{child_run_id}",
-            )
-        try:
-            # Bound 2 -- budget. Sharing ctx.usage threads the child's turns
-            # into the parent's running total; the shared UsageLimits the loop
-            # carries is enforced against that total, so the whole cascade
-            # terminates when the budget trips (UsageLimitExceeded surfaces as
-            # AgentRunError from the child_runner).
-            child_result = await child_runner(
+        # Bound 2 -- budget. Sharing ctx.usage threads the child's turns
+        # into the parent's running total; the shared UsageLimits the loop
+        # carries is enforced against that total, so the whole cascade
+        # terminates when the budget trips (UsageLimitExceeded surfaces as
+        # AgentRunError from the child_runner). The child loop runs in its
+        # own task (it copies the bound contextvars), so a lost lease can
+        # stop the child alone.
+        child_task = asyncio.create_task(
+            child_runner(
                 definition=definition,
                 operator=operator,
                 inputs=inputs,
                 usage=ctx.usage,
+            ),
+            name=f"agent-child-{child_run_id}",
+        )
+        # Heartbeat the child's lease for the duration of its loop (#1501).
+        # If the parent task dies mid-child both stop, the child's lease
+        # lapses, and the reaper reclaims the child row instead of leaving it
+        # stuck ``running``. When the lease is lost (a person cancelled the
+        # child, or the reaper took it), the heartbeat cancels the child loop,
+        # so it makes no more model or tool calls. The sidecar is cancelled
+        # in the ``finally`` once the child loop ends. A local import avoids
+        # the module-scope cycle with ``meho_backplane.agent.invocation``
+        # (which imports this module to wire the ``invoke_agent`` tool) --
+        # the same lazy-import discipline the ``AgentRunError`` handler below
+        # uses.
+        child_heartbeat: asyncio.Task[None] | None = None
+        if child_run_id is not None and child_lease_owner is not None:
+            from meho_backplane.agent.invocation import _heartbeat_loop
+
+            def _stop_child() -> None:
+                child_task.cancel()
+
+            child_heartbeat = asyncio.create_task(
+                _heartbeat_loop(child_run_id, child_lease_owner, _stop_child),
+                name=f"agent-heartbeat-{child_run_id}",
             )
+        try:
+            child_result = await child_task
+        except asyncio.CancelledError:
+            # Our own task was cancelled (the parent run stops): the await
+            # cancelled the child too, so pass the cancel on.
+            current = asyncio.current_task()
+            if not child_task.cancelled() or (current is not None and current.cancelling()):
+                raise
+            # Only the child was stopped, by its lost lease. Its row already
+            # holds the cancel (or the reaper's failure), so it is not
+            # finalized. The parent model gets a retry it can reason about.
+            _log.warning(
+                "agent_invoke_child_cancelled",
+                child_agent=definition.name,
+                depth=attempted_depth,
+                child_run_id=str(child_run_id) if child_run_id is not None else None,
+                operator_sub=operator.sub,
+            )
+            raise ModelRetry(
+                f"child agent {definition.name!r} was cancelled before it ended. "
+                f"Try a different approach or answer directly."
+            ) from None
         except PrincipalBlockedRunError as exc:
             # The person is blocked (or the block list cannot be read). The
             # child row ends failed with the refusal text, and the refusal
