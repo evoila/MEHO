@@ -51,7 +51,7 @@ and the more scoped choice. See ``docs/codebase/connectors-vault.md``.
 Handler shape mirrors the sibling policy ops in
 :mod:`meho_backplane.connectors.vault.ops_sys_policy`:
 ``(operator, target, params)``, the operator JWT forwarded via
-:func:`~meho_backplane.auth.vault.vault_client_for_operator`, and the
+:func:`~meho_backplane.connectors.vault.target_auth.vault_client_for_target`, and the
 synchronous hvac call offloaded with :func:`asyncio.to_thread` because
 hvac is ``requests``-based and FastAPI does not auto-offload blocking I/O
 inside an ``async def``. Handlers **raise** on failure; the dispatcher's
@@ -70,10 +70,10 @@ from typing import Any
 
 import hvac.exceptions
 
-import meho_backplane.auth.vault as _auth_vault
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.send_check import to_thread_checked
 from meho_backplane.connectors.vault.path_params import NAME, NAME_PATTERN, path_param
+from meho_backplane.connectors.vault.target_auth import vault_client_for_target
 
 __all__ = [
     "VAULT_SYS_AUTH_ENABLE_LLM_INSTRUCTIONS",
@@ -432,7 +432,7 @@ async def vault_sys_auth_enable(
     method_type: str = str(params["method_type"]).strip()
     path: str = path_param(params, "path", NAME)
     description: str | None = params.get("description")
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         try:
             await to_thread_checked(
                 client.sys.enable_auth_method,
@@ -473,7 +473,7 @@ async def vault_sys_mounts_enable(
     backend_type: str = str(params["backend_type"]).strip()
     path: str = path_param(params, "path", NAME)
     description: str | None = params.get("description")
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         try:
             await to_thread_checked(
                 client.sys.enable_secrets_engine,
@@ -510,7 +510,7 @@ async def vault_sys_auth_tune(
     """
     path: str = path_param(params, "path", NAME)
     kwargs = _tune_kwargs(params)
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         await to_thread_checked(client.sys.tune_auth_method, path=path, **kwargs)
         return {"path": path, "tuned": True}
 
@@ -533,6 +533,6 @@ async def vault_sys_mounts_tune(
     """
     path: str = path_param(params, "path", NAME)
     kwargs = _tune_kwargs(params)
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         await to_thread_checked(client.sys.tune_mount_configuration, path=path, **kwargs)
         return {"path": path, "tuned": True}

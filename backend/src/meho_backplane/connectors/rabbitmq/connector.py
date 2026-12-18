@@ -120,6 +120,25 @@ def _assert_read_method(method: str) -> str:
     return normalized
 
 
+class RabbitMqVhostRefusedError(ValueError):
+    """A ``vhost`` of ``.`` or ``..`` was given to a vhost-scoped read.
+
+    Percent-encoding keeps dots, so such a value would become a dot segment
+    that climbs out of the scoped path (``/api/queues/..`` is ``/api``).
+    Raised before any wire call.
+    """
+
+
+def _vhost_segment(vhost: object) -> str:
+    """Return *vhost* percent-encoded as one path segment, or refuse a dot segment."""
+    text = str(vhost)
+    if text in (".", ".."):
+        raise RabbitMqVhostRefusedError(
+            f"vhost {text!r} is refused: it is a dot segment, not a virtual host name"
+        )
+    return quote(text, safe="")
+
+
 def _basic_auth_header(username: str, password: str) -> str:
     """Compute the ``Authorization: Basic`` header value for *username*:*password*."""
     encoded = base64.b64encode(f"{username}:{password}".encode()).decode()
@@ -314,7 +333,7 @@ class RabbitMqConnector(HttpConnector):
     ) -> Any:
         """GET *base_path*, appending a percent-encoded ``/{vhost}`` when supplied."""
         vhost = params.get("vhost")
-        path = base_path if not vhost else f"{base_path}/{quote(str(vhost), safe='')}"
+        path = base_path if not vhost else f"{base_path}/{_vhost_segment(vhost)}"
         return await self._read(target, path, operator=operator, redact=redact)
 
     async def _head(

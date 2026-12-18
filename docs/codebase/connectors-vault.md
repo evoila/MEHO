@@ -75,11 +75,12 @@ whitespace / non-string value normalises to "no override"), and
 `auth.vault.vault_client_for_operator(operator, role=…, mount_path=…)`.
 Every KV handler (`ops.py`), auth handler (`ops_auth.py`,
 `ops_auth_write.py`), identity handler (`ops_identity.py`), token handler
-(`ops_token.py`, `ops_token_role.py`) and ACL-policy handler
-(`ops_sys_policy.py`, #3945) opens its client through that one helper, so a
-target naming a role governs its whole KV, auth, identity, token and policy
-dispatch (#4970). The other sys ops still log in through
-`vault_client_for_operator` and ignore the target's role. Role selection
+(`ops_token.py`, `ops_token_role.py`) and sys handler (`ops_sys.py`,
+`ops_sys_bootstrap.py`, `ops_sys_cluster.py`, `ops_sys_policy.py`, #3945)
+opens its client through that one helper, so a target naming a role governs
+its whole KV, auth, identity, token and sys dispatch (#4970). Only
+`vault.sys.health` logs in to nothing: it reads the unauthenticated health
+endpoint. Role selection
 precedence at the login site (`auth.vault._resolve_login_role`) is:
 **per-target override (#3274) → check-runner role (#2757) → per-tenant role
 (#3852) → deployment-global `vault_oidc_role`**.
@@ -256,7 +257,8 @@ target registration) is documented in
     capability. Neither is sudo-protected (Vault's root-protected
     endpoint list does not name them). The autopilot read must run in
     the root namespace. Add this to the policy of MEHO's Vault role
-    (the role the operator JWT logs in to, `VAULT_OIDC_ROLE`):
+    (the role the operator JWT logs in to: the target's `vault_role`,
+    else `VAULT_OIDC_ROLE`):
 
     ```hcl
     path "sys/ha-status" {
@@ -274,7 +276,8 @@ target registration) is documented in
     `data` under an `auth_methods` key.
 
   The five authenticated ops forward the operator JWT via
-  `vault_client_for_operator` and offload the blocking `hvac` call with
+  `vault_client_for_target`, so the target's `extras["vault_role"]` picks
+  the Vault role, and offload the blocking `hvac` call with
   `asyncio.to_thread`.
 
   The ACL-policy ops (`ops_sys_policy.py` — handlers/schemas split out
@@ -337,7 +340,7 @@ target registration) is documented in
   (`method_type` / `backend_type`) plus an optional `description`;
   tunes take only the supplied config knobs (an omitted knob leaves
   Vault's current value untouched). All four forward the operator JWT
-  via `vault_client_for_operator` and offload the sync `hvac` call with
+  via `vault_client_for_target` (the target's role) and offload the sync `hvac` call with
   `asyncio.to_thread`.
 
   **Enable idempotency.** A duplicate `enable` (same type at an
@@ -398,6 +401,10 @@ target registration) is documented in
   SecretID accessor and its TTL, never the SecretID. When the write
   fails, MEHO destroys the new SecretID by its accessor
   (`destroy_secret_id_accessor`), and the error says whether that worked.
+  The approval card (a preview builder in the same module) shows the role,
+  the AppRole mount, the `cidr_list` / `token_bound_cidrs` the call sets
+  and the KV place, with the same defaults the handler writes to. It
+  reads no Vault and holds no SecretID.
   The broadcast is aggregate-only. `delete` / `approle.write` carry no secret and
   classify plain `write` off their suffix. Registered from its own
   module via the `register_vault_auth_write_operations()` call at the end

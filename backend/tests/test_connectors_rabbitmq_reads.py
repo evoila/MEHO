@@ -16,7 +16,8 @@ Coverage matrix (per Task #2233 acceptance criteria):
 * **Redaction end to end (AC #3)** — the ``rabbitmq.shovels`` op returns a
   payload whose ``amqp://u:p@h`` userinfo + ``password`` values are blanked.
 * **Vhost scoping** — a topology op forwards ``vhost`` into a
-  percent-encoded path segment.
+  percent-encoded path segment. A ``vhost`` of ``.`` or ``..`` is refused
+  before any request, so it cannot climb out of the scoped path.
 * **Registration shape (AC #1/#2)** — every curated op is
   ``safety_level="safe"`` + ``requires_approval=False`` and carries the
   ``read-only`` tag. The ``rabbitmq.request`` passthrough is declared as a
@@ -249,6 +250,63 @@ async def test_queues_forwards_vhost_into_encoded_path(
             op_id="rabbitmq.queues",
             target=_ReadTarget(),
             params={"vhost": "/"},
+        )
+
+    assert result.status == "ok", result.error
+    assert route.called
+
+
+@pytest.mark.parametrize("op_id", ["rabbitmq.queues", "rabbitmq.shovels", "rabbitmq.policies"])
+@pytest.mark.parametrize("vhost", [".", ".."])
+@pytest.mark.asyncio
+async def test_a_dot_segment_vhost_is_refused_before_any_request(
+    _stub_embedding: AsyncMock,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    op_id: str,
+    vhost: str,
+) -> None:
+    """Percent-encoding keeps dots, so '..' would turn /api/queues/.. into /api."""
+    await _register_ops()
+    install_fake_client(monkeypatch, secret={"username": _USERNAME, "password": _PASSWORD})
+
+    async with respx.mock(base_url=_RABBIT_BASE_URL, assert_all_called=False) as mock:
+        route = mock.route().respond(200, json=[])
+        result = await dispatch(
+            operator=_make_operator(),
+            connector_id=_CONNECTOR_ID,
+            op_id=op_id,
+            target=_ReadTarget(),
+            params={"vhost": vhost},
+        )
+
+    assert result.status == "error"
+    assert result.extras["exception_class"] == "RabbitMqVhostRefusedError"
+    assert not route.called
+
+
+@pytest.mark.parametrize(
+    ("vhost", "segment"), [("...", "..."), ("a..b", "a..b"), ("../x", "..%2Fx")]
+)
+@pytest.mark.asyncio
+async def test_a_vhost_with_dots_that_is_not_a_dot_segment_is_kept(
+    _stub_embedding: AsyncMock,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    vhost: str,
+    segment: str,
+) -> None:
+    await _register_ops()
+    install_fake_client(monkeypatch, secret={"username": _USERNAME, "password": _PASSWORD})
+
+    async with respx.mock(base_url=_RABBIT_BASE_URL, assert_all_called=False) as mock:
+        route = mock.get(f"/api/queues/{segment}").respond(200, json=_QUEUES)
+        result = await dispatch(
+            operator=_make_operator(),
+            connector_id=_CONNECTOR_ID,
+            op_id="rabbitmq.queues",
+            target=_ReadTarget(),
+            params={"vhost": vhost},
         )
 
     assert result.status == "ok", result.error

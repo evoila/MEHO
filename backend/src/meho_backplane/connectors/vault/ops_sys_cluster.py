@@ -30,7 +30,7 @@ client's public ``adapter.get`` with the API path. That keeps hvac's
 error mapping: a 403 raises :class:`hvac.exceptions.Forbidden`, which
 the dispatcher turns into its normal Vault permission error. The
 operator JWT is forwarded via
-:func:`~meho_backplane.auth.vault.vault_client_for_operator` like the
+:func:`~meho_backplane.connectors.vault.target_auth.vault_client_for_target` like the
 other authenticated ``sys`` reads, and the blocking call is offloaded
 with :func:`asyncio.to_thread`.
 
@@ -43,9 +43,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import meho_backplane.auth.vault as _auth_vault
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.send_check import to_thread_checked
+from meho_backplane.connectors.vault.target_auth import vault_client_for_target
 
 __all__ = [
     "VAULT_SYS_CLUSTER_PARAMETER_SCHEMA",
@@ -282,7 +282,7 @@ async def vault_sys_ha_status(
         Any other error hvac raises from the read.
     """
     _ = params  # schema-validated empty object; no inputs to extract.
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         response = await to_thread_checked(client.adapter.get, HA_STATUS_API_PATH)
     data = _unwrap_data(response)
     raw_nodes = data.get("Nodes", data.get("nodes"))
@@ -318,7 +318,7 @@ async def vault_sys_raft_autopilot_state(
         without raft storage).
     """
     _ = params
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         response = await to_thread_checked(client.adapter.get, RAFT_AUTOPILOT_STATE_API_PATH)
     data = _unwrap_data(response)
     raw_servers = data.get("servers")

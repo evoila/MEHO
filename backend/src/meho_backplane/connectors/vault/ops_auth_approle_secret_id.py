@@ -25,6 +25,10 @@ Steps, in this order:
 
 Errors name the exception class only. The Vault client message is never
 passed on.
+
+The approval card (:func:`_generate_secret_id_preview`) shows the role, the
+AppRole mount, the CIDR lists the call sets and the KV place, with the same
+defaults the handler uses. It reads no Vault and holds no SecretID.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ from meho_backplane.connectors.vault.tenant_scope import (
     VaultTenantScopeError,
     enforce_tenant_scope,
 )
+from meho_backplane.operations._preview import PreviewContext, register_preview_builder
 from meho_backplane.operations._secret_values import register_plain_fields
 from meho_backplane.operations._validate import params_problem, register_params_check
 
@@ -109,11 +114,17 @@ def check_secret_id_store(params: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _destination(operator: Operator, kv: Mapping[str, Any]) -> tuple[str, str, str]:
-    """``(mount, path, field)`` with defaults, after the path shape and tenant checks."""
+def _destination_parts(kv: Mapping[str, Any]) -> tuple[str, str, str]:
+    """``(mount, path, field)`` of the KV place, with defaults. No check."""
     mount = str(kv.get("mount") or _DEFAULT_KV_MOUNT).strip()
     path = str(kv["path"]).strip()
     field_name = str(kv.get("field") or DEFAULT_SECRET_ID_FIELD).strip()
+    return mount, path, field_name
+
+
+def _destination(operator: Operator, kv: Mapping[str, Any]) -> tuple[str, str, str]:
+    """``(mount, path, field)`` with defaults, after the path shape and tenant checks."""
+    mount, path, field_name = _destination_parts(kv)
     try:
         _kv_ops._extract_mount_and_path("vault.kv.patch", {"mount": mount, "path": path})
         enforce_tenant_scope(operator, mount=mount, path=path, read_only=False)
@@ -231,7 +242,35 @@ async def vault_auth_approle_generate_secret_id(
     return result
 
 
+async def _generate_secret_id_preview(ctx: PreviewContext) -> dict[str, Any] | None:
+    """Approval card: which role gets a SecretID, from where it may log in, where it goes.
+
+    A CIDR list is shown only when the call sets it; without it the role's
+    own bindings apply. ``metadata`` is not shown.
+    """
+    params = ctx.params
+    preview: dict[str, Any] = {
+        "resource": "approle_secret_id",
+        "mount": str(params.get("mount") or "approle").strip(),
+        "role_name": str(params.get("role_name", "")).strip(),
+    }
+    for name in ("cidr_list", "token_bound_cidrs"):
+        if isinstance(params.get(name), list):
+            preview[name] = [str(cidr) for cidr in params[name]]
+    kv = _kv_store(params)
+    if kv is not None:
+        mount, path, field_name = _destination_parts(kv)
+        preview["stored_to"] = {
+            "kind": "vault_kv",
+            "mount": mount,
+            "path": path,
+            "field": field_name,
+        }
+    return preview
+
+
 register_params_check(GENERATE_SECRET_ID_OP, check_secret_id_store)
+register_preview_builder(GENERATE_SECRET_ID_OP, _generate_secret_id_preview)
 # The accessor is a handle to destroy the SecretID, the TTL a number of
 # seconds. Neither is the SecretID.
 register_plain_fields(GENERATE_SECRET_ID_OP, ("secret_id_accessor", "secret_id_ttl"))
