@@ -141,6 +141,12 @@ class LiveProbe:
             # DNS failure, no route, ...: the scan cannot tell.
             return "unknown"
 
+    def _context(self) -> ssl.SSLContext:
+        """Python's own TLS setup: checks the certificate, never offers below TLS 1.2."""
+        context = ssl.create_default_context(cafile=self.cacert)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        return context
+
     def tls(self, variant: str) -> dict[str, Any]:
         """Try one handshake. ``variant`` is "default", "tls1.0", "tls1.1" or "weak:<group>"."""
         if variant != "default":
@@ -148,7 +154,7 @@ class LiveProbe:
         try:
             with (
                 socket.create_connection((self.host, self.port), timeout=TIMEOUT) as raw,
-                ssl.create_default_context(cafile=self.cacert).wrap_socket(
+                self._context().wrap_socket(
                     raw, server_hostname=self.host
                 ) as tls,
             ):
@@ -221,7 +227,7 @@ class LiveProbe:
                 self.host,
                 self.port,
                 timeout=TIMEOUT,
-                context=ssl.create_default_context(cafile=self.cacert),
+                context=self._context(),
             )
         try:
             body = b"" if method in ("POST", "PUT", "PATCH", "DELETE") else None

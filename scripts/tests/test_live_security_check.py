@@ -390,7 +390,6 @@ class FindsProblemsTest(unittest.TestCase):
         self.assert_fails(answers, "rbac", f"{BUDGETS} without a login")
 
     def test_admin_control_fails_so_refusals_prove_nothing(self) -> None:
-        answers = good_answers()
         for status in (404, 403, 422):
             answers = good_answers()
             answers["http"][f"admin {BUDGETS}"] = {"status": status, "headers": []}
@@ -503,6 +502,11 @@ class ProbeTest(unittest.TestCase):
     def test_live_port_state_without_dns(self) -> None:
         probe = lsc.LiveProbe("https://no-such-host.invalid", None)
         self.assertEqual(probe.port_state(443), "unknown")
+
+    def test_live_context_never_offers_old_tls(self) -> None:
+        context = lsc.LiveProbe(URL, None)._context()
+        self.assertEqual(context.minimum_version, lsc.ssl.TLSVersion.TLSv1_2)
+        self.assertTrue(context.check_hostname)
 
     def test_live_tls_refused_connection_is_an_error(self) -> None:
         probe = lsc.LiveProbe("https://127.0.0.1:1", None)
