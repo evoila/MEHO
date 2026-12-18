@@ -1098,9 +1098,9 @@ tested on a real system. It is one small file for every connector family.
 
 ## Connector guides
 
-A connector folder can hold how-to pages for agents in `guides/*.md`
-(ADR-0003). The code is `meho_backplane/connectors/guides.py`. This first
-part only reads and checks the files; nothing shows them to agents yet.
+A connector folder can hold how-to pages for agents in `guides/*.md`.
+The code is `meho_backplane/connectors/guides.py`. This first part only
+reads and checks the files; nothing shows them to agents yet.
 
 Each file starts with a YAML front block between two `---` lines, then a
 Markdown body:
@@ -1125,11 +1125,17 @@ Run `vmware.host.list` first.
   the `*`: bare, YAML reads it as an alias and the file is refused.
 - A file that holds what looks like a secret is refused (the same check as
   for knowledge pages, `kb/secret_check.py`).
+- A guide file is at most 64 KiB and its front block at most 8 KiB. The
+  front block may not use YAML anchors, aliases, merge keys or a key
+  twice, and its nesting and number of values are capped.
+- A link (symlink) is refused: a connector folder, a `guides` folder or a
+  guide file must be the real thing. So is a special file, such as a pipe.
 
-`discover_connector_guides` walks every folder under `connectors/`. A
-package's folders sit there too and pass the start-up check first, so the
-walk finds built-in and package guides alike and imports no code. One bad
-file stops the load with `GuideError`; nothing is skipped.
+`discover_connector_guides` walks every package folder (one with an
+`__init__.py`) under `connectors/`, the same folders the start-up check
+looks at. A package's folders sit there too and pass the start-up check
+first, so the walk finds built-in and package guides alike and imports no
+code. One bad file stops the load with `GuideError`; nothing is skipped.
 
 `filter_guides_for_estate` keeps the guides whose connectors are all
 installed and where at least one detected version fits a range. Several

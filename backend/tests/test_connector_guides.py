@@ -6,11 +6,16 @@ and the op ID check."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from meho_backplane.connectors.guides import (
+    MAX_FRONT_BYTES,
+    MAX_GUIDE_BYTES,
+    AppliesTo,
+    Guide,
     GuideError,
     GuideOpError,
     discover_connector_guides,
@@ -89,6 +94,16 @@ def test_valid_cross_connector_guide() -> None:
         (_guide_text(applies_to="  - connector: vmware\n    versions: '>=x'"), "version range"),
         (_guide_text(applies_to="  - connector: vmware\n    versions: 8"), "must be text"),
         (_guide_text(applies_to="  - connector: vmware\n    versions: *"), "not valid YAML"),
+        ("---\nid: 2001-02-30\n---\nbody\n", "not valid YAML (ValueError)"),
+        ("---\nid: !!timestamp x\n---\nbody\n", "not valid YAML (AttributeError)"),
+        ("---\nid: !!int x\n---\nbody\n", "not valid YAML (ValueError)"),
+        ("---\n? [a]\n: b\n---\nbody\n", "not valid YAML"),
+        (
+            _guide_text().replace(
+                "operations:\n  - vmware.host.list\n  - vmware.vm.migrate", "operations: []"
+            ),
+            "operations must be a non-empty list",
+        ),
     ],
 )
 def test_bad_guide_is_refused(text: str, reason: str) -> None:
@@ -143,6 +158,72 @@ def test_made_up_secret_is_refused_and_not_echoed() -> None:
     assert made_up not in str(info.value)
 
 
+def test_made_up_secret_in_the_front_block_is_refused_and_not_echoed() -> None:
+    made_up = "Zq8vN3kLp0Xr7TmW2yHs"
+    text = _guide_text().replace("title: Move", f"title: 'password: {made_up}' Move", 1)
+    with pytest.raises(GuideError) as info:
+        parse_guide(text, "g.md")
+    assert "secret" in info.value.reason
+    assert "line 3" in info.value.reason
+    assert made_up not in str(info.value)
+
+
+def test_connector_name_may_hold_a_hyphen() -> None:
+    applies = '  - connector: gcp-project\n    versions: "*"'
+    guide = parse_guide(_guide_text(applies_to=applies), "g.md")
+    assert guide.applies_to[0].connector == "gcp-project"
+
+
+# --- YAML the front block may not use, and size caps ------------------------
+
+
+_ALIAS_BOMB = """\
+a: &a ["x", "x", "x", "x", "x", "x", "x", "x", "x"]
+b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a]
+c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b]
+d: [*c, *c, *c, *c, *c, *c, *c, *c, *c]
+"""
+
+
+@pytest.mark.parametrize(
+    ("front", "reason"),
+    [
+        (_ALIAS_BOMB, "anchor or alias"),
+        ("id: &x vmware.host.a\ntitle: *x\n", "anchor or alias"),
+        ("id: a.b\nid: c.d\n", "repeats the key 'id'"),
+        ("<<: {title: x}\nid: a.b\n", "merge key"),
+        ("id: " + "[" * 200 + "]" * 200 + "\n", "nests deeper than"),
+        ("operations:\n" + "  - a.b\n" * 600, "has more than 500 values"),
+    ],
+)
+def test_risky_yaml_in_the_front_block_is_refused(front: str, reason: str) -> None:
+    with pytest.raises(GuideError) as info:
+        parse_guide(f"---\n{front}---\nbody\n", "g.md")
+    assert reason in info.value.reason
+
+
+def test_deep_nesting_past_the_python_stack_is_refused_not_crashed() -> None:
+    front = "id: " + "[" * 3000 + "]" * 3000 + "\n"
+    # Small enough for the size cap; the depth cap stops it long before
+    # Python's own stack would run out.
+    with pytest.raises(GuideError) as info:
+        parse_guide(f"---\n{front}---\nbody\n", "g.md")
+    assert "nests deeper than" in info.value.reason
+
+
+def test_oversized_front_block_is_refused() -> None:
+    text = _guide_text().replace("title: Move", "title: " + "x" * MAX_FRONT_BYTES + " Move", 1)
+    with pytest.raises(GuideError) as info:
+        parse_guide(text, "g.md")
+    assert f"front block is larger than {MAX_FRONT_BYTES} bytes" in info.value.reason
+
+
+def test_oversized_guide_text_is_refused() -> None:
+    with pytest.raises(GuideError) as info:
+        parse_guide(_guide_text(body="x" * MAX_GUIDE_BYTES), "g.md")
+    assert f"larger than {MAX_GUIDE_BYTES} bytes" in info.value.reason
+
+
 def test_placeholder_is_not_a_secret() -> None:
     parse_guide(_guide_text(body="Sign in with password: <password>"), "g.md")
 
@@ -180,15 +261,115 @@ def test_file_that_is_not_utf8_is_refused(tmp_path: Path) -> None:
         load_guides_from_dirs([tmp_path])
 
 
-def test_discover_walks_every_connector_folder(tmp_path: Path) -> None:
-    _write(tmp_path / "vmware" / "guides", "a.md", _guide_text())
-    _write(tmp_path / "package_widget" / "guides", "w.md", _guide_text(guide_id="widget.reset"))
-    (tmp_path / "no_guides").mkdir()
+def test_oversized_file_is_refused(tmp_path: Path) -> None:
+    _write(tmp_path, "a.md", _guide_text(body="x" * MAX_GUIDE_BYTES))
+    with pytest.raises(GuideError) as info:
+        load_guides_from_dirs([tmp_path])
+    assert f"larger than {MAX_GUIDE_BYTES} bytes" in info.value.reason
+
+
+def test_linked_guide_file_is_refused(tmp_path: Path) -> None:
+    outside = _write(tmp_path / "outside", "real.md", _guide_text())
+    folder = tmp_path / "guides"
+    folder.mkdir()
+    (folder / "a.md").symlink_to(Path("..") / "outside" / outside.name)
+    with pytest.raises(GuideError, match=r"a\.md") as info:
+        load_guides_from_dirs([folder])
+    assert "is a link" in info.value.reason
+
+
+def test_broken_link_guide_file_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "a.md").symlink_to(tmp_path / "gone.md")
+    with pytest.raises(GuideError, match="is a link"):
+        load_guides_from_dirs([tmp_path])
+
+
+def test_linked_guides_folder_is_refused(tmp_path: Path) -> None:
+    _write(tmp_path / "elsewhere", "a.md", _guide_text())
+    (tmp_path / "guides").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(GuideError, match="is a link"):
+        load_guides_from_dirs([tmp_path / "guides"])
+
+
+def test_broken_link_guides_folder_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "guides").symlink_to(tmp_path / "gone")
+    with pytest.raises(GuideError, match="is a link"):
+        load_guides_from_dirs([tmp_path / "guides"])
+
+
+def test_guides_that_is_a_file_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "guides").write_text("not a folder")
+    with pytest.raises(GuideError, match="is not a folder"):
+        load_guides_from_dirs([tmp_path / "guides"])
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_pipe_named_like_a_guide_is_refused_without_blocking(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "a.md")
+    with pytest.raises(GuideError, match="not a regular file"):
+        load_guides_from_dirs([tmp_path])
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="root reads any file")
+def test_unreadable_file_is_refused(tmp_path: Path) -> None:
+    path = _write(tmp_path, "a.md", _guide_text())
+    path.chmod(0)
+    try:
+        with pytest.raises(GuideError, match="cannot be read"):
+            load_guides_from_dirs([tmp_path])
+    finally:
+        path.chmod(0o600)
+
+
+def _package(root: Path, name: str) -> Path:
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "__init__.py").write_text("")
+    return folder
+
+
+def test_discover_walks_every_connector_package_folder(tmp_path: Path) -> None:
+    _write(_package(tmp_path, "vmware") / "guides", "a.md", _guide_text())
+    widget = _package(tmp_path, "package_widget")
+    _write(widget / "guides", "w.md", _guide_text(guide_id="widget.reset"))
+    _package(tmp_path, "no_guides")
     (tmp_path / "loose.py").write_text("")
     assert {g.id for g in discover_connector_guides(tmp_path)} == {
         "vmware.host.safe-evacuate",
         "widget.reset",
     }
+
+
+def test_discover_skips_a_folder_that_is_not_a_package(tmp_path: Path) -> None:
+    _write(tmp_path / "plain" / "guides", "a.md", _guide_text())
+    _write(tmp_path / "__pycache__" / "guides", "b.md", "not even a guide")
+    assert discover_connector_guides(tmp_path) == []
+
+
+def test_discover_skips_a_package_whose_init_is_a_link(tmp_path: Path) -> None:
+    folder = tmp_path / "linked_init"
+    _write(folder / "guides", "a.md", _guide_text())
+    (tmp_path / "real_init.py").write_text("")
+    (folder / "__init__.py").symlink_to(tmp_path / "real_init.py")
+    assert discover_connector_guides(tmp_path) == []
+
+
+def test_discover_refuses_a_linked_connector_folder(tmp_path: Path) -> None:
+    outside = _package(tmp_path / "outside", "vmware")
+    _write(outside / "guides", "a.md", _guide_text())
+    root = tmp_path / "connectors"
+    root.mkdir()
+    (root / "vmware").symlink_to(outside)
+    with pytest.raises(GuideError, match="is a link"):
+        discover_connector_guides(root)
+
+
+def test_discover_refuses_a_linked_guides_folder(tmp_path: Path) -> None:
+    folder = _package(tmp_path / "connectors", "vmware")
+    _write(tmp_path / "elsewhere", "a.md", _guide_text())
+    (folder / "guides").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(GuideError, match="is a link"):
+        discover_connector_guides(tmp_path / "connectors")
 
 
 def test_shipped_guides_follow_the_contract() -> None:
@@ -230,6 +411,25 @@ def test_version_matching(versions: str, detected: list[str | None], kept: bool)
 def test_guide_for_a_connector_that_is_not_installed_is_dropped() -> None:
     guide = parse_guide(_ranged("*"), "g.md")
     assert filter_guides_for_estate([guide], {"kubernetes"}, {"vmware": ["9.0"]}) == []
+
+
+def test_guide_with_no_applies_to_never_matches() -> None:
+    guide = Guide(
+        id="vmware.host.a",
+        title="t",
+        when_to_use="w",
+        applies_to=(),
+        operations=("vmware.host.list",),
+        body="b",
+        source="g.md",
+    )
+    assert filter_guides_for_estate([guide], {"vmware"}, {"vmware": ["9.0"]}) == []
+
+
+def test_installed_connectors_may_be_any_iterable_collection() -> None:
+    guide = parse_guide(_ranged("*"), "g.md")
+    assert filter_guides_for_estate([guide], ["vmware"], {"vmware": ("9.0",)}) == [guide]
+    assert AppliesTo("vmware", "*").matches(None)
 
 
 def test_cross_connector_guide_needs_every_connector() -> None:

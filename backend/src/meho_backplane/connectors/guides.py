@@ -20,22 +20,28 @@ with a YAML front block between two ``---`` lines::
 
 All five keys are required and no other key is allowed. ``versions`` is a
 PEP 440 version range or ``"*"`` for any version. In YAML a bare ``*``
-starts an alias, so it must be quoted.
+starts an alias, so it must be quoted. The front block is plain YAML: no
+anchors, aliases, merge keys or repeated keys, and size and nesting are
+capped.
 
 Every check fails closed: a bad file raises :class:`GuideError` with the
-file and the reason. Nothing is skipped quietly.
+file and the reason. Nothing is skipped quietly. A link (symlink) or a
+special file where a folder or guide should be is refused too.
 
 Connector packages from other repositories add their folders under
 ``connectors/`` too, and the start-up check of connector folders
 (:mod:`meho_backplane.connector_packages`) allows only listed ones. So
 :func:`discover_connector_guides` walks that one folder and finds the
-guides of built-in connectors and of installed packages alike. It never
-imports connector code.
+guides of built-in connectors and of installed packages alike. Like that
+check, it looks only at package folders (with an ``__init__.py``). It
+never imports connector code.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,11 +66,15 @@ __all__ = [
 ]
 
 ANY_VERSION: Final[str] = "*"
+MAX_GUIDE_BYTES: Final[int] = 64 * 1024
+MAX_FRONT_BYTES: Final[int] = 8 * 1024
+_MAX_FRONT_DEPTH: Final[int] = 10
+_MAX_FRONT_NODES: Final[int] = 500
 _KEYS: Final[frozenset[str]] = frozenset({"id", "title", "when_to_use", "applies_to", "operations"})
 _APPLIES_TO_KEYS: Final[frozenset[str]] = frozenset({"connector", "versions"})
 _SLUG: Final[str] = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 _GUIDE_ID: Final[re.Pattern[str]] = re.compile(rf"{_SLUG}(?:\.{_SLUG})+")
-_CONNECTOR: Final[re.Pattern[str]] = re.compile(r"[a-z][a-z0-9_]*")
+_CONNECTOR: Final[re.Pattern[str]] = re.compile(r"[a-z][a-z0-9_-]*")
 _OP_ID: Final[re.Pattern[str]] = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+")
 _CODE_SPAN: Final[re.Pattern[str]] = re.compile(r"`([^`\n]+)`")
 _FRONT: Final[re.Pattern[str]] = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
@@ -77,6 +87,46 @@ class GuideError(ValueError):
         super().__init__(f"{source}: {reason}")
         self.source = source
         self.reason = reason
+
+
+class _FrontError(Exception):
+    """The front block uses YAML that guides do not allow."""
+
+
+class _FrontLoader(yaml.SafeLoader):  # type: ignore[misc]  # yaml has no stubs here
+    """A safe YAML loader with no anchors, aliases, merge keys or repeated
+    keys, and a cap on nesting and on the number of values."""
+
+    def __init__(self, stream: str) -> None:
+        super().__init__(stream)
+        self._depth = 0
+        self._nodes = 0
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        event = self.peek_event()
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
+            raise _FrontError("uses a YAML anchor or alias")
+        self._nodes += 1
+        if self._nodes > _MAX_FRONT_NODES:
+            raise _FrontError(f"has more than {_MAX_FRONT_NODES} values")
+        self._depth += 1
+        if self._depth > _MAX_FRONT_DEPTH:
+            raise _FrontError(f"nests deeper than {_MAX_FRONT_DEPTH} levels")
+        try:
+            return super().compose_node(parent, index)
+        finally:
+            self._depth -= 1
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+        keys: set[str] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise _FrontError("uses a YAML merge key")
+            if isinstance(key_node, yaml.ScalarNode):
+                if key_node.value in keys:
+                    raise _FrontError(f"repeats the key {key_node.value!r}")
+                keys.add(key_node.value)
+        return super().construct_mapping(node, deep)
 
 
 @dataclass(frozen=True)
@@ -126,16 +176,27 @@ def parse_guide(text: str, source: str) -> Guide:
 
     Raises :class:`GuideError` naming *source* on any problem.
     """
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_GUIDE_BYTES:
+        raise GuideError(source, f"is larger than {MAX_GUIDE_BYTES} bytes")
     secret = find_secret(text)
     if secret is not None:
         raise GuideError(source, f"holds what looks like a secret ({secret})")
     match = _FRONT.match(text.replace("\r\n", "\n"))
     if match is None:
         raise GuideError(source, "must start with a front block between two '---' lines")
+    if len(match.group(1).encode("utf-8", "surrogatepass")) > MAX_FRONT_BYTES:
+        raise GuideError(source, f"front block is larger than {MAX_FRONT_BYTES} bytes")
+    loader = _FrontLoader(match.group(1))
     try:
-        front = yaml.safe_load(match.group(1))
-    except yaml.YAMLError as exc:
+        front = loader.get_single_data()
+    except _FrontError as exc:
+        raise GuideError(source, f"front block {exc}") from None
+    except (yaml.YAMLError, RecursionError, ValueError, TypeError, AttributeError) as exc:
+        # Past its own errors the safe loader raises ValueError for a date
+        # that does not exist and AttributeError for an empty ``!!timestamp``.
         raise GuideError(source, f"front block is not valid YAML ({type(exc).__name__})") from None
+    finally:
+        loader.dispose()
     if not isinstance(front, dict):
         raise GuideError(source, "front block must be a mapping")
     _check_keys(source, "front block", front, _KEYS)
@@ -165,20 +226,21 @@ def parse_guide(text: str, source: str) -> Guide:
 def load_guides_from_dirs(dirs: Iterable[Path]) -> list[Guide]:
     """Load every ``*.md`` file in *dirs*, in a stable order.
 
-    A missing folder holds no guides. A bad file, or two guides with the
-    same ID anywhere in *dirs*, raises :class:`GuideError`.
+    A missing folder holds no guides. A bad file, a link or anything else
+    that is not a real folder or file, or two guides with the same ID
+    anywhere in *dirs*, raises :class:`GuideError`.
     """
     guides: list[Guide] = []
     seen: dict[str, str] = {}
     for folder in dirs:
-        if not folder.is_dir():
+        if folder.is_symlink():
+            raise GuideError(str(folder), "is a link; a guides folder must be a real folder")
+        if not folder.exists():
             continue
+        if not folder.is_dir():
+            raise GuideError(str(folder), "is not a folder")
         for path in sorted(folder.glob("*.md")):
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
-                raise GuideError(str(path), f"cannot be read ({type(exc).__name__})") from None
-            guide = parse_guide(text, str(path))
+            guide = parse_guide(_read_guide(path), str(path))
             if guide.id in seen:
                 raise GuideError(str(path), f"id {guide.id!r} is also used by {seen[guide.id]}")
             seen[guide.id] = str(path)
@@ -193,7 +255,14 @@ def discover_connector_guides(connectors_root: Path | None = None) -> list[Guide
     connector packages add (see the module docstring).
     """
     root = connectors_root or Path(__file__).parent
-    return load_guides_from_dirs(sorted(p / "guides" for p in root.iterdir() if p.is_dir()))
+    folders: list[Path] = []
+    for path in sorted(root.iterdir()):
+        if path.is_symlink():
+            raise GuideError(str(path), "is a link; connector folders must be real folders")
+        init = path / "__init__.py"
+        if path.is_dir() and not init.is_symlink() and init.is_file():
+            folders.append(path / "guides")
+    return load_guides_from_dirs(folders)
 
 
 def filter_guides_for_estate(
@@ -209,13 +278,14 @@ def filter_guides_for_estate(
     least one detected version fits one of its ranges. An unknown version
     fits only ``*``; a connector with no targets is treated the same way.
     """
+    installed = set(installed_connectors)
     kept: list[Guide] = []
     for guide in guides:
         by_connector: dict[str, list[AppliesTo]] = {}
         for entry in guide.applies_to:
             by_connector.setdefault(entry.connector, []).append(entry)
-        if all(
-            name in installed_connectors
+        if by_connector and all(
+            name in installed
             and any(
                 entry.matches(version)
                 for entry in entries
@@ -237,10 +307,11 @@ def validate_guide_operations(
     with a connector or op prefix the guide already names, so a file name
     such as ``config.yaml`` is not taken for one.
     """
+    registered = set(registered_op_ids)
     errors: list[GuideOpError] = []
     for guide in guides:
         for op_id in guide.operations:
-            if op_id not in registered_op_ids:
+            if op_id not in registered:
                 errors.append(GuideOpError(guide.id, guide.source, op_id, "operations"))
         prefixes = {e.connector for e in guide.applies_to}
         prefixes |= {op.split(".", 1)[0] for op in guide.operations}
@@ -250,12 +321,33 @@ def validate_guide_operations(
             if (
                 _OP_ID.fullmatch(span)
                 and span.split(".", 1)[0] in prefixes
-                and span not in registered_op_ids
+                and span not in registered
                 and span not in reported
             ):
                 reported.add(span)
                 errors.append(GuideOpError(guide.id, guide.source, span, "body"))
     return errors
+
+
+def _read_guide(path: Path) -> str:
+    """Read one guide file: a real file (not a link), at most the size cap."""
+    if path.is_symlink():
+        raise GuideError(str(path), "is a link; a guide must be a real file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise GuideError(str(path), "is not a regular file")
+            data = handle.read(MAX_GUIDE_BYTES + 1)
+    except OSError as exc:
+        raise GuideError(str(path), f"cannot be read ({type(exc).__name__})") from None
+    if len(data) > MAX_GUIDE_BYTES:
+        raise GuideError(str(path), f"is larger than {MAX_GUIDE_BYTES} bytes")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise GuideError(str(path), "cannot be read (UnicodeDecodeError)") from None
 
 
 def _check_keys(source: str, what: str, data: dict[Any, Any], allowed: frozenset[str]) -> None:
