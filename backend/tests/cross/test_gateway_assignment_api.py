@@ -1005,3 +1005,52 @@ async def test_runner_client_sends_its_package_set_to_central(
     assert isinstance(assignment, wire.RunnerAssignment)
     assert [item.package_set for item in assignment.items] == [central_package]
     assert (await _runner_a_row()).package_set_digest == central_package
+
+
+# ---------------------------------------------------------------------------
+# PUT — only a person decides what a runner checks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
+async def test_put_refuses_a_machine_tenant_admin(client: TestClient, kind: str) -> None:
+    """A service or agent login with tenant_admin gets 403 and nothing is stored.
+
+    Also with a valid body, and the document a person stored before stays.
+    """
+    await _seed_identities()
+    await _seed_target()
+    await _seed_descriptor(op_id=_OP_SAFE)
+    _register_connector()
+
+    key = make_rsa_keypair("kid-A")
+    await _author_via_put(client, key)
+    machine = mint_token(
+        key,
+        sub=f"machine-{kind}",
+        tenant_role=TenantRole.TENANT_ADMIN.value,
+        principal_kind=kind,
+    )
+    with respx.mock as mock_router:
+        mock_discovery_and_jwks(mock_router, public_jwks(key))
+        replace = client.put(
+            "/api/v1/checks/assignment/runner-a",
+            json=_put_body(),
+            headers={"Authorization": f"Bearer {machine}"},
+        )
+        new_runner = client.put(
+            "/api/v1/checks/assignment/runner-b",
+            json=_put_body(_safe_item()),
+            headers={"Authorization": f"Bearer {machine}"},
+        )
+        wrong_body = client.put(
+            "/api/v1/checks/assignment/runner-b",
+            json={"items": "not-a-list"},
+            headers={"Authorization": f"Bearer {machine}"},
+        )
+
+    for resp in (replace, new_runner, wrong_body):
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"].startswith("human_principal_required")
+    assert await _assignment_row_count() == 1

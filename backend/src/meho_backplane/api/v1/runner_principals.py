@@ -28,13 +28,16 @@ Route inventory
   with its one-time enrollment code. No login: the code is the proof.
 * ``DELETE /api/v1/runner-principals/{name}/revoke`` — revoke a runner
   (kill switch: turns the runner's Keycloak client off and deletes it, and
-  marks the row revoked). Returns the updated row. Role: ``tenant_admin``.
+  marks the row revoked). Returns the updated row. Role: ``tenant_admin``,
+  and the caller must be a person (403 ``human_principal_required``).
 * ``GET /api/v1/runner-principals/{name}/write-allowlist`` — list the
   runner's granted ``remote-write`` capabilities (#3190). Role: ``operator``.
 * ``POST /api/v1/runner-principals/{name}/write-allowlist`` — grant one
   ``remote-write`` capability (op-pattern + target-scope). The separate human
   step a write capability requires after enrollment (a runner is never
-  granted write capability at birth). Returns 201. Role: ``tenant_admin``.
+  granted write capability at birth). Returns 201. Role: ``tenant_admin``,
+  and the caller must be a person (403 ``human_principal_required``). With
+  ``APPROVAL_PRESENCE_TOUCH=required`` it answers 401 ``touch_required``.
 
 Enforcement scope (the #2489 lesson, stated explicitly)
 -------------------------------------------------------
@@ -92,6 +95,7 @@ from meho_backplane.auth.runner_write_allowlist import (
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.gateway.repository import get_set_aside_markers
 from meho_backplane.middleware import verify_jwt_and_bind
+from meho_backplane.operations.grant_touch import refuse_grant_change_without_touch
 from meho_backplane.scheduler.vault_credentials import (
     SCHEDULER_VAULT_TOKEN_INVALID_DETAIL,
     SchedulerVaultBrokerError,
@@ -112,9 +116,22 @@ _REGISTER_NEEDS_PERSON: Final[str] = (
 )
 
 
+_CHANGE_NEEDS_PERSON: Final[str] = (
+    "only a person can revoke a runner or give it a write capability. A person "
+    "with the tenant_admin role makes the change with their own sign-in, for "
+    "example `meho runner-principal revoke <name>`."
+)
+
+
 def _require_person(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
     """Refuse a service, agent or runner login before the route runs."""
     ensure_human_principal(operator, remediation=_REGISTER_NEEDS_PERSON)
+    return operator
+
+
+def _require_person_for_change(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
+    """Refuse a service, agent or runner login on a revoke or a write grant."""
+    ensure_human_principal(operator, remediation=_CHANGE_NEEDS_PERSON)
     return operator
 
 
@@ -301,7 +318,11 @@ async def register_runner_principal(
         ) from exc
 
 
-@router.delete("/{name}/revoke", response_model=RunnerPrincipalRead)
+@router.delete(
+    "/{name}/revoke",
+    response_model=RunnerPrincipalRead,
+    dependencies=[Depends(_require_person_for_change)],
+)
 async def revoke_runner_principal(
     name: Annotated[str, Path(max_length=NAME_MAX_LENGTH)],
     operator: Operator = _require_admin,
@@ -310,7 +331,8 @@ async def revoke_runner_principal(
 
     Turns the runner's Keycloak client off (blocks new token grants) and
     deletes it, and marks the DB row ``revoked=true``. Returns the updated row.
-    ``tenant_admin`` only. Returns 404 when absent or already revoked.
+    Only a person with ``tenant_admin``: a service or agent login gets 403
+    ``human_principal_required``. Returns 404 when absent or already revoked.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["revoke"],
@@ -361,6 +383,7 @@ async def list_runner_write_allowlist(
     "/{name}/write-allowlist",
     response_model=RunnerWriteAllowlistEntryRead,
     status_code=http_status.HTTP_201_CREATED,
+    dependencies=[Depends(_require_person_for_change)],
 )
 async def grant_runner_write_capability(
     name: Annotated[str, Path(max_length=NAME_MAX_LENGTH)],
@@ -377,7 +400,14 @@ async def grant_runner_write_capability(
     is bound at issuance (``created_by_sub`` records the operator) and
     idempotent on ``(op_pattern, target_scope)``. 404 when the runner is
     unknown or revoked.
+
+    Only a person: a service or agent login gets 403
+    ``human_principal_required``. With ``APPROVAL_PRESENCE_TOUCH=required``
+    the answer is 401 ``touch_required``, the same as a standing grant: a
+    REST call carries no passkey touch, and nothing is granted.
     """
+    # After the sign-in, person and role checks, so those answers come first.
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["write_allowlist_grant"],
         audit_op_class="write",
