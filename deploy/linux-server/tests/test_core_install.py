@@ -78,11 +78,16 @@ def place_values(
     admin: str = "admin",
     pod_range: str = "10.42.0.0/16",
     target_list: str | None = "",
+    console: bool | None = False,
 ) -> str:
     """values-place.yaml as install.sh writes it. target_list None leaves
-    out the last block, config."""
+    out the last block, config. console is coreKeycloak.ingress.exposeAdmin,
+    which routes the Keycloak admin console; None leaves out the two lines,
+    as an older install.sh did."""
     config = "" if target_list is None else target_values(target_list, pod_range=pod_range)
-    return textwrap.dedent(f"""\
+    expose = "" if console is None else f"  ingress:\n    exposeAdmin: {str(console).lower()}\n"
+    return (
+        textwrap.dedent(f"""\
         # Written by MEHO install.sh: the answers of this place. A later run of
         # install.sh passes this file to Helm again. It holds no secret.
         ingress:
@@ -92,7 +97,11 @@ def place_values(
           firstTenantId: "{tenant_id}"
           firstLogin:
             adminUsername: "{admin}"
-        """) + egress_values(pod_range=pod_range) + config
+        """)
+        + expose
+        + egress_values(pod_range=pod_range)
+        + config
+    )
 
 
 class CoreInstallTests(InstallTestCase):
@@ -261,6 +270,7 @@ class CoreInstallTests(InstallTestCase):
                     "service_cidr": "10.43.0.0/16",
                     "join_address": "",
                     "target_networks": "",
+                    "keycloak_console": False,
                     "from_disk": False,
                 },
             },

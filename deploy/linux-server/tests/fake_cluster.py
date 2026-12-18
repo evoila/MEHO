@@ -24,9 +24,18 @@ state is one JSON file, $MEHO_FAKE/cluster.json:
   pod that is shutting down does. "boot_unsealed": the new pod is unsealed
   at once, as when someone else unseals it. "stops_after_unseal": the server
   stops answering after an unseal call;
+- "ingress": the Ingress meho as {"spec": ...}. meho-host reads the paths
+  of its first rule with one jsonpath template and changes them with a
+  JSON patch (RFC 6902) of the operations add, remove and test. A patch
+  with an operation that does not apply changes nothing, as in kubectl.
+  "ingress_changes_after_read": a path that someone else puts first into
+  the rule right after the next read, so the indexes that meho-host read
+  are out of date when it patches. "ingress_patches": every patch that
+  was saved;
+- the one node is Ready: "get nodes" answers True;
 - "fail": the calls that fail: "patch" (of a Secret or a ConfigMap),
   "patch configmap" (of a ConfigMap only), "get configmap", "delete", "create", "apply" and "restart" (of OpenBao's StatefulSet and
-  of the meho Deployment);
+  of the meho Deployment), "get ingress", "patch ingress" and "get secret";
 - "down": true when RKE2 does not answer at all;
 - "key_inputs": every call that got the unseal key on standard input.
 
@@ -57,6 +66,16 @@ POD = "meho-vault-0"
 TLS_TEMPLATE_MARK = '{{"\\n#ca.crt\\n"}}'
 HELM_OWNER_MARK = '"meta.helm.sh/release-name"'
 UNSEAL_TEMPLATE_MARK = '{{"present\\n"}}'
+INGRESS = "meho"
+INGRESS_PATHS_TEMPLATE = (
+    'jsonpath={range .spec.rules[0].http.paths[*]}{.path}{"|"}{.backend.service.name}'
+    '{"|"}{.backend.service.port.number}{"\\n"}{end}'
+)
+CONSOLE_ADMIN_SECRET = "meho-core-console-admin"
+CONSOLE_ADMIN_TEMPLATE = (
+    'go-template={{with index .data "username"}}username={{base64decode .}}{{"\\n"}}{{end}}'
+    '{{with index .data "password"}}password={{base64decode .}}{{"\\n"}}{{end}}'
+)
 
 State = dict[str, Any]
 
@@ -95,16 +114,23 @@ def _old_pod(state: State) -> dict[str, Any] | None:
 
 
 def _get(state: State, words: list[str]) -> int:
+    if words[1] == "nodes":
+        print("True", end="")
+        return 0
     kind, name = words[1], words[2]
     if kind == "pod" and name == POD and "jsonpath={.metadata.uid}" in words:
         old = _old_pod(state)
         print(old["uid"] if old else state["openbao"]["uid"], end="")
         return 0
+    if kind == "ingress":
+        return _ingress_paths(state, name, words)
     template = next((word for word in words if word.startswith("go-template=")), "")
     if kind == "configmap" and HELM_OWNER_MARK in template:
         return _configmap_owner(state, name)
     if kind != "secret" or not template:
         return _error(f"the fake kubectl does not know: get {' '.join(words[1:])}")
+    if "get secret" in state["fail"]:
+        return _error("Internal error occurred: the Secret could not be read")
     entry = state["objects"].get(name)
     if entry is None:
         return 0 if "--ignore-not-found" in words else _error(f'secrets "{name}" not found')
@@ -115,7 +141,80 @@ def _get(state: State, words: list[str]) -> int:
     if name == UNSEAL_SECRET and UNSEAL_TEMPLATE_MARK in template:
         _answer("present\n" + values.get(UNSEAL_FIELD, ""))
         return 0
+    if name == CONSOLE_ADMIN_SECRET and template == CONSOLE_ADMIN_TEMPLATE:
+        lines = [f"{key}={values[key]}\n" for key in ("username", "password") if values.get(key)]
+        _answer("".join(lines))
+        return 0
     return _error("the fake kubectl gives Secret content only to the templates of meho-host")
+
+
+def _ingress_paths(state: State, name: str, words: list[str]) -> int:
+    """The answer to meho-host's template of the paths of the first rule."""
+    if INGRESS_PATHS_TEMPLATE not in words:
+        return _error(f"the fake kubectl does not know: get {' '.join(words[1:])}")
+    if "get ingress" in state["fail"]:
+        return _error("Internal error occurred: the Ingress could not be read")
+    ingress = state.get("ingress")
+    if name != INGRESS or ingress is None:
+        return _error(f'ingresses.networking.k8s.io "{name}" not found')
+    paths = ingress["spec"]["rules"][0]["http"]["paths"]
+    lines = []
+    for path in paths:
+        service = path["backend"]["service"]
+        lines.append(f"{path['path']}|{service['name']}|{service['port']['number']}\n")
+    print("".join(lines), end="")
+    other = state.pop("ingress_changes_after_read", None)
+    if other is not None:
+        paths.insert(0, other)
+    return 0
+
+
+def _pointer(document: Any, pointer: str) -> tuple[Any, str]:
+    """The parent of a JSON pointer (RFC 6901) and its last part."""
+    parts = pointer.split("/")[1:]
+    parent = document
+    for part in parts[:-1]:
+        parent = parent[int(part)] if isinstance(parent, list) else parent[part]
+    return parent, parts[-1]
+
+
+def _json_patch(document: Any, operations: list[dict[str, Any]]) -> None:
+    """Apply add, remove and test (RFC 6902) in order. Raises on an operation
+    that does not apply."""
+    for operation in operations:
+        parent, last = _pointer(document, operation["path"])
+        if operation["op"] == "add" and isinstance(parent, list):
+            index = len(parent) if last == "-" else int(last)
+            if not 0 <= index <= len(parent):
+                raise IndexError(operation["path"])
+            parent.insert(index, operation["value"])
+        elif operation["op"] == "remove" and isinstance(parent, list):
+            del parent[int(last)]
+        elif operation["op"] == "test":
+            found = parent[int(last)] if isinstance(parent, list) else parent[last]
+            if found != operation["value"]:
+                raise ValueError(f"testing value {operation['path']} failed")
+        else:
+            raise ValueError(f"the fake kubectl does not apply {operation['op']} there")
+
+
+def _patch_ingress(state: State, name: str, words: list[str], stdin: str) -> int:
+    if "--type=json" not in words or "--patch-file=/dev/stdin" not in words:
+        return _error("the fake kubectl takes only a JSON patch of the Ingress on standard input")
+    if "patch ingress" in state["fail"]:
+        return _error(f"Internal error occurred: the patch {stdin.strip()} was not saved")
+    ingress = state.get("ingress")
+    if name != INGRESS or ingress is None:
+        return _error(f'ingresses.networking.k8s.io "{name}" not found')
+    changed = json.loads(json.dumps(ingress))
+    try:
+        _json_patch(changed, json.loads(stdin))
+    except (IndexError, KeyError, ValueError) as error:
+        return _error(f"the patch does not apply: {error}")
+    state["ingress"] = changed
+    state.setdefault("ingress_patches", []).append(json.loads(stdin))
+    print(f"ingress.networking.k8s.io/{name} patched")
+    return 0
 
 
 def _configmap_owner(state: State, name: str) -> int:
@@ -131,6 +230,8 @@ def _configmap_owner(state: State, name: str) -> int:
 
 def _patch(state: State, words: list[str], stdin: str) -> int:
     kind, name = words[1], words[2]
+    if kind == "ingress":
+        return _patch_ingress(state, name, words, stdin)
     merge_from_stdin = "--type=merge" in words and "--patch-file=/dev/stdin" in words
     if kind not in ("secret", "configmap") or not merge_from_stdin:
         return _error(
