@@ -77,7 +77,7 @@ _REVIEWED: dict[str, str] = {
         "The spaces connector: an admin's view of the targets of a space. Not changed here."
     ),
     "connectors/spaces/overview.py::_targets_and_sensors": (
-        "The spaces connector: an admin's view of the targets of a space. Not changed here."
+        "The rows go through rows_in_view first."
     ),
     "connectors/targets/ops.py::_name_taken": (
         "targets.register: only whether the name is taken. A name is unique in the "
