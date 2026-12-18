@@ -23,6 +23,7 @@ import structlog
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.checks.sensor_pause import set_sensor_status
 from meho_backplane.db.models import SensorStatus
+from meho_backplane.mcp.human_only import ensure_human_mcp_caller, person_only_check
 from meho_backplane.mcp.registry import (
     ToolDefinition,
     ToolHandler,
@@ -30,6 +31,7 @@ from meho_backplane.mcp.registry import (
     register_mcp_tool,
 )
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp.tools.sensors import SENSOR_HUMAN_PATH
 
 _OP_IDS: Final[dict[str, str]] = {"pause": "sensor.pause", "resume": "sensor.resume"}
 
@@ -46,6 +48,7 @@ def _require_sensor_id(arguments: dict[str, Any]) -> uuid.UUID:
 
 def _status_handler(verb: str, status: SensorStatus) -> ToolHandler:
     async def _handler(operator: Operator, arguments: dict[str, Any]) -> dict[str, Any]:
+        ensure_human_mcp_caller(operator, f"meho_sensor_{verb}", SENSOR_HUMAN_PATH)
         sensor_id = _require_sensor_id(arguments)
         structlog.contextvars.bind_contextvars(
             audit_op_id=_OP_IDS[verb],
@@ -82,6 +85,7 @@ def _register_status_tool(verb: str, status: SensorStatus, description: str) -> 
             },
             required_role=TenantRole.TENANT_ADMIN,
             op_class="write",
+            caller_check=person_only_check(f"meho_sensor_{verb}", SENSOR_HUMAN_PATH),
         ),
         handler=_status_handler(verb, status),
     )
@@ -91,7 +95,7 @@ _register_status_tool(
     "pause",
     SensorStatus.PAUSED,
     (
-        "Pause one sensor. Tenant_admin only. A paused sensor is not run, so it "
+        "Pause one sensor. A person with tenant_admin only. A paused sensor is not run, so it "
         "does not call its target. Its id, result history and dashboards stay. "
         "Safe to call twice. Cross-tenant / absent id -> 'sensor_not_found'. "
         "Response: the sensor."
@@ -101,7 +105,7 @@ _register_status_tool(
     "resume",
     SensorStatus.ACTIVE,
     (
-        "Resume a paused sensor. Tenant_admin only. The sensor runs again at "
+        "Resume a paused sensor. A person with tenant_admin only. The sensor runs again at "
         "once. If its target credential is still wrong, it is paused again "
         "after a few refused logins. Safe to call twice. Cross-tenant / absent "
         "id -> 'sensor_not_found'. Response: the sensor."

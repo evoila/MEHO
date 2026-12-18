@@ -137,7 +137,7 @@ async def render_driver_page(
 
     * **Advance** only when ``session.operator_sub == assigned_to``.
     * **Reassign** only for a ``tenant_admin`` (the soft probe hides the
-      control; the POST re-gates hard via ``require_ui_admin``).
+      control; the POST re-gates hard via ``require_ui_admin_person``).
 
     A failed current step renders the failed-step banner with the stored
     text of why it failed (:meth:`RunbookRunService.get_failed_step_message`),

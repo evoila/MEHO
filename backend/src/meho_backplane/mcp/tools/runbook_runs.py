@@ -86,6 +86,7 @@ from pydantic import ValidationError
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.input_refusal import refusal_text
+from meho_backplane.mcp.human_only import ensure_human_mcp_caller, person_only_check
 from meho_backplane.mcp.registry import (
     READ_ONLY,
     ToolDefinition,
@@ -129,6 +130,12 @@ __all__: list[str] = []
 #: mutates ``assigned_to``).
 _OP_CLASS_READ: Final[str] = "read"
 _OP_CLASS_WRITE: Final[str] = "write"
+
+#: Where a person reassigns a run, named in the refusal a machine login gets.
+_REASSIGN_HUMAN_PATH: Final[str] = (
+    "A person reassigns a run on its page in the operator console, or with the CLI: "
+    "`meho runbook reassign <run_id>`."
+)
 
 #: The caller-actionable service + engine exceptions that map to
 #: JSON-RPC ``-32602``. Same posture as
@@ -321,7 +328,8 @@ _ABORT_DESCRIPTION: Final[str] = (
 
 _REASSIGN_DESCRIPTION: Final[str] = (
     "Reassign an in-progress run to a different operator.\n\n"
-    "TENANT_ADMIN-only. This is the escalation/handoff knob: a junior "
+    "TENANT_ADMIN-only, and only for a person's login. This is the "
+    "escalation/handoff knob: a junior "
     "who can't advance asks the senior in chat, the senior reassigns to "
     "themselves and takes over. After reassign, only the new assignee "
     "can call meho_runbook_next.\n\n"
@@ -330,7 +338,8 @@ _REASSIGN_DESCRIPTION: Final[str] = (
     'itself is broken; reassign is for "this operator needs to step '
     'in," not for "this procedure is broken."\n\n'
     "Errors:\n"
-    "- -32602 on missing run, terminal run, or non-admin caller."
+    "- -32602 on missing run, terminal run, or non-admin caller.\n"
+    "- -32602 human_principal_required for a machine login."
 )
 
 _LIST_DESCRIPTION: Final[str] = (
@@ -543,6 +552,7 @@ async def _reassign_handler(
     the reassign); ``new_assignee`` from the arguments is the *next*
     owner.
     """
+    ensure_human_mcp_caller(operator, "meho_runbook_reassign", _REASSIGN_HUMAN_PATH)
     service = RunbookRunService()
     run_id = _parse_run_id("meho_runbook_reassign", arguments["run_id"])
     try:
@@ -717,6 +727,7 @@ register_mcp_tool(
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
+        caller_check=person_only_check("meho_runbook_reassign", _REASSIGN_HUMAN_PATH),
         op_class=_OP_CLASS_WRITE,
     ),
     handler=_reassign_handler,

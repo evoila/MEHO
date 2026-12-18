@@ -11,7 +11,7 @@ lifecycle (T1 #1884 ships the list + start modal; each row links here).
 This is a pure UI/BFF build over the in-process
 :class:`~meho_backplane.runbooks.run_service.RunbookRunService` -- the
 ``require_ui_operator`` role floor for the read page and for next / abort
-(or the ``require_ui_admin`` hard gate, for reassign) + a direct service
+(or the ``require_ui_admin_person`` hard gate, for reassign) + a direct service
 call, never the Bearer ``/api/v1`` surface.
 The closest write-surface precedent is
 :mod:`meho_backplane.ui.routes.runbooks.lifecycle` (HTMX fragment swap +
@@ -69,7 +69,7 @@ after T1's literal ``/ui/runbooks/runs/start``)
   persisted to the abort audit row, so the audit guarantee holds even on a
   forged form). On success renders the abandoned state.
 
-* ``POST /ui/runbooks/runs/{run_id}/reassign`` -- **``require_ui_admin``
+* ``POST /ui/runbooks/runs/{run_id}/reassign`` -- **``require_ui_admin_person``
   hard gate** (an operator gets 403 at the dependency, before the body /
   service is touched). Calls :meth:`reassign_run`; renders the new-ownership
   state. After a reassign, the previous assignee's open page shows
@@ -144,7 +144,7 @@ from meho_backplane.runbooks.runs_schemas import (
 )
 from meho_backplane.ui.auth.middleware import (
     UISessionContext,
-    require_ui_admin,
+    require_ui_admin_person,
     require_ui_operator,
 )
 from meho_backplane.ui.roles import resolve_ui_operator
@@ -167,10 +167,10 @@ log = structlog.get_logger(__name__)
 #: and the next / abort POSTs sit on (``read_only`` gets 403 at the
 #: dependency, like on REST);
 #: ``_require_admin`` is the hard ``tenant_admin`` gate the reassign POST
-#: sits on (an operator gets 403 at the dependency, before the handler
-#: body runs).
+#: sits on (a machine login, and then an operator, gets 403 at the
+#: dependency, before the handler body runs).
 _require_operator = Depends(require_ui_operator)
-_require_admin = Depends(require_ui_admin)
+_require_admin = Depends(require_ui_admin_person)
 
 #: Cap on the ``answer`` form field (a closed ``yes`` / ``no`` / ``escalate``
 #: vocabulary; bounded as defence-in-depth before it reaches the schema).
@@ -504,7 +504,7 @@ async def _reassign(
 ) -> HTMLResponse:
     """Transfer the run to *new_assignee* and render the new-ownership state.
 
-    Reached only past the ``require_ui_admin`` hard gate (an operator is 403'd
+    Reached only past the ``require_ui_admin_person`` hard gate (an operator is 403'd
     at the dependency, before this body). A blank ``new_assignee`` is rejected
     inline (the schema's ``min_length=1`` would 422). After the flip, the
     fragment re-renders for the admin caller; if the admin reassigned the run

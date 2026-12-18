@@ -119,7 +119,6 @@ router = APIRouter(prefix="/api/v1/sensors", tags=["sensors"])
 #: default argument positions are disallowed). Same shape as
 #: :mod:`meho_backplane.api.v1.scheduler`.
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
-_require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
 _require_admin_person = require_admin_person(MACHINE_SENSOR_WRITE_REMEDIATION)
 
 register_error(
@@ -457,12 +456,12 @@ async def edit_sensor(
 )
 async def run_sensor_now(
     sensor_id: Annotated[uuid.UUID, Path()],
-    operator: Annotated[Operator, _require_admin],
+    operator: Annotated[Operator, _require_admin_person],
     tenant_filter: UUID | None = Query(default=None),
 ) -> SensorRunAccepted:
     """Run one sensor once now.
 
-    ``tenant_admin`` only. The call makes the sensor due at once. The
+    A person with ``tenant_admin`` only. The call makes the sensor due at once. The
     runner runs it at its next tick, with its normal login and rules, and
     the result shows in the sensor's results. The call never runs the
     operation itself. A paused sensor is 409 ``sensor_paused``: resume it

@@ -10,7 +10,7 @@ maps the editor URLs to the form-handling logic in
 neither file crosses the code-quality size gate (this file is wiring; the
 other is form (de)serialisation + service calls).
 
-Route inventory (all ``require_ui_admin``-gated):
+Route inventory (all ``require_ui_admin_person``-gated):
 
 * ``GET  /ui/runbooks/new``          -- render the blank-draft editor.
 * ``POST /ui/runbooks/new``          -- create a draft (mirrors REST POST).
@@ -36,7 +36,7 @@ from meho_backplane.runbooks.service import (
     RunbookTemplateService,
     TemplateNotFoundError,
 )
-from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_admin
+from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_admin_person
 from meho_backplane.ui.csrf import mint_csrf_token
 from meho_backplane.ui.routes.kb.render import pygments_css, render_markdown
 from meho_backplane.ui.routes.runbooks.editor import (
@@ -52,11 +52,13 @@ __all__ = ["register_editor_routes"]
 
 #: Module-level ``Depends`` closure for the ``tenant_admin`` gate every
 #: authoring route requires (B008 idiom -- no call in a default arg).
-#: ``require_ui_admin`` chains ``require_ui_session`` and re-verifies the
+#: ``require_ui_admin_person`` chains ``require_ui_session`` and re-verifies the
 #: session's access token to read the role claim, raising 403 for
-#: ``operator`` / ``read_only``. The server is the single source of truth for
-#: the authoring privilege; the client-side toggles are convenience only.
-_require_admin = Depends(require_ui_admin)
+#: ``operator`` / ``read_only``. It checks for a person first: a console
+#: session of a machine login gets 403 ``human_principal_required``. The
+#: server is the single source of truth for the authoring privilege; the
+#: client-side toggles are convenience only.
+_require_admin = Depends(require_ui_admin_person)
 
 #: Cap on the editor ``steps`` form payload (the JSON-serialised step tree).
 #: A runbook template is a handful of steps with Markdown bodies; 256 KiB is
@@ -122,7 +124,7 @@ async def _render_edit_editor(
 
 
 def register_editor_routes(router: APIRouter) -> None:
-    """Register the ``require_ui_admin``-gated authoring routes on *router*.
+    """Register the ``require_ui_admin_person``-gated authoring routes on *router*.
 
     The T2 (#1383) editor surface: the editor GET pages (``/ui/runbooks/new``
     + ``/ui/runbooks/{slug}/edit``), the draft/edit POST handlers, and the
