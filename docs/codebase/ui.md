@@ -4219,7 +4219,9 @@ same first-match discipline `/ui/agents/create` follows).
   actionable backend detail is rendered verbatim, never flattened to
   "something went wrong".
 - `GET/POST /ui/agents/principals/{name}/revoke` — revoke = the **Keycloak
-  kill switch** (**tenant_admin**): disables the Keycloak client, which
+  kill switch** (**tenant_admin**, and only a person: a session of an agent,
+  service or runner login gets 403 `human_principal_required` on the modal
+  and on the submit): disables the Keycloak client, which
   blocks all new token grants for the identity (tokens already minted stay
   valid until their `exp`). It is terminal — there is no un-revoke. Because
   a too-easy kill switch is a footgun (#1831 risk note), the confirm modal

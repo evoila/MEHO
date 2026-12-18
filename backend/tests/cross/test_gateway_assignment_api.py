@@ -235,6 +235,14 @@ async def _assignment_row_count() -> int:
         return len(rows)
 
 
+async def _assignment_items(runner_name: str) -> list[list[dict[str, object]]]:
+    async with get_sessionmaker()() as session:
+        query = select(RunnerAssignmentRow.items).where(
+            RunnerAssignmentRow.runner_name == runner_name
+        )
+        return list((await session.execute(query)).scalars())
+
+
 def _put_body(*items: dict[str, Any]) -> dict[str, Any]:
     return {"items": list(items)}
 
@@ -1012,12 +1020,21 @@ async def test_runner_client_sends_its_package_set_to_central(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["service", "agent"])
-async def test_put_refuses_a_machine_tenant_admin(client: TestClient, kind: str) -> None:
-    """A service or agent login with tenant_admin gets 403 and nothing is stored.
+_OTHER_TENANT_ID = "99999999-0000-0000-0000-000000000099"
 
-    Also with a valid body, and the document a person stored before stays.
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tenant_id", [DEFAULT_TENANT_ID, _OTHER_TENANT_ID])
+@pytest.mark.parametrize("kind", ["service", "agent", "runner"])
+async def test_put_refuses_a_machine_tenant_admin(
+    client: TestClient, kind: str, tenant_id: str
+) -> None:
+    """A service, agent or runner login with tenant_admin gets 403 and nothing is stored.
+
+    From the runner's own tenant and from a second tenant, also with a valid
+    body, and the document a person stored before stays. ``/api/v1/checks/``
+    is a path a runner token may reach, so for a runner the person check is
+    the only guard; the runner token here is runner-a's own.
     """
     await _seed_identities()
     await _seed_target()
@@ -1029,9 +1046,12 @@ async def test_put_refuses_a_machine_tenant_admin(client: TestClient, kind: str)
     machine = mint_token(
         key,
         sub=f"machine-{kind}",
+        tenant_id=tenant_id,
         tenant_role=TenantRole.TENANT_ADMIN.value,
         principal_kind=kind,
+        runner_id=str(_RUNNER_A_ID) if kind == "runner" else None,
     )
+    before = await _assignment_items("runner-a")
     with respx.mock as mock_router:
         mock_discovery_and_jwks(mock_router, public_jwks(key))
         replace = client.put(
@@ -1054,3 +1074,4 @@ async def test_put_refuses_a_machine_tenant_admin(client: TestClient, kind: str)
         assert resp.status_code == 403, resp.text
         assert resp.json()["detail"].startswith("human_principal_required")
     assert await _assignment_row_count() == 1
+    assert await _assignment_items("runner-a") == before
