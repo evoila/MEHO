@@ -4816,6 +4816,28 @@ sweep: `vmware.composite.vm.guest.env.read` and
 `vmware.composite.vm.guest.process.list`. They are `safe`, so no call of
 theirs waits for approval by default.
 
+**Credential reads and writes: own approval and a preview.**
+`tests/cross/test_credential_ops_own_approval.py` takes each built-in
+`credential_read` and `credential_write` operation whose call waits. A read
+that returns no secret value runs at once and is not in the sweep. Two
+checks:
+
+- The check that grant create and run approval create use
+  (`cover_refusal_by_level`) must refuse every cover, so a person approves
+  each call. Since release 0.50 a cover may run a fully declared credential
+  call up to `dangerous`. The operations that use this today are listed in
+  `_COVERED_BY_LEVEL`, each with its reason: `vault.kv.read`,
+  `pfsense.config.show`, `pfsense.config.history`, `rke2.node.config.get`,
+  `k8s.secret.create` and `keycloak.user.check_login`. A new one fails CI
+  until its connector marks it with `declare_per_call_approval` or someone
+  lists it with a reason. A listed operation that is refused now fails too,
+  so the list stays short.
+- It must have a preview builder. The five credential reads that wait
+  (`vault.kv.read`, `k8s.secret.read_to_ref`, `pfsense.config.show`,
+  `pfsense.config.history`, `rke2.node.config.get`) show a text
+  (`register_effect_sentence`) that names the secret, Secret, section,
+  revision or file the call reads, never a value.
+
 ## Operator overrides and the fresh sign-in check (#4711)
 
 The `safety_level` and `requires_approval` a dispatch sees are the
