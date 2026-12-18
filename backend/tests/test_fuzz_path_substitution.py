@@ -11,7 +11,8 @@ codes (once and twice encoded), ``?``, ``#``, control characters and other
 text, and check that every value is either refused or lands inside the
 template:
 
-* after the server decodes the path once, no part between slashes is ``..``;
+* after the server decodes the path once, no part between slashes is ``.``
+  or ``..`` (the HTTP client drops a ``.`` part, so the path loses a part);
 * the fixed text before and after the value is still there;
 * the value cannot start a query (``?``) or a fragment (``#``);
 * only printable ASCII goes out, so no space or control character reaches
@@ -87,9 +88,9 @@ def test_a_value_is_refused_or_stays_inside_the_template(value: str, operator: s
         path = _substitute_path(template, {"id": value})
     except ValueError as exc:
         assert "'..'" in str(exc)
-        assert ".." in _segments_after_one_decode(value)
+        assert {".", ".."} & set(_segments_after_one_decode(value))
         return
-    assert ".." not in _segments_after_one_decode(path)
+    assert {".", ".."}.isdisjoint(_segments_after_one_decode(path))
     assert path.startswith(_HEAD)
     assert path.endswith(_TAIL)
     assert "?" not in path

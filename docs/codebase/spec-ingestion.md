@@ -1101,9 +1101,10 @@ so the property key and the lookup key can never drift (the keying-vs-rendering
 mismatch that made these ops undispatchable at v0.19.0). Reserved expansion
 keeps `/` literal by design, so `_substitute_path` hardens the value before it
 renders (#S04): the reserved safe set excludes `?` / `#` (a path value can
-never open a query string or fragment) and a `..` traversal dot-segment
+never open a query string or fragment) and a `.` or `..` dot-segment
 (`operations/_rfc6570.has_dot_segment` — the same shared leaf) is rejected with
-`ValueError` before encoding, so the resolved wire path can never leave the op's
+`ValueError` before encoding (the HTTP client drops a `.` part, so `id="."`
+would also reach another endpoint), so the resolved wire path can never leave the op's
 declared template that the audit gate authorised. A spec declaring both
 `path` and `+path` as **path** parameters collapses onto the same bare key and
 raises `InvalidSchemaError` rather than silently dropping one. The collision

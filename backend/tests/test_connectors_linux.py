@@ -33,6 +33,7 @@ Coverage matrix (per Task #3360 acceptance criteria):
 
 from __future__ import annotations
 
+import re
 import shlex
 import subprocess
 from collections.abc import Iterator
@@ -73,11 +74,13 @@ from meho_backplane.connectors.linux.ops_file import (
 from meho_backplane.connectors.linux.ops_firewall import parse_firewall_output
 from meho_backplane.connectors.linux.ops_host import (
     DNS_LOOKUP_TIMEOUT_S,
+    UNIT_NAME_PATTERN,
     LinuxDnsLookupProbeError,
     LinuxServiceStatusProbeError,
     build_dns_lookup_command,
     build_service_status_command,
     build_sysctl_read_command,
+    linux_service_status,
     parse_dns_lookup_output,
     validate_host_name,
     validate_sysctl_key,
@@ -984,6 +987,30 @@ def test_validate_unit_name_rejects_shell_metacharacters() -> None:
     with pytest.raises(ValueError):
         validate_unit_name("$(id)")
     assert validate_unit_name("getty@tty1.service") == "getty@tty1.service"
+
+
+@pytest.mark.parametrize("unit", ["-Hnobody@remote.example.test", "--version", "-"])
+def test_unit_name_that_starts_with_a_dash_is_refused(unit: str) -> None:
+    """systemctl would read the unit as an option; quoting does not stop that.
+
+    ``-H<host>`` makes ``systemctl show -p SubState --value`` (which needs no
+    unit) open SSH from the target host to a host the caller picks.
+    """
+    with pytest.raises(ValueError):
+        validate_unit_name(unit)
+    assert re.search(UNIT_NAME_PATTERN, unit) is None
+    assert validate_unit_name("a-b@c-d.service") == "a-b@c-d.service"
+
+
+@pytest.mark.asyncio
+async def test_service_status_with_a_dash_unit_runs_no_command() -> None:
+    connector = LinuxSshConnector()
+    with (
+        patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd,
+        pytest.raises(ValueError),
+    ):
+        await linux_service_status(connector, _TARGET, {"unit": "-Hnobody@remote.example.test"})
+    mock_cmd.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

@@ -67,8 +67,10 @@ __all__ = [
 #: ``getty@tty1.service`` (``@`` instance, ``.`` type suffix, ``-`` / ``:``
 #: / ``_`` in template names). No shell metacharacters are admitted, so a
 #: name passing this can carry no injection payload -- ``shlex.quote`` is
-#: still applied defensively.
-UNIT_NAME_PATTERN: str = r"^[A-Za-z0-9:._@-]+$"
+#: still applied defensively. The name may not start with ``-``: systemctl
+#: and journalctl would read it as an option (``-H<host>`` makes systemctl
+#: open SSH to another host), and quoting does not stop that.
+UNIT_NAME_PATTERN: str = r"^[A-Za-z0-9:._@][A-Za-z0-9:._@-]*$"
 _UNIT_NAME_RE: re.Pattern[str] = re.compile(UNIT_NAME_PATTERN)
 
 #: sysctl key charset. Covers dotted (``net.ipv4.ip_forward``) and slashed

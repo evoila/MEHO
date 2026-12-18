@@ -2029,6 +2029,19 @@ conditional on a versioned entry being present.
    ones pass through — writes the audit row, fires the broadcast event,
    and wraps the result in `OperationResult.status="ok"`.
 
+### Path check per API request (`_path_parts.py`)
+
+The client puts a value into the path with `/` encoded as `%2F`, but the API
+server decodes the path before it routes it. So a name like
+`node-a/proxy/configz` in a safe read (`k8s.cr.info`) would reach the node
+proxy, and a `.` or `..` name would drop a part of the path. The wrapper
+that `instrument_api_client()` puts on `RESTClientObject.request` first calls
+`check_path_parts(url)`: a path with an encoded `/`, or with a `.` / `..` part
+after one decode, raises `HiddenPathPartError` (a `ValueError`) and nothing is
+sent. A Kubernetes name never holds these, so no real call is refused. The
+check covers every typed call and `k8s.apply`; the `k8s.exec` websocket uses
+the name of the pod it found, not a caller value.
+
 ### Flight-recorder span per API request (`_wire_span.py`, #3841)
 
 When the flight recorder captures a dispatch, every Kubernetes API HTTP

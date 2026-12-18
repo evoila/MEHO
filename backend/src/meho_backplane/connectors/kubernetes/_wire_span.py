@@ -43,8 +43,10 @@ reading a raw ``aiohttp`` response), the span is still recorded with the
 request, the HTTP status, and the response headers; only the body is left
 out. The trace must not lose the request when an apply's outcome is unclear.
 
-Each request first passes :func:`~meho_backplane.auth.principal_block.raise_if_send_refused`:
-a login that an admin blocked while the call runs gets no further request.
+Each request first passes :func:`~meho_backplane.connectors.kubernetes._path_parts.check_path_parts`
+(a value with ``/``, or a ``.`` / ``..`` value, would reach another endpoint)
+and :func:`~meho_backplane.auth.principal_block.raise_if_send_refused`: a
+login that an admin blocked while the call runs gets no further request.
 
 When capture is off the wrapper costs one contextvar read and the block check. It never changes
 what the SDK returns or raises: an ``ApiException`` and any transport error
@@ -64,6 +66,7 @@ from kubernetes_asyncio import client
 from kubernetes_asyncio.client.rest import ApiException
 
 from meho_backplane.auth.principal_block import raise_if_send_refused
+from meho_backplane.connectors.kubernetes._path_parts import check_path_parts
 from meho_backplane.connectors.kubernetes.redaction import redact_kubernetes_payload
 from meho_backplane.flight_recorder._capture_util import MAX_SPAN_BODY_BYTES
 from meho_backplane.flight_recorder.capture import SpanStart, span_start
@@ -155,6 +158,7 @@ def instrument_api_client(api_client: client.ApiClient) -> client.ApiClient:
     ) -> Any:
         # The check right before the request goes out: a login blocked while
         # the call runs gets no further request (``auth.principal_block``).
+        check_path_parts(url)
         await raise_if_send_refused()
         start = span_start()
         if start is None:
