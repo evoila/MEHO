@@ -462,6 +462,7 @@
   "tests/test_connector_target_form.py": 1.62,
   "tests/test_connector_target_form_run_now.py": 3.08,
   "tests/test_connector_test_classes_stay_in_their_file.py": 17.61,
+  "tests/test_connector_url_safety.py": 1.0,
   "tests/test_connector_version_ranges.py": 0.18,
   "tests/test_connectors_argocd_auth.py": 9.35,
   "tests/test_connectors_argocd_credread.py": 0.17,
