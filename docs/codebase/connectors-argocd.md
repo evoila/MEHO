@@ -142,9 +142,11 @@ configured). `Version` (e.g. `"v3.3.9+abc1234"`) becomes the canonical
 are the gRPC-gateway-serialized proto field names (PascalCase) from
 `server/version/version.proto`.
 
-`route_path` refuses an empty, `.` or `..` name, and a name with a control
-character, before any request: the URL encoding keeps dots, and the HTTP
-client resolves `..`, so `app.delete` of `..` would reach another path.
+`route_path` refuses an empty or `.` name, a name with `..`, `/`, `\`
+or `%` in it, and a name with a control character, before any request.
+The URL encoding keeps dots, and the HTTP client resolves `..`, so
+`app.delete` of `..` would reach another path; a server or proxy that
+decodes `%2F` would read a `/` as two parts. No Argo CD name holds these.
 
 On transport or status error, returns `FingerprintResult(reachable=False,
 extras={"error": "<ExcType>: <message>"})`.

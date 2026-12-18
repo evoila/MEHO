@@ -276,7 +276,10 @@ async def _search(repo: GitRepo, q: str, *, mode: str, limit: int | None) -> dic
         if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
             raise RuntimeError("GitHub's search answer has no usable total_count")
         total_count = raw_total
-        incomplete = incomplete or bool(payload.get("incomplete_results"))
+        raw_incomplete = payload.get("incomplete_results")
+        if not isinstance(raw_incomplete, bool):
+            raise RuntimeError("GitHub's search answer does not say whether it is incomplete")
+        incomplete = incomplete or raw_incomplete
         hits.extend(_hit(row, suggestion=ranked) for row in rows)
         if ranked or len(rows) < page_size or len(hits) >= total_count:
             break
@@ -371,10 +374,13 @@ async def current_parent(repo: GitRepo, number: str) -> dict[str, Any] | None:
     return _linked(payload) if isinstance(payload, dict) and payload else None
 
 
-async def _sub_issues(repo: GitRepo, number: str) -> tuple[list[dict[str, Any]], bool]:
+async def _sub_issues(
+    repo: GitRepo, number: str, *, is_pull_request: bool
+) -> tuple[list[dict[str, Any]], bool]:
     """The direct sub-issues, and whether that list holds all of them.
 
     A pull request has no sub-issues: GitHub answers 404, read as none.
+    A 404 for a plain issue raises, so it never reads as "no sub-issues".
     The list is not complete when the last page read was still full.
     """
     found: list[dict[str, Any]] = []
@@ -384,7 +390,7 @@ async def _sub_issues(repo: GitRepo, number: str) -> tuple[list[dict[str, Any]],
                 _SUB_ISSUES_PATH, params={"per_page": _PAGE_SIZE, "page": page}, number=number
             )
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 404 and page == 1:
+            if exc.response.status_code == 404 and page == 1 and is_pull_request:
                 return [], True
             raise
         rows = _rows(payload, "sub-issue list")
@@ -442,7 +448,9 @@ async def issue_view_composite(
     number = str(int(params["issue_number"]))
     issue = await repo.get(_ISSUE_PATH, number=number)
     comment_count = int(issue.get("comments") or 0)
-    sub_issues, sub_issues_complete = await _sub_issues(repo, number)
+    sub_issues, sub_issues_complete = await _sub_issues(
+        repo, number, is_pull_request="pull_request" in issue
+    )
     return {
         "number": issue.get("number"),
         "id": issue.get("id"),

@@ -297,6 +297,8 @@ async def git_tree_view_composite(
     payload = await _repo(connector, target, operator, params).get(
         _TREE_PATH, params={"recursive": "1"} if recursive else None, tree=tree
     )
+    if not isinstance(payload, dict):
+        raise RuntimeError("GitHub's tree answer is not an object")
     raw_entries = payload.get("tree")
     truncated = payload.get("truncated")
     # A broken answer must not read as an empty tree, nor as a whole one.

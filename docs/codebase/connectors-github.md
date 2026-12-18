@@ -290,7 +290,8 @@ A missing folder (404) means no workflows. Any other failed read is
 error class and HTTP status, never the error text.
 
 The fingerprint refuses a target whose `host` names an `owner/repo` that is
-not two plain GitHub names (for example `acme/..`): it answers
+exactly two plain GitHub names (for example `acme/..`, or
+`api.github.com/repos/acme/widgets/actions/secrets`): it answers
 `reachable: false` with reason `other` and sends no request.
 
 **End-to-end acceptance.**
@@ -504,13 +505,13 @@ they work on a fresh install with no spec import.
 A refused value raises a `ValueError`; GitHub is not called.
 
 **`issue_view` details.** A 404 from `/parent` means the issue has no
-parent (`parent: null`). A 404 from `/sub_issues` (for example on a pull
-request) means no sub-issues. MEHO reads at most 10 pages of 100
+parent (`parent: null`). A 404 from `/sub_issues` on a pull request means
+no sub-issues; on a plain issue it raises. MEHO reads at most 10 pages of 100
 sub-issues; `sub_issues_complete` is false when the last page read was
 full. An issue list, search, sub-issue or comment answer in the wrong
 shape raises, never reads as "none", and a search answer with no usable
-`total_count` raises too. GitHub lists comments oldest first, so MEHO
-reads the last page and, if needed, the page before it, and returns the
+`total_count` or no true/false `incomplete_results` raises too. GitHub
+lists comments oldest first, so MEHO reads the last page and, if needed, the page before it, and returns the
 newest `comments_limit` comments (0 to 50), oldest of them first.
 
 **The writes.** `issue_create` sends only the fields that were given.

@@ -489,11 +489,13 @@ class GitHubRestConnector(HttpConnector):
         probed_at = datetime.now(UTC)
         eff_operator = operator if operator is not None else synthesise_system_operator()
         repo_path = _extract_repo_path(target.host)
-        if repo_path is not None and any(
-            check_github_name(part) is not None for part in repo_path.split("/")
+        repo_parts = repo_path.split("/") if repo_path is not None else []
+        if repo_path is not None and (
+            len(repo_parts) != 2 or any(check_github_name(part) is not None for part in repo_parts)
         ):
-            # ``owner/..`` would send the probe and the workflow reads to
-            # another API path. Refuse before any request.
+            # ``owner/..`` or ``owner/repo/actions/secrets`` would send the
+            # probe and the workflow reads to another API path. Refuse
+            # before any request.
             return unreachable_fingerprint(
                 ValueError("the target's host does not name a plain owner/repo"),
                 vendor="github",

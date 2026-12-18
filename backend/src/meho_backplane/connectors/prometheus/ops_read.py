@@ -151,6 +151,10 @@ def _augment_numeric_samples(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 #: The PromQL result types and whether each one's ``result`` is a list of series.
+#: Thanos answers ``status: success`` with only part of the data when a
+#: store is down, unless asked not to. Prometheus and Mimir ignore it.
+_NO_PARTIAL_ANSWER = {"partial_response": "false"}
+
 _RESULT_TYPES = {"vector": True, "matrix": True, "scalar": False, "string": False}
 
 
@@ -313,7 +317,7 @@ class PrometheusReadOps(_Base):
         ``value`` strings stay byte-identical. See
         :func:`_augment_numeric_samples`.
         """
-        query: dict[str, Any] = {"query": params["query"]}
+        query: dict[str, Any] = {"query": params["query"], **_NO_PARTIAL_ANSWER}
         for key in ("time", "timeout"):
             value = params.get(key)
             if value is not None:
@@ -338,6 +342,7 @@ class PrometheusReadOps(_Base):
             "start": params["start"],
             "end": params["end"],
             "step": params["step"],
+            **_NO_PARTIAL_ANSWER,
         }
         timeout = params.get("timeout")
         if timeout is not None:

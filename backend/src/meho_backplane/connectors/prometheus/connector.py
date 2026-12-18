@@ -112,8 +112,9 @@ _ALLOWED_PATH_PREFIX = "/api/v1/"
 #: ``/api/v1/admin/`` and is POST-only -- the GET-only gate already
 #: neutralises it, but the path is blocklisted too so "admin is
 #: unreachable" holds by construction even against a backend that might
-#: answer a GET there.
-_BLOCKED_PATH_PREFIXES = ("/api/v1/admin/",)
+#: answer a GET there. ``/api/v1/admin`` itself and any letter case of
+#: ``admin`` are blocked too.
+_BLOCKED_PATH_PART = "admin"
 
 #: One part of an allowed path: letters, digits, ``_``, ``-``, ``.`` and ``:``.
 #: No ``%``, so an encoded ``/`` or ``.`` cannot reach the server, and no
@@ -194,7 +195,7 @@ def _enforce_read_only(method: str, logical_path: str) -> None:
             f"prometheus connector rejects path {logical_path!r}: each part may hold only "
             "letters, digits, '_', '-', '.' and ':', and no part may be empty"
         )
-    if any(logical_path.startswith(blocked) for blocked in _BLOCKED_PATH_PREFIXES):
+    if len(parts) > 2 and parts[2].lower() == _BLOCKED_PATH_PART:
         raise PrometheusReadOnlyError(
             f"prometheus connector is read-only: path {logical_path!r} is on the admin "
             f"blocklist (admin / TSDB-delete endpoints are unreachable by construction)"

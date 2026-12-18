@@ -86,7 +86,27 @@ _ARGO_HOST = "argocd-wave-c.test.invalid"
 _ARGO_BASE = f"https://{_ARGO_HOST}"
 
 
-@pytest.mark.parametrize("name", ["", ".", "..", "app\x00", "app\nx", "app\x7f", "app\x85"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        ".",
+        "..",
+        "...",
+        "a..b",
+        "a/b",
+        "a/../b",
+        "a\\b",
+        "a%2Fb",
+        "a%2fb",
+        "%2e%2e",
+        "%2E%2E",
+        "app\x00",
+        "app\nx",
+        "app\x7f",
+        "app\x85",
+    ],
+)
 def test_argocd_route_path_refuses_a_name_that_is_not_one_plain_part(name: str) -> None:
     with pytest.raises(ValueError, match="one plain path part"):
         route_path(APP_DELETE_ROUTE, name=name)
@@ -103,9 +123,7 @@ def test_argocd_route_path_refuses_a_name_that_is_not_text(name: Any) -> None:
     [
         ("guestbook", "/api/v1/applications/guestbook"),
         ("my.app", "/api/v1/applications/my.app"),
-        ("...", "/api/v1/applications/..."),
-        ("a/../b", "/api/v1/applications/a%2F..%2Fb"),
-        ("%2e%2e", "/api/v1/applications/%252e%252e"),
+        ("my-app.v2", "/api/v1/applications/my-app.v2"),
     ],
 )
 def test_argocd_route_path_keeps_a_plain_name_in_one_part(name: str, path: str) -> None:
@@ -226,6 +244,9 @@ _PROM_BASE = f"https://{_PROM_HOST}"
         "/api/v1/query ",
         "/api/v1/",
         "/api/v1/query/",
+        "/api/v1/admin",
+        "/api/v1/ADMIN/tsdb/snapshot",
+        "/api/v1/Admin",
     ],
 )
 def test_prometheus_gate_refuses_a_path_with_an_odd_part(path: str) -> None:
@@ -394,6 +415,45 @@ async def test_prometheus_probe_reason_of_a_failed_connection_is_the_class_only(
     await connector.aclose()
 
 
+_PROM_QUERIES = [
+    ("query", "/api/v1/query", {"query": "up"}),
+    ("query_range", "/api/v1/query_range", {"query": "up", "start": 1, "end": 2, "step": "1s"}),
+]
+_VECTOR = {"resultType": "vector", "result": [{"metric": {}, "value": [1, "1"]}]}
+
+
+@pytest.mark.parametrize(("handler", "path", "params"), _PROM_QUERIES)
+@pytest.mark.parametrize("status", [200, 422])
+@respx.mock
+async def test_prometheus_query_with_a_store_down_fails_and_asks_for_no_partial_answer(
+    handler: str, path: str, params: dict[str, Any], status: int
+) -> None:
+    body = {"status": "error", "errorType": "internal", "error": f"store down {_CANARY}"}
+    route = respx.get(f"{_PROM_BASE}{path}").mock(return_value=httpx.Response(status, json=body))
+    connector = PrometheusConnector()
+    target = _Target(name="prom", host=_PROM_HOST, secret_ref=None)
+    with pytest.raises((httpx.HTTPStatusError, RuntimeError)) as caught:
+        await getattr(connector, handler)(_operator(), target, params)
+    assert _CANARY not in str(caught.value)
+    assert route.calls.last.request.url.params["partial_response"] == "false"
+    await connector.aclose()
+
+
+@pytest.mark.parametrize(("handler", "path", "params"), _PROM_QUERIES)
+@respx.mock
+async def test_prometheus_query_with_a_note_only_warning_still_answers(
+    handler: str, path: str, params: dict[str, Any]
+) -> None:
+    body = {"status": "success", "data": _VECTOR, "warnings": ["query hit the lookback limit"]}
+    route = respx.get(f"{_PROM_BASE}{path}").mock(return_value=httpx.Response(200, json=body))
+    connector = PrometheusConnector()
+    target = _Target(name="prom", host=_PROM_HOST, secret_ref=None)
+    result = await getattr(connector, handler)(_operator(), target, params)
+    assert result["warnings"] == body["warnings"]
+    assert route.calls.last.request.url.params["partial_response"] == "false"
+    await connector.aclose()
+
+
 @respx.mock
 async def test_prometheus_second_tenant_reads_with_its_own_token() -> None:
     tokens = {_TENANT_ONE: "prom-one", _TENANT_TWO: "prom-two"}
@@ -492,10 +552,25 @@ async def test_github_sub_issues_ending_in_a_short_page_are_complete() -> None:
 
 
 async def test_github_pull_request_has_no_sub_issues_and_that_is_complete() -> None:
-    session = _Session(_issue_answers(_status_error(404)))
-    result = await _view(session)
+    answers = _issue_answers(_status_error(404))
+    answers[_ISSUE_PATH] = {**answers[_ISSUE_PATH], "pull_request": {"url": "x"}}
+    result = await _view(_Session(answers))
     assert result["sub_issues"] == []
     assert result["sub_issues_complete"] is True
+
+
+async def test_github_sub_issues_404_for_a_plain_issue_fails() -> None:
+    session = _Session(_issue_answers(_status_error(404, _CANARY)))
+    with pytest.raises(httpx.HTTPStatusError):
+        await _view(session)
+
+
+async def test_github_sub_issues_404_on_a_later_page_fails() -> None:
+    pages: dict[int, Any] = {1: [_sub_issue(n) for n in range(100)], 2: _status_error(404)}
+    answers = _issue_answers(lambda params: pages[params["page"]])
+    answers[_ISSUE_PATH] = {**answers[_ISSUE_PATH], "pull_request": {"url": "x"}}
+    with pytest.raises(httpx.HTTPStatusError):
+        await _view(_Session(answers))
 
 
 @pytest.mark.parametrize("answer", [{"items": []}, [None], [_CANARY], None])
@@ -531,9 +606,29 @@ async def test_github_search_without_a_usable_total_fails(total: Any) -> None:
         await _search(session, phrase="flaky")
 
 
+@pytest.mark.parametrize("flag", [None, "false", 0, 1])
+async def test_github_search_without_a_true_or_false_incomplete_flag_fails(flag: Any) -> None:
+    answer: dict[str, Any] = {"items": [], "total_count": 0}
+    if flag is not None:
+        answer["incomplete_results"] = flag
+    session = _Session({"/search/issues": answer})
+    with pytest.raises(RuntimeError, match="incomplete"):
+        await _search(session, phrase="flaky")
+
+
+async def test_github_search_that_timed_out_is_not_complete() -> None:
+    answer = {"items": [], "total_count": 0, "incomplete_results": True}
+    result = await _search(_Session({"/search/issues": answer}), phrase="flaky")
+    assert result["complete"] is False
+
+
 @pytest.mark.parametrize(
     "answer",
-    [[], {"total_count": 1, "items": None}, {"total_count": 1, "items": [_CANARY]}],
+    [
+        [],
+        {"total_count": 1, "items": None, "incomplete_results": False},
+        {"total_count": 1, "items": [_CANARY], "incomplete_results": False},
+    ],
 )
 async def test_github_search_answer_in_the_wrong_shape_fails(answer: Any) -> None:
     session = _Session({"/search/issues": answer})
@@ -585,11 +680,15 @@ async def _tree(answer: Any) -> dict[str, Any]:
         {"sha": "a" * 40, "tree": [None], "truncated": False},
         {"sha": "a" * 40, "tree": []},
         {"sha": "a" * 40, "tree": [], "truncated": "false"},
+        [],
+        None,
+        _CANARY,
     ],
 )
 async def test_github_tree_in_the_wrong_shape_fails(answer: Any) -> None:
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError) as caught:
         await _tree(answer)
+    assert _CANARY not in str(caught.value)
 
 
 async def test_github_cut_tree_keeps_its_truncated_flag() -> None:
@@ -611,6 +710,8 @@ async def test_github_cut_tree_keeps_its_truncated_flag() -> None:
         "api.github.com/repos/acme/.",
         "api.github.com/acme/wid%2Fgets",
         "acme/wid gets",
+        "api.github.com/repos/acme/widgets/actions/secrets",
+        "api.github.com/repos/acme/widgets/",
     ],
 )
 @respx.mock

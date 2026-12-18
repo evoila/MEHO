@@ -43,7 +43,8 @@ Every dispatched request flows through `_api_get`, which calls
 3. **`/api/v1/admin/` blocklist** — the Prometheus admin HTTP API
    (TSDB-delete, clean-tombstones, snapshot) is POST-only, so the GET
    gate already neutralises it; the path is blocklisted too so "admin is
-   unreachable" holds by construction.
+   unreachable" holds by construction. `/api/v1/admin` itself and any
+   letter case (`ADMIN`, `Admin`) are blocked too.
 4. **plain parts only** — every part after `/api/v1/` may hold only
    letters, digits, `_`, `-`, `.` and `:`. An empty, `.` or `..` part is
    refused, and so are `%`, `?`, `#`, `\`, spaces and control
@@ -62,6 +63,12 @@ for `series` / `labels`, a list of objects in `activeTargets`, `groups` or
 `alerts`). Any other answer raises, so a broken `targets` answer never
 reads as "0 targets down". A failed probe's `reason` is only the error
 class and HTTP status, never the error text.
+
+`query` and `query_range` send `partial_response=false`. Thanos would
+otherwise answer `status: success` with only part of the data when a
+store is down; with it, Thanos answers an error and the read raises.
+Prometheus and Mimir ignore the value. `warnings` on a successful answer
+are passed through as they are.
 
 ## Ops
 

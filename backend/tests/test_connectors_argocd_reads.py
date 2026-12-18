@@ -595,29 +595,54 @@ async def test_result_query_counts_apps_per_health_status(
 
 
 @pytest.mark.asyncio
-async def test_app_get_url_encodes_name_and_forwards_project_query(
+async def test_app_get_puts_name_in_the_path_and_forwards_project_query(
     _stub_embedding: AsyncMock,
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """app.get URL-encodes the name into the path and forwards ``project``."""
+    """app.get puts the name in the path and forwards ``project``."""
     await _register_ops(_stub_embedding)
     install_fake_client(monkeypatch, secret={"token": _CANARY_TOKEN})
 
-    # A name with a slash must be percent-encoded so it stays one path segment.
     async with respx.mock(base_url=_ARGOCD_BASE_URL, assert_all_called=False) as mock:
-        route = mock.get("/api/v1/applications/team%2Fapp").respond(200, json=_APP_GET_RESPONSE)
+        route = mock.get("/api/v1/applications/team-app").respond(200, json=_APP_GET_RESPONSE)
         result = await dispatch(
             operator=_make_operator(),
             connector_id=_CONNECTOR_ID,
             op_id="argocd.app.get",
             target=_ReadTarget(),
-            params={"name": "team/app", "project": "default"},
+            params={"name": "team-app", "project": "default"},
         )
 
     assert result.status == "ok", result.error
     assert route.called
     assert route.calls[0].request.url.params.get("project") == "default"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["team/app", "team%2Fapp", "team\\app", "a..b"])
+async def test_app_get_refuses_a_name_that_is_not_one_path_part(
+    _stub_embedding: AsyncMock,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    """app.get of a name with ``/``, ``%``, ``\\`` or ``..`` fails and sends nothing."""
+    await _register_ops(_stub_embedding)
+    install_fake_client(monkeypatch, secret={"token": _CANARY_TOKEN})
+
+    async with respx.mock(base_url=_ARGOCD_BASE_URL, assert_all_called=False) as mock:
+        result = await dispatch(
+            operator=_make_operator(),
+            connector_id=_CONNECTOR_ID,
+            op_id="argocd.app.get",
+            target=_ReadTarget(),
+            params={"name": name, "project": "default"},
+        )
+
+    assert result.status != "ok"
+    assert mock.calls.call_count == 0
+    assert _CANARY_TOKEN not in str(result.error)
 
 
 @pytest.mark.asyncio
