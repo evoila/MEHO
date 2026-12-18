@@ -76,7 +76,8 @@ values, so the parent checks:
 {{/*
 The backplane's Keycloak settings as YAML: derived from the built-in
 Keycloak when `coreKeycloak.enabled` is on, else the bring-your-own values
-(rendered unchanged). Pods reach the built-in Keycloak through its Service;
+(the `config.*` key when set, else the `keycloak.*` key, so a
+bring-your-own install sets the issuer and audience once). Pods reach the built-in Keycloak through its Service;
 only the issuer, which tokens carry, is the public address. The audience
 and client ids are the clients of the realm file
 (charts/keycloak/files/meho-realm.json).
@@ -99,8 +100,8 @@ uiSecretName: {{ printf "%s-core-ui-auth" .Release.Name | quote }}
 checkRunnerClientId: meho-check-runner
 checkRunnerSecretName: {{ printf "%s-core-check-runner" .Release.Name | quote }}
 {{- else -}}
-issuerUrl: {{ .Values.config.keycloakIssuerUrl | quote }}
-audience: {{ .Values.config.keycloakAudience | quote }}
+issuerUrl: {{ .Values.config.keycloakIssuerUrl | default .Values.keycloak.issuer | quote }}
+audience: {{ .Values.config.keycloakAudience | default .Values.keycloak.audience | quote }}
 cliClientId: {{ .Values.config.keycloakCliClientId | quote }}
 cliApproveClientId: {{ .Values.config.keycloakCliApproveClientId | quote }}
 uiClientId: {{ .Values.config.uiKeycloakClientId | quote }}

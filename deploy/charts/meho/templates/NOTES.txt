@@ -167,7 +167,7 @@ WARNING: checkRunner.enabled=true on a Vault credential backend (#2642).
   backplane logs sensor_runner_refused. Each read the runner makes must also
   stay inside the sensor's tenant path.
 
-  The check-runner principal mints its token with aud={{ .Values.config.keycloakAudience }}
+  The check-runner principal mints its token with aud={{ (include "meho.keycloakSettings" . | fromYaml).audience }}
   (the KEYCLOAK_AUDIENCE this release renders into the ConfigMap).
   The {{ .Values.config.vaultOidcRole }} JWT role this project documents binds on
   bound_audiences alone -- no bound_subject, no bound_claims -- and its

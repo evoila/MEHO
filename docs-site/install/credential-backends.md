@@ -75,13 +75,17 @@ has the path shapes.
 ### Google Secret Manager
 
 - `config.credentialBackend: gsm`, plus `gsm.enabled: true` and
-  **both** `gsm.project` and `config.gsmProject` set to your project.
-  They are different keys: the schema validates `gsm.project`, but the
-  backplane reads `GSM_PROJECT`, which the chart renders from
-  `config.gsmProject`. Set only the first and the install validates and
-  then fails every credential read against an empty project.
-  `vault.address` stays **blank** — the chart's schema requires it only
-  for the Vault backend.
+  `gsm.project` set to your project. The chart renders it as
+  `GSM_PROJECT`. `config.gsmProject` is an optional override: when set,
+  it wins. `vault.address` stays **blank** — the chart's schema requires
+  it only for the Vault backend.
+- MEHO reads `gsm:` secrets only from the projects in
+  `gsm.allowedProjects` (rendered as `GSM_PARAM_ALLOWED_PROJECTS`). Left
+  empty, it allows just your `gsm.project`. List more projects there if
+  your targets' secrets live elsewhere; the list replaces the default.
+  If several tenants share one Google Cloud project, set
+  `gsm.allowedProjects` yourself so the list says exactly which
+  projects MEHO may read.
 - An ambient Google identity for the Pod: on GKE, Workload Identity
   binding the Kubernetes ServiceAccount to a Google service account
   with `roles/secretmanager.secretAccessor` on MEHO's secrets. There
@@ -121,11 +125,11 @@ Google Secret Manager:
 ```yaml
 config:
   credentialBackend: gsm
-  gsmProject: <your-gcp-project>   # rendered as GSM_PROJECT; the backplane reads this one
   # gsmImpersonateSa: meho-reader@<project>.iam.gserviceaccount.com  # optional
 gsm:
   enabled: true
-  project: <your-gcp-project>      # same value; this is the key the schema validates
+  project: <your-gcp-project>      # rendered as GSM_PROJECT
+  # allowedProjects: [<project-a>, <project-b>]  # default: just `project`
   # workloadIdentityFederation:
   #   audience: //iam.googleapis.com/projects/.../providers/...   # optional, see above
 ```

@@ -15,9 +15,9 @@
 #   * MEHO runs under a GKE Workload Identity service account (no SA JSON
 #     keys — config.gsmImpersonateSa optionally impersonates a reader SA).
 #   * The federation-proof secret exists:
-#       projects/<gsmProject>/secrets/meho-test-federation
+#       projects/<gsm.project>/secrets/meho-test-federation
 #     with a JSON-object value (e.g. {"ok":"true"}). The health deep-check
-#     reads `gsm:<gsmProject>/meho-test-federation` to prove the chain.
+#     reads `gsm:<gsm.project>/meho-test-federation` to prove the chain.
 #   * Per-target credential secrets are stored as JSON objects and referenced
 #     from targets via `gsm:<project>/<secret>[#field]` secret_refs.
 #
@@ -65,18 +65,13 @@ keycloak:
   audience: meho-backplane
 
 config:
-  keycloakIssuerUrl: https://keycloak.gsm.example/realms/meho # CHANGE ME (must match keycloak.issuer)
-  keycloakAudience: meho-backplane
+  # The Keycloak issuer and audience come from `keycloak.*` above, and the
+  # GCP project from `gsm.project` below: each is set once.
   # --- GSM credential backend (Initiative #2227) ---
   credentialBackend: gsm
-  gsmProject: my-gcp-project # CHANGE ME (project hosting MEHO secrets + the probe secret)
   # Optional: impersonate a dedicated reader SA instead of reading directly
   # under the pod's Workload Identity ADC. Leave "" for direct ADC.
   gsmImpersonateSa: "" # e.g. meho-secret-reader@my-gcp-project.iam.gserviceaccount.com
-  # MEHO reads a gsm: secret (a target's login, or a ref in an operation
-  # parameter) only from a Google Cloud project listed in
-  # GSM_PARAM_ALLOWED_PROJECTS. The list is empty by default, which refuses
-  # every gsm: target. Set it through extraEnv at the end of this file.
   # --- Operator console (/ui/*) OAuth (#2594, Goal #336) ---
   # Public client_id of the confidential `meho-web` Keycloak client the
   # browser BFF login runs its authorization-code grant against. Leave
@@ -100,7 +95,11 @@ config:
 
 gsm:
   enabled: true
-  project: my-gcp-project # CHANGE ME (typically identical to config.gsmProject)
+  project: my-gcp-project # CHANGE ME (project hosting MEHO secrets + the probe secret)
+  # Projects MEHO may read gsm: secrets from (a target's login, a ref in an
+  # operation parameter). Empty allows only `project` above; list more ids
+  # here, and keep `project` in the list if you still need it.
+  allowedProjects: []
   # Per-operator Workload Identity Federation (#2232). A non-empty `audience`
   # switches credential reads onto the operator's identity — GCP's audit log
   # then names the operator instead of MEHO's platform SA. Empty (as here)
@@ -133,14 +132,6 @@ networkPolicy:
   # unused subnet (no Vault egress rule is exercised without a Vault backend).
   vaultCIDR: 10.0.2.0/24 # CHANGE ME (unused on GSM; kept to satisfy the schema)
   keycloakCIDR: 10.0.3.0/24 # CHANGE ME
-
-# Google Cloud projects MEHO may read gsm: secrets from: a target's login
-# and a gsm: ref in an operation parameter. Comma-separated project ids.
-# Empty (the default) refuses every gsm: target, so list at least the
-# project of your targets' secrets.
-extraEnv:
-  - name: GSM_PARAM_ALLOWED_PROJECTS
-    value: my-gcp-project # CHANGE ME (comma-separated project ids)
 
 # Bring-your-own: this file names its own PostgreSQL, Keycloak and Vault
 # (or GSM), so the built-in core parts (on by default, #4047) stay off.

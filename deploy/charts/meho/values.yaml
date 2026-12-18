@@ -488,7 +488,9 @@ resources:
 # Required fields are placeholders; the chart fails-closed when they're left
 # empty (the backplane raises at startup, which surfaces as a CrashLoopBackOff).
 config:
-  # -- Bring-your-own Keycloak only: the issuer and the token audience.
+  # -- Bring-your-own Keycloak only: optional overrides of
+  # `keycloak.issuer` and `keycloak.audience`. Set the issuer and audience
+  # once, there. A value set here wins; empty uses the `keycloak.*` one.
   # Leave both empty with the built-in Keycloak (`coreKeycloak.enabled`),
   # which sets them.
   keycloakIssuerUrl: ""
@@ -540,7 +542,8 @@ config:
   # secrets under (#2227). Empty is correct for every Vault install; a
   # `gsm`-backend install sets it to the project hosting the MEHO target
   # credentials + the `meho-test-federation` probe secret. Rendered as
-  # `GSM_PROJECT`. Typically mirrors the top-level `gsm.project`.
+  # `GSM_PROJECT`. Optional override: with `gsm.enabled`, empty renders the
+  # top-level `gsm.project`, so set the project once, there.
   gsmProject: ""
   # Optional service account the GSM backend impersonates when reading
   # Secret Manager (#2227). Empty (the default) reads directly under the
@@ -1080,7 +1083,7 @@ vault:
 # validates (required when `config.credentialBackend: gsm`), paired with
 # the runtime `config.gsmProject` / `config.gsmImpersonateSa` env values the
 # backplane reads. A Vault install leaves this at `enabled: false` and the
-# block is inert.
+# block is inert (only `allowedProjects` renders, when set).
 gsm:
   # -- Whether the deployment uses the GSM credential backend. Set true
   # together with `config.credentialBackend: gsm` for a Vault-free,
@@ -1089,9 +1092,18 @@ gsm:
   enabled: false
   # -- GCP project id hosting the MEHO target credentials and the
   # `meho-test-federation` health-probe secret. Required (non-empty) when
-  # `gsm.enabled: true`. Typically the same value as `config.gsmProject`
-  # (which is the value the backplane actually reads at runtime).
+  # `gsm.enabled: true`. Rendered as `GSM_PROJECT`; a non-empty
+  # `config.gsmProject` wins over it.
   project: ""
+  # -- Google Cloud projects whose `gsm:` secrets MEHO may read: a target's
+  # own login and a `gsm:` ref named in an operation parameter. Rendered
+  # comma-separated as `GSM_PARAM_ALLOWED_PROJECTS`. Empty (the default)
+  # with `gsm.enabled: true` allows only the project above. Empty with
+  # `gsm.enabled: false` renders nothing, so no project is allowed. List
+  # every project the install reads from; the list replaces the default,
+  # so include the project above if you still need it. A
+  # `GSM_PARAM_ALLOWED_PROJECTS` entry in `extraEnv` still wins.
+  allowedProjects: []
   # -- Workload Identity Federation parameters for per-operator GCP token
   # exchange (#2232). Wired into the ConfigMap as the `GSM_WIF_*` env vars
   # the backend reads (#2642 — these were declared-but-unrendered stubs
@@ -1202,13 +1214,17 @@ checkRunner:
     secretKey: client_secret
 
 keycloak:
-  # -- Keycloak issuer URL — MUST be set for a bring-your-own Keycloak;
+  # -- Keycloak issuer URL — MUST be set for a bring-your-own Keycloak,
+  # here or in `config.keycloakIssuerUrl` (which wins when set); both
   # empty fails the schema. Leave it empty with the built-in Keycloak
-  # (`coreKeycloak.enabled`), which sets the issuer itself. The JWT
-  # validator uses this as the `iss` claim expectation and to discover JWKS.
+  # (`coreKeycloak.enabled`), which sets the issuer itself. Rendered as
+  # `KEYCLOAK_ISSUER_URL`: the JWT validator uses it as the `iss` claim
+  # expectation and to discover JWKS.
   issuer: ""
   # -- Keycloak audience (= the client ID in Keycloak that fronts the
-  # backplane). The JWT `aud` claim must contain this value.
+  # backplane). The JWT `aud` claim must contain this value. Rendered as
+  # `KEYCLOAK_AUDIENCE` for a bring-your-own Keycloak unless
+  # `config.keycloakAudience` is set (that key wins).
   audience: meho-backplane
   # -- Vault path the chart's downstream automation reads to recover the
   # Keycloak client secret (v0.2 wiring; v0.1 uses ESO directly).
