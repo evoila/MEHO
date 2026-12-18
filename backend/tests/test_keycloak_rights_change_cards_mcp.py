@@ -262,6 +262,7 @@ def _rest_reads_by_an_agent(rid: uuid.UUID) -> list[dict[str, Any] | None]:
     detail = asyncio.run(get_approval_request(rid, operator=_agent()))
     listed = asyncio.run(
         list_approvals(
+            response=Response(),
             status="pending",
             work_ref=None,
             limit=None,

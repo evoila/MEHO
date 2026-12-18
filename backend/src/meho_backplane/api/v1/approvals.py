@@ -1214,12 +1214,12 @@ async def list_approvals(
             ),
         ),
     ] = None,
-    limit: int = Query(
-        default=LIST_MAX_LIMIT,
+    limit: int | None = Query(
+        default=None,
         ge=1,
         le=LIST_MAX_LIMIT,
         description=(
-            "Return at most this many requests (1..500). Defaults to 500. "
+            "Return at most this many requests (1..500). Omitted means 500. "
             "When more match, the X-Meho-More-Results header is 'true'."
         ),
     ),
@@ -1271,18 +1271,20 @@ async def list_approvals(
         audit_op_class="read",
         row_is_audit_query=False,
     )
+    # No limit means the cap, never every match.
+    page_limit = LIST_MAX_LIMIT if limit is None else limit
     if outcome_unknown:
         async with get_sessionmaker()() as session:
             unknown_rows = await list_outcome_unknown(
                 session,
                 tenant_id=operator.tenant_id,
                 work_ref=work_ref,
-                limit=limit + 1,
+                limit=page_limit + 1,
                 offset=offset,
                 order=order,
             )
             policy = await load_approve_policy(operator.tenant_id, session)
-        unknown_rows = _cut_page(unknown_rows, limit, response)
+        unknown_rows = _cut_page(unknown_rows, page_limit, response)
         return [
             _view(r, right=approve_right(operator, r, policy=policy), operator=operator)
             for r in unknown_rows
@@ -1313,9 +1315,9 @@ async def list_approvals(
         else:
             stmt = stmt.order_by(ApprovalRequest.created_at.desc(), ApprovalRequest.id.desc())
         # One row past the page tells whether more requests match.
-        stmt = stmt.offset(offset).limit(limit + 1)
+        stmt = stmt.offset(offset).limit(page_limit + 1)
         result = await session.execute(stmt)
-        rows = _cut_page(list(result.scalars().all()), limit, response)
+        rows = _cut_page(list(result.scalars().all()), page_limit, response)
         policy = await load_approve_policy(operator.tenant_id, session)
 
     return [

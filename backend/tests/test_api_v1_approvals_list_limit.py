@@ -199,17 +199,24 @@ def test_other_tenant_requests_do_not_count_toward_the_cap(client: TestClient) -
     assert MORE_RESULTS_HEADER not in response.headers
 
 
+@pytest.mark.parametrize("outcome_unknown", [False, True])
 def test_pages_of_requests_made_at_the_same_time_cover_every_request(
-    client: TestClient,
+    client: TestClient, outcome_unknown: bool
 ) -> None:
-    """Equal ``created_at`` values: paging still returns each request exactly once."""
+    """Equal ``created_at`` values: paging still returns each request exactly once, on both lists."""
     tenant_id = uuid.uuid4()
-    ids = set(_seed(tenant_id, 7, same_time=True))
+    if outcome_unknown:
+        uncertain = {"status": "error", "extras": {"execution_outcome": "uncertain"}}
+        ids = set(_seed(tenant_id, 7, status="approved", resume_result=uncertain, same_time=True))
+        list_query = "?outcome_unknown=true"
+    else:
+        ids = set(_seed(tenant_id, 7, same_time=True))
+        list_query = "?status=all"
 
     seen: list[str] = []
     offset = 0
     while True:
-        response = _get(client, tenant_id, f"?status=all&limit=3&offset={offset}")
+        response = _get(client, tenant_id, f"{list_query}&limit=3&offset={offset}")
         seen.extend(_ids(response))
         if MORE_RESULTS_HEADER not in response.headers:
             break

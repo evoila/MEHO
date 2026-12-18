@@ -98,3 +98,31 @@ func TestInOrderRefusesACutList(t *testing.T) {
 		t.Errorf("stderr should say why and what to do; got %q", stderr)
 	}
 }
+
+// TestListFailsOnAnAnswerWithoutAList: a 2xx answer whose body is not a
+// request list is an error, not an empty table and not a paging note.
+func TestListFailsOnAnAnswerWithoutAList(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusNoContent} {
+		srv := mockBackplane(t, map[string]mockHandler{
+			"GET /api/v1/approvals": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set(moreResultsHeader, "true")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				if status == http.StatusOK {
+					_, _ = w.Write([]byte("null"))
+				}
+			},
+		})
+		stderr, err := runListWithMock(t, srv, listOpts{StatusFilter: "all", JSONOut: true})
+		srv.Close()
+		if err == nil {
+			t.Fatalf("HTTP %d: want an error for an answer without a list", status)
+		}
+		if !strings.Contains(err.Error()+stderr.String(), "no JSON body decoded") {
+			t.Errorf("HTTP %d: error should say the list is missing; got %v / %q", status, err, stderr.String())
+		}
+		if strings.Contains(stderr.String(), "more requests match") {
+			t.Errorf("HTTP %d: no paging note on a broken answer; got %q", status, stderr.String())
+		}
+	}
+}

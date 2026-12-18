@@ -236,6 +236,7 @@ async def _rest_reads(operator: Operator, request_id: uuid.UUID) -> list[dict[st
 
     detail = await get_approval_request(request_id, operator=operator)
     listed = await list_approvals(
+        response=Response(),
         status="pending",
         work_ref=None,
         limit=None,
