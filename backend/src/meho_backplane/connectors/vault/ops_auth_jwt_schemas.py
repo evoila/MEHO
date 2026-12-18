@@ -439,10 +439,9 @@ VAULT_AUTH_JWT_ROLE_LIST_LLM_INSTRUCTIONS: dict[str, Any] = {
     ),
     "parameter_hints": {"mount": _MOUNT_HINT},
     "output_shape": (
-        "On success: {'mount': 'jwt', 'keys': [<role names>]}. Vault answers "
-        "'not found' both for a mount with no roles and for a path where no "
-        "JWT/OIDC method is mounted; both give {'keys': []}. Check the mount "
-        "name with vault.sys.auth.list when the list is empty."
+        "On success: {'mount': 'jwt', 'keys': [<role names>]}. A mount with no "
+        "roles gives {'keys': []}. A path where no JWT/OIDC method is mounted "
+        "fails with InvalidPath; check the mount name with vault.sys.auth.list."
     ),
     "next_step": "Call vault.auth.jwt.role.read with a name from the list.",
 }

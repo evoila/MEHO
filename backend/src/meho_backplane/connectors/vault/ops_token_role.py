@@ -14,7 +14,7 @@ Three ops in the ``token`` group:
   (``POST auth/token/roles/<role_name>``; dangerous, needs approval).
 * ``vault.token.role.read`` -- one role's settings (safe).
 * ``vault.token.role.list`` -- the role names (safe). An empty store
-  (Vault ``404``) is ``{"keys": []}``, like ``vault.token.list_accessors``.
+  (Vault ``404`` with no error) is ``{"keys": []}``, like ``vault.token.list_accessors``.
 
 The write sends **only the fields the caller gives**. Vault's token-role
 write changes just the fields present in the request body and keeps the
@@ -42,12 +42,11 @@ from __future__ import annotations
 
 from typing import Any
 
-import hvac.exceptions
-
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.send_check import to_thread_checked
+from meho_backplane.connectors.vault.list_answer import list_or_empty
 from meho_backplane.connectors.vault.ops import vault_capability_preflight
-from meho_backplane.connectors.vault.ops_auth import _extract_data, _extract_keys
+from meho_backplane.connectors.vault.ops_auth import _extract_data
 from meho_backplane.connectors.vault.ops_token_role_schemas import (
     VAULT_TOKEN_ROLE_LIST_LLM_INSTRUCTIONS,
     VAULT_TOKEN_ROLE_LIST_PARAMETER_SCHEMA,
@@ -159,12 +158,8 @@ async def vault_token_role_list(
     are no roles; that is normalised to ``{"keys": []}``.
     """
     async with vault_client_for_target(operator, target) as client:
-        try:
-            payload = await to_thread_checked(client.auth.token.list_roles)
-        except hvac.exceptions.InvalidPath:
-            return {"keys": []}
-
-    return {"keys": _extract_keys(payload)}
+        keys = await list_or_empty(client.auth.token.list_roles)
+    return {"keys": keys}
 
 
 async def vault_token_role_write_capability_preflight(
