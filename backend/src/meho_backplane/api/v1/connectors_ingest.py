@@ -215,7 +215,7 @@ from meho_backplane.api.v1.policy_op_edit import (
 )
 from meho_backplane.auth.fresh_sign_in import fresh_sign_in_challenge
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import ensure_human_principal, require_role
 from meho_backplane.connectors.policy.op_edit import (
     POLICY_OP_EDIT_OP_ID,
     POLICY_OP_REMOVE_OVERRIDE_OP_ID,
@@ -303,6 +303,7 @@ from meho_backplane.operations.ingest.group_attributes import AttributesNotConfi
 from meho_backplane.operations.ingest.list_connectors import (
     next_step_for_registered_connector,
 )
+from meho_backplane.operations.ingest.person_only import CONNECTOR_SETUP_PERSON_ONLY
 from meho_backplane.operations.ingest.source_replacement import (
     ConflictingReplacesError,
     ensure_one_decision_per_source,
@@ -329,6 +330,21 @@ router = APIRouter(prefix="/api/v1/connectors", tags=["connectors"])
 #: :mod:`meho_backplane.api.v1.operations`.
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
 _require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+
+
+def require_admin_person(operator: Operator = _require_admin) -> Operator:
+    """The gate of the connector setup writes: ``tenant_admin``, then a person.
+
+    The role check runs first, so a login with a lower role (also an agent,
+    whose role MEHO caps at ``operator``) gets ``insufficient_role``. A
+    service or runner login with ``tenant_admin`` then gets 403
+    ``human_principal_required``.
+    """
+    ensure_human_principal(operator, remediation=CONNECTOR_SETUP_PERSON_ONLY)
+    return operator
+
+
+_require_admin_person = Depends(require_admin_person)
 
 #: Closed-set scope selector for the ambiguous tenant-vs-built-in case
 #: (G0.26-T? #2029). ``tenant`` resolves the operator's tenant-curated
@@ -473,7 +489,7 @@ def get_llm_client_factory() -> LlmClientFactory:
 )
 async def ingest_endpoint(
     body: IngestRequest,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
     llm_client_factory: Annotated[
         LlmClientFactory,
         Depends(get_llm_client_factory),
@@ -1521,7 +1537,7 @@ async def edit_group_endpoint(
     connector_id: str,
     group_key: str,
     body: EditGroupBody,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
 ) -> Response:
     """Edit a group's ``when_to_use`` / ``name`` overrides.
 
@@ -1582,7 +1598,7 @@ async def edit_op_endpoint(
     connector_id: str,
     op_id: str,
     body: EditOpBody,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
 ) -> EditOpResponse | JSONResponse:
     """Edit a per-op operator override.
 
@@ -1807,7 +1823,7 @@ async def remove_op_override_endpoint(
 )
 async def enable_endpoint(
     connector_id: str,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
 ) -> Response:
     """Transition every group in *connector_id* to ``enabled``.
 
@@ -1882,7 +1898,7 @@ async def enable_reads_endpoint(
 )
 async def disable_endpoint(
     connector_id: str,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
 ) -> Response:
     """Transition every group in *connector_id* to ``disabled``.
 
@@ -1926,7 +1942,7 @@ async def disable_endpoint(
 )
 async def delete_endpoint(
     connector_id: str,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
 ) -> Response:
     """Delete *connector_id* — rows under the operator's tenant + the ingest shim.
 

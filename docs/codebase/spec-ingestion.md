@@ -390,6 +390,15 @@ when the tool is called, so a client that guesses a hidden name is still
 refused. Built-in-scope writes (ingest, edit, enable, disable, delete
 with no `tenant_id`) also need `platform_admin`.
 
+`meho_connector_ingest`, `meho_connector_edit_group`, `meho_connector_edit_op`,
+`meho_connector_enable`, `meho_connector_disable` and `meho_connector_delete`
+are for people only.
+Their `caller_check` refuses a service or runner login with `tenant_admin`
+and `mcp:admin` before the input check: `human_principal_required:` and the
+`CONNECTOR_SETUP_PERSON_ONLY` text (`operations/ingest/person_only.py`).
+These writes decide what every agent of the tenant can call (a group's
+`when_to_use` text is shown to every agent in `list_operation_groups`).
+
 Each tool's handler is a thin shim that wraps the canonical service
 layer the REST routes (T6) and CLI verbs (T5) also consume:
 `IngestionPipelineService` for `ingest`, `list_ingested_connectors`
@@ -2250,7 +2259,10 @@ itself only. Other tenants keep the install default.
   `PUT /api/v1/connectors/{id}/tenant-settings/operations/{op_id}` and
   `PUT /api/v1/connectors/{id}/tenant-settings/groups/{group_key}` with
   body `{"enabled": true | false | null}` (`null` = back to the install
-  default). Role `tenant_admin` for the caller's own tenant. The
+  default). Role `tenant_admin` for the caller's own tenant, and the
+  caller must be a person: a service login gets 403
+  `human_principal_required` (the same `require_admin_person` gate as
+  enable and disable). The
   optional `?tenant_id=` names another tenant and needs
   `platform_admin` (403 `cross_tenant_requires_platform_admin`). The
   install default stays the `edit-op` / `enable` / `disable` paths,
@@ -3295,6 +3307,14 @@ service-layer guard, unless the caller is a person who is a
 below). The platform admin fact counts for a person only, so an agent,
 service or runner login gets 403 for the built-in scope and for
 another tenant.
+
+`POST /ingest`, `PATCH /groups`, `PATCH /operations`, `POST /enable`,
+`POST /disable` and `DELETE /{id}` are for people only (`require_admin_person`): after the
+role check, a service login with `tenant_admin` gets 403
+`human_principal_required` with the `CONNECTOR_SETUP_PERSON_ONLY` text,
+also when its body is bad. A runner login gets `runner_scope_violation`
+before that; an agent login gets `insufficient_role` (MEHO caps its role
+at `operator`). The reads stay open to a service login.
 
 Mutating an *existing* built-in (global, `tenant_id IS NULL`) row is
 a stricter case: `PATCH /groups`, `PATCH /operations`, `POST
