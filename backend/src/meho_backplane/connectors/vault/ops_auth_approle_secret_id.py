@@ -51,7 +51,11 @@ from meho_backplane.connectors.vault.tenant_scope import (
     VaultTenantScopeError,
     enforce_tenant_scope,
 )
-from meho_backplane.operations._preview import PreviewContext, register_preview_builder
+from meho_backplane.operations._preview import (
+    PreviewContext,
+    _scrub_secret_param_keys,
+    register_preview_builder,
+)
 from meho_backplane.operations._secret_values import register_plain_fields
 from meho_backplane.operations._validate import params_problem, register_params_check
 
@@ -116,9 +120,9 @@ def check_secret_id_store(params: dict[str, Any]) -> dict[str, Any] | None:
 
 def _destination_parts(kv: Mapping[str, Any]) -> tuple[str, str, str]:
     """``(mount, path, field)`` of the KV place, with defaults. No check."""
-    mount = str(kv.get("mount") or _DEFAULT_KV_MOUNT).strip()
+    mount = str(kv.get("mount") or "").strip() or _DEFAULT_KV_MOUNT
     path = str(kv["path"]).strip()
-    field_name = str(kv.get("field") or DEFAULT_SECRET_ID_FIELD).strip()
+    field_name = str(kv.get("field") or "").strip() or DEFAULT_SECRET_ID_FIELD
     return mount, path, field_name
 
 
@@ -245,18 +249,23 @@ async def vault_auth_approle_generate_secret_id(
 async def _generate_secret_id_preview(ctx: PreviewContext) -> dict[str, Any] | None:
     """Approval card: which role gets a SecretID, from where it may log in, where it goes.
 
-    A CIDR list is shown only when the call sets it; without it the role's
-    own bindings apply. ``metadata`` is not shown.
+    A CIDR list or ``metadata`` is shown only when the call sets it; without
+    a CIDR list the role's own bindings apply. ``metadata`` goes into the
+    token's metadata and can feed policy templates, so the approver sees it,
+    with values under secret-looking keys hidden. The mount is cleaned like
+    :func:`path_param` cleans it, so the card names the mount the call uses.
     """
     params = ctx.params
     preview: dict[str, Any] = {
         "resource": "approle_secret_id",
-        "mount": str(params.get("mount") or "approle").strip(),
+        "mount": str(params.get("mount") or "").strip().strip("/") or "approle",
         "role_name": str(params.get("role_name", "")).strip(),
     }
     for name in ("cidr_list", "token_bound_cidrs"):
         if isinstance(params.get(name), list):
             preview[name] = [str(cidr) for cidr in params[name]]
+    if isinstance(params.get("metadata"), Mapping):
+        preview["metadata"] = _scrub_secret_param_keys(params["metadata"])
     kv = _kv_store(params)
     if kv is not None:
         mount, path, field_name = _destination_parts(kv)

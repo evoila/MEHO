@@ -402,9 +402,10 @@ target registration) is documented in
   fails, MEHO destroys the new SecretID by its accessor
   (`destroy_secret_id_accessor`), and the error says whether that worked.
   The approval card (a preview builder in the same module) shows the role,
-  the AppRole mount, the `cidr_list` / `token_bound_cidrs` the call sets
-  and the KV place, with the same defaults the handler writes to. It
-  reads no Vault and holds no SecretID.
+  the AppRole mount, the `cidr_list` / `token_bound_cidrs` and `metadata`
+  the call sets (values under secret-looking keys hidden) and the KV place,
+  with the same defaults and mount cleanup the handler uses. It reads no
+  Vault and holds no SecretID.
   The broadcast is aggregate-only. `delete` / `approle.write` carry no secret and
   classify plain `write` off their suffix. Registered from its own
   module via the `register_vault_auth_write_operations()` call at the end

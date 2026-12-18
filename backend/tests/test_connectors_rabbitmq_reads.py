@@ -16,7 +16,8 @@ Coverage matrix (per Task #2233 acceptance criteria):
 * **Redaction end to end (AC #3)** — the ``rabbitmq.shovels`` op returns a
   payload whose ``amqp://u:p@h`` userinfo + ``password`` values are blanked.
 * **Vhost scoping** — a topology op forwards ``vhost`` into a
-  percent-encoded path segment. A ``vhost`` of ``.`` or ``..`` is refused
+  percent-encoded path segment. A ``vhost`` with a ``.`` or ``..`` part, a
+  backslash, a control character, or an encoded dot or slash is refused
   before any request, so it cannot climb out of the scoped path.
 * **Registration shape (AC #1/#2)** — every curated op is
   ``safety_level="safe"`` + ``requires_approval=False`` and carries the
@@ -257,16 +258,23 @@ async def test_queues_forwards_vhost_into_encoded_path(
 
 
 @pytest.mark.parametrize("op_id", ["rabbitmq.queues", "rabbitmq.shovels", "rabbitmq.policies"])
-@pytest.mark.parametrize("vhost", [".", ".."])
+@pytest.mark.parametrize(
+    "vhost",
+    [".", "..", "../x", "a/../b", "x/..", "./", "a\\b", "a\nb", "a\x7fb", "%2e%2e", "a%2Fb", "%2E"],
+)
 @pytest.mark.asyncio
-async def test_a_dot_segment_vhost_is_refused_before_any_request(
+async def test_a_traversal_shaped_vhost_is_refused_before_any_request(
     _stub_embedding: AsyncMock,
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
     op_id: str,
     vhost: str,
 ) -> None:
-    """Percent-encoding keeps dots, so '..' would turn /api/queues/.. into /api."""
+    """Percent-encoding keeps dots, so '..' would turn /api/queues/.. into /api.
+
+    The other shapes could become a dot segment at a proxy that decodes or
+    rewrites the path.
+    """
     await _register_ops()
     install_fake_client(monkeypatch, secret={"username": _USERNAME, "password": _PASSWORD})
 
@@ -286,10 +294,11 @@ async def test_a_dot_segment_vhost_is_refused_before_any_request(
 
 
 @pytest.mark.parametrize(
-    ("vhost", "segment"), [("...", "..."), ("a..b", "a..b"), ("../x", "..%2Fx")]
+    ("vhost", "segment"),
+    [("...", "..."), ("a..b", "a..b"), ("/", "%2F"), ("/prod", "%2Fprod"), ("a%20b", "a%2520b")],
 )
 @pytest.mark.asyncio
-async def test_a_vhost_with_dots_that_is_not_a_dot_segment_is_kept(
+async def test_a_normal_vhost_is_kept_and_encoded(
     _stub_embedding: AsyncMock,
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,

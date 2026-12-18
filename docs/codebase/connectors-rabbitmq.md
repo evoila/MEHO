@@ -109,8 +109,11 @@ changed.
 Vhost-scoped ops (`exchanges`, `queues`, `bindings`, `policies`,
 `shovels`, `shovel_status`) accept an optional `vhost` param appended as a
 percent-encoded path segment (`/api/queues/%2F`). Percent-encoding keeps
-dots, so a `vhost` of `.` or `..` is refused (`RabbitMqVhostRefusedError`)
-before any request: it would climb out of the scoped path. `shovel_status` is
+dots, so a `vhost` with a `/`-separated part of `.` or `..` is refused
+(`RabbitMqVhostRefusedError`) before any request: it could climb out of the
+scoped path. So is a `vhost` with a backslash, a control character or an
+encoded dot or slash (`%2e`, `%2f`), which a proxy that decodes the path
+could turn into one. `/`, `/prod`, `...` and `a..b` still work. `shovel_status` is
 `/api/shovels` (the `rabbitmq_shovel_management` plugin); `shovels` is
 `/api/parameters/shovel` (the dynamic-shovel runtime parameters);
 `federation_links` is `/api/federation-links`
