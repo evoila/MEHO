@@ -253,6 +253,8 @@ _MARKED_TYPES = {
     "VaultRedirectError",
     # wsfc.witness.set: a fixed sentence with a reason code; no cluster text.
     "WitnessChangeRefusedError",
+    # URL path check: a fixed sentence with a reason code; never the refused value.
+    "UnsafePathSegmentError",
 }
 
 
