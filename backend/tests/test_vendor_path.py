@@ -8,11 +8,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from meho_connector_kit import VendorPathError as KitVendorPathError
+from meho_connector_kit import vendor_path as kit_vendor_path
 
 from meho_backplane.connectors._shared.vendor_path import VendorPathError, vendor_path
 from meho_backplane.own_message import ConnectorOwnMessage
-from meho_connector_kit import VendorPathError as KitVendorPathError
-from meho_connector_kit import vendor_path as kit_vendor_path
 
 
 def test_values_are_encoded_as_one_segment_each() -> None:
