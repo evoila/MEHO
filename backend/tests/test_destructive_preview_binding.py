@@ -322,12 +322,13 @@ async def test_preview_emits_stable_param_sensitive_hash(embedding: list[float])
     identical args and differs when the resolved request differs."""
     _register_recording_connector()
     await _insert_destructive_descriptor(embedding=embedding)
+    target = _FakeTarget()
 
     env1 = await preview_dispatch(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id=_OP_ID,
-        target=_FakeTarget(),
+        target=target,
         params={"vm": "vm-42"},
     )
     assert env1["status"] == "ok"
@@ -338,7 +339,7 @@ async def test_preview_emits_stable_param_sensitive_hash(embedding: list[float])
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id=_OP_ID,
-        target=_FakeTarget(),
+        target=target,
         params={"vm": "vm-42"},
     )
     assert env2["preview_hash"] == env1["preview_hash"]  # stable across identical args
@@ -347,7 +348,7 @@ async def test_preview_emits_stable_param_sensitive_hash(embedding: list[float])
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id=_OP_ID,
-        target=_FakeTarget(),
+        target=target,
         params={"vm": "vm-99"},
     )
     assert env3["preview_hash"] != env1["preview_hash"]  # a different delete → different hash
@@ -573,19 +574,20 @@ async def test_dispatch_refuses_park_without_blast_radius(embedding: list[float]
     """
     connector = _register_recording_connector()
     await _insert_destructive_descriptor(embedding=embedding)
+    target = _FakeTarget()
 
     env = await preview_dispatch(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id=_OP_ID,
-        target=_FakeTarget(),
+        target=target,
         params=_PARAMS,
     )
     result = await dispatch(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id=_OP_ID,
-        target=_FakeTarget(),
+        target=target,
         params=_PARAMS,
         preview_hash=env["preview_hash"],
     )
@@ -623,6 +625,7 @@ async def test_refused_destructive_park_writes_one_denied_audit_row(
     if case != "no_blast_radius":
         register_preview_builder(_OP_ID, _blast_radius_builder)
     await _insert_destructive_descriptor(embedding=embedding)
+    target = _FakeTarget()
     preview_hash: str | None = None
     if case == "wrong_hash":
         preview_hash = "deadbeef" * 8
@@ -631,7 +634,7 @@ async def test_refused_destructive_park_writes_one_denied_audit_row(
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_OP_ID,
-            target=_FakeTarget(),
+            target=target,
             params=_PARAMS,
         )
         preview_hash = env["preview_hash"]
@@ -640,7 +643,7 @@ async def test_refused_destructive_park_writes_one_denied_audit_row(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id=_OP_ID,
-        target=_FakeTarget(),
+        target=target,
         params=_PARAMS,
         preview_hash=preview_hash,
     )

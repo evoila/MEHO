@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import uuid
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import AsyncMock
@@ -48,6 +49,8 @@ from tests.test_operations_request_preview import (
     _make_operator,
     _RecordingHttpConnector,
 )
+
+_DEMO_TARGET_ID = uuid.UUID("00000000-0000-0000-0000-00000000de30")
 
 
 @pytest.fixture(autouse=True)
@@ -158,11 +161,13 @@ async def _register_deploy_op(
 async def _preview(
     params: dict[str, Any], *, op_id: str = "demo.appliance.deploy"
 ) -> dict[str, Any]:
+    target = _FakeTarget(product="demo", version="1.x", name="demo-prod")
+    target.id = _DEMO_TARGET_ID  # the hash binds the target, so every preview names the same one
     envelope: dict[str, Any] = await preview_dispatch(
         operator=_make_operator(),
         connector_id="demo-1.x",
         op_id=op_id,
-        target=_FakeTarget(product="demo", version="1.x", name="demo-prod"),
+        target=target,
         params=params,
     )
     return envelope
@@ -284,7 +289,7 @@ async def test_preview_hides_a_map_param_the_schema_does_not_describe(
 
 
 def test_ingested_preview_hash_stays_without_a_digest() -> None:
-    """An envelope with no digest hashes the six resolved-request keys only."""
+    """An envelope with no digest hashes the six resolved-request keys, the target and headers."""
     envelope = {
         "status": "ok",
         "connector_id": "gh-rest-3",
@@ -299,8 +304,12 @@ def test_ingested_preview_hash_stays_without_a_digest() -> None:
         key: envelope.get(key)
         for key in ("connector_id", "op_id", "method", "resolved_path", "query", "redacted_body")
     }
+    projection.update(tenant_id=None, target_digest=None, headers_digest=None)
     canonical = json.dumps(projection, sort_keys=True, default=str, separators=(",", ":"))
-    assert compute_preview_hash(envelope) == hashlib.sha256(canonical.encode()).hexdigest()
-    assert compute_preview_hash({**envelope, PARAMS_DIGEST_KEY: "ab" * 32}) != compute_preview_hash(
-        envelope
+    assert (
+        compute_preview_hash(envelope, tenant_id=None, target=None)
+        == hashlib.sha256(canonical.encode()).hexdigest()
     )
+    assert compute_preview_hash(
+        {**envelope, PARAMS_DIGEST_KEY: "ab" * 32}, tenant_id=None, target=None
+    ) != compute_preview_hash(envelope, tenant_id=None, target=None)

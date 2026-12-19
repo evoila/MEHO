@@ -395,6 +395,7 @@ def test_the_request_preview_shows_no_secret_value_from_the_body_or_the_query(
         path="/notes/fetch",
         query={"guest_password": in_query, "page": "1"},
         body={"guest_password": in_body, "path": "/notes"},
+        headers=None,
     )
 
     envelope = _ok_ingested_envelope(
@@ -402,6 +403,7 @@ def test_the_request_preview_shows_no_secret_value_from_the_body_or_the_query(
         connector_id="standin-1.x",
         op_id=STANDIN_OPS[op_class],
         descriptor=SimpleNamespace(source_kind="openapi", op_id=STANDIN_OPS[op_class]),  # type: ignore[arg-type]
+        target=None,
         request=request,
     )
 

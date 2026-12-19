@@ -108,7 +108,7 @@ from meho_backplane.db.models import AuditLog
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import get_or_create_connector_instance
-from meho_backplane.operations._request_preview import compute_preview_hash, preview_dispatch
+from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.approval_queue import approve_request
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
@@ -584,7 +584,7 @@ async def _delete_robot_via_approve_resume(
         params=params,
     )
     assert authoritative["status"] == "ok", authoritative
-    preview_hash = compute_preview_hash(authoritative)
+    preview_hash = authoritative["preview_hash"]
 
     parked = await dispatch(
         operator=requester,

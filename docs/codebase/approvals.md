@@ -5677,6 +5677,18 @@ parks exactly as before.
 *resolved request* projection (`connector_id` / `op_id` / `method` /
 `resolved_path` / `query` / `redacted_body`) — the literal would-be
 request, the same canonicalisation discipline as `compute_params_hash`.
+The hash also names the caller's tenant, the target and the request
+headers, none of which goes into the answer: a keyed digest of the
+target's `id` and `tenant_id` plus every connection setting in
+`TARGET_HASH_FIELDS` (`product`, `host`, `port`, per-call `fqdn`,
+`secret_ref`, `secret_field_map`, `auth_model`, `vpn_required`, the TLS
+settings and `extras`), and a keyed digest of the header params. Both are
+keyed because `extras` or a header may carry a secret: a plain hash would
+let anyone who sees `preview_hash` test a guess. So a preview made in another tenant, on another target, or with
+other header values does not match the call (`preview_hash_mismatch`). A
+call without a target still names the caller's tenant; no headers binds
+an empty value. A request that waited for approval across this change
+refuses to run (`preview_changed_since_approval`) and must be made again.
 An agent/operator previews the destructive op, then presents that hash on
 the subsequent `call_operation` (top-level `preview_hash` arg on
 `CallOperationBody` / the MCP tool schema, a MEHO dispatch control like

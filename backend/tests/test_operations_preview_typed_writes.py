@@ -17,6 +17,7 @@ they were.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import AsyncMock
@@ -50,6 +51,7 @@ from tests.test_operations_request_preview import (
 )
 
 _SECRET = "Pa55w0rd-made-up-value"
+_DEMO_TARGET_ID = uuid.UUID("00000000-0000-0000-0000-00000000de31")
 
 
 @pytest.fixture(autouse=True)
@@ -109,11 +111,13 @@ async def _register(
 
 
 async def _preview(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
+    target = _FakeTarget(product="demo", version="1.x", name="demo-prod")
+    target.id = _DEMO_TARGET_ID  # the hash binds the target, so every preview names the same one
     return await preview_dispatch(
         operator=_make_operator(),
         connector_id="demo-1.x",
         op_id=op_id,
-        target=_FakeTarget(product="demo", version="1.x", name="demo-prod"),
+        target=target,
         params=params,
     )
 

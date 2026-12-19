@@ -82,7 +82,7 @@ _PREVIEW: dict[str, Any] = {
     "query": None,
     "redacted_body": _PARAMS,
 }
-_PREVIEW_HASH = preview_module.compute_preview_hash(_PREVIEW)
+_PREVIEW_HASH = preview_module.compute_preview_hash(_PREVIEW, tenant_id=_TENANT_ID, target=None)
 _PREVIEW["preview_hash"] = _PREVIEW_HASH
 
 #: The card of a user found by name: the approver saw this id.
