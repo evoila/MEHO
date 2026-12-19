@@ -9,7 +9,9 @@
 #   1. trivy (file-system mode) reads backend/uv.lock, cli/go.mod and the two
 #      package-lock.json files of the clients, with the exception file
 #      .trivyignore, and writes a JSON report;
-#   2. scripts/ci/security_weekly_issue.py opens one issue, or adds one
+#   2. scripts/ci/vex_filter.py drops the findings that .vex.json marks as
+#      not affecting MEHO;
+#   3. scripts/ci/security_weekly_issue.py opens one issue, or adds one
 #      comment with only the new findings to the open issue.
 #
 # The issue is NOT in this public repository. A finding must not be public
@@ -64,6 +66,11 @@ jobs:
           trivyignores: .trivyignore
           exit-code: "0"
 
+      - name: Drop the findings .vex.json marks as not affecting MEHO
+        run: >
+          python3 scripts/ci/vex_filter.py --report trivy-weekly.json
+          --vex .vex.json --out trivy-weekly-kept.json
+
       - name: Open or update the findings issue
         env:
           GH_TOKEN: ${{ secrets.SECURITY_FINDINGS_TOKEN }}
@@ -74,4 +81,4 @@ jobs:
             exit 1
           fi
           python3 scripts/ci/security_weekly_issue.py \
-            --report trivy-weekly.json --repo "${FINDINGS_REPO}"
+            --report trivy-weekly-kept.json --repo "${FINDINGS_REPO}"
