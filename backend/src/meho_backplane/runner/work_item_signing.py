@@ -10,13 +10,14 @@ canonical serialisation of a ``remote-write`` work item, created **once at
 authorization time** by the central mint and verified **offline at the edge**
 by the DB-free runner.
 
-This is the deliberate, write-tier-only reversal of #2500 ("the token is a
-bare DB-row PK, not a JWT"). For a ``safe`` read an edge-verifiable signature
-bought nothing over the central consume latch; for a **write** the signature
-is the offline integrity + freshness + target-scope check against transit
-tampering (threat T2) and the non-repudiation anchor the store-and-forward
-effect audit references. The DB consume latch is **retained unchanged** for
-at-most-once acceptance — the signature does not replace central state.
+This reverses #2500 ("the token is a bare DB-row PK, not a JWT") for
+gateway commands: the signature is the offline integrity + freshness +
+target-scope check against transit tampering (threat T2) and the
+non-repudiation anchor the store-and-forward effect audit references. A
+``safe`` command is signed too, because the DB-free runner cannot tell a read
+from a write by itself and so must not trust the item's own ``safety_level``.
+The DB consume latch is **retained unchanged** for at-most-once acceptance —
+the signature does not replace central state.
 
 Key custody (asymmetric on purpose): the **signing (private) key is custodied
 centrally** and used only by the central mint
@@ -34,14 +35,17 @@ does **not** pull the DB stack), so verifying a signature on the DB-free
 runner never imports the central Postgres layer.
 
 The signed payload (:class:`SignedWorkItem`) binds everything that decides
-what the runner runs and where: ``op_id`` + ``params_hash``, the
-``handler_ref`` the runner imports, the ``target_scope`` (target id) and a
-digest of the target's connection fields (:func:`target_connection_digest`),
-the ``command_id`` and the ``runner_id`` the command was minted for, and the
-``expires_at`` freshness bound. So a changed op, params, handler, host, port,
-credential reference or TLS setting breaks the signature; an item sent to
-another runner, or under another command id, breaks it too. A validly-signed
-but stale item is caught by the separate freshness check at the edge (see
+what the runner runs, where and as whom: ``op_id`` + ``params_hash``, the
+``safety_level``, the ``handler_ref`` the runner imports, the
+``target_scope`` (target id) and a digest of the target's connection fields
+(:func:`target_connection_digest`), the principal the handler runs as
+(tenant, subject, role, kind), the ``command_id`` and the ``runner_id`` the
+command was minted for, and the ``expires_at`` freshness bound. So a changed
+op, params, risk level, handler, host, port, credential reference, TLS
+setting or principal breaks the signature; an item sent to another runner,
+or under another command id, breaks it too. The centre signs every gateway
+command, a ``safe`` one too, so a write cannot pass as an unsigned read. A
+validly-signed but stale item is caught by the separate freshness check at the edge (see
 :func:`~meho_backplane.runner.executor._screen_item`), and the runner's
 record-before-run store (keyed on the signed ``command_id``) refuses to run
 the same command twice.
@@ -83,8 +87,9 @@ TARGETLESS_SCOPE = ""
 #: The signed-payload schema marker — a future incompatible change to the
 #: signed fields is a visible bump, never a silent reinterpretation. Version 2
 #: added ``handler_ref``, ``command_id``, ``runner_id`` and
-#: ``target_connection``; a version-1 signature no longer verifies.
-_PAYLOAD_VERSION = 2
+#: ``target_connection``; version 3 added ``safety_level`` and the principal.
+#: An older signature no longer verifies.
+_PAYLOAD_VERSION = 3
 
 #: The target descriptor fields that decide where and how the runner connects:
 #: the target identity, the address, the credential reference and the TLS
@@ -117,9 +122,14 @@ class SignedWorkItem:
 
     op_id: str
     params_hash: str
+    safety_level: str
     handler_ref: str
     target_scope: str
     target_connection: str
+    principal_tenant_id: str
+    principal_sub: str
+    principal_role: str
+    principal_kind: str
     command_id: str
     runner_id: str
     expires_at: datetime

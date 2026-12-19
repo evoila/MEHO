@@ -25,11 +25,11 @@ import respx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from structlog.testing import capture_logs
 
-from meho_backplane.auth.operator import TenantRole
+from meho_backplane.auth.operator import PrincipalKind, TenantRole
 from meho_backplane.checks.auth_park import AUTH_FAILED_ERROR_CODE
 from meho_backplane.runner import executor
 from meho_backplane.runner.executor import (
-    _verify_remote_write_signature,
+    _verify_signature,
     execute_command_once,
     execute_work_item,
 )
@@ -205,26 +205,10 @@ def _signed_rw_item(
     params: dict[str, object] | None = None,
     command_id: str = _COMMAND_ID,
     runner_id: str = _RUNNER_ID,
+    principal: RunnerPrincipal | None = None,
 ) -> RunnerWorkItem:
     params = params if params is not None else {"tag": "prod"}
-    signature = sign_remote_write_item(
-        signing_key,
-        SignedWorkItem(
-            op_id=op_id,
-            params_hash=params_digest(params),
-            handler_ref=_RW_HANDLER_REF,
-            target_scope=(
-                str(target_descriptor.id) if target_descriptor is not None else TARGETLESS_SCOPE
-            ),
-            target_connection=target_connection_digest(
-                target_descriptor.model_dump(mode="json") if target_descriptor else None
-            ),
-            command_id=command_id,
-            runner_id=runner_id,
-            expires_at=expires_at,
-        ),
-    )
-    return RunnerWorkItem(
+    item = RunnerWorkItem(
         check_ref="chk-rw",
         op_id=op_id,
         product="vmware",
@@ -233,11 +217,44 @@ def _signed_rw_item(
         handler_ref=_RW_HANDLER_REF,
         params=params,
         safety_level="caution",
-        principal=_principal(),
+        principal=principal or _principal(),
         target_descriptor=target_descriptor,
-        signature=signature,
         expires_at=expires_at,
     )
+    return _sign_item(signing_key, item, command_id=command_id, runner_id=runner_id)
+
+
+def _sign_item(
+    signing_key: Ed25519PrivateKey,
+    item: RunnerWorkItem,
+    *,
+    command_id: str = _COMMAND_ID,
+    runner_id: str = _RUNNER_ID,
+) -> RunnerWorkItem:
+    """Sign *item* as the centre does for a gateway command, and attach the signature."""
+    assert item.expires_at is not None
+    descriptor = item.target_descriptor
+    signature = sign_remote_write_item(
+        signing_key,
+        SignedWorkItem(
+            op_id=item.op_id,
+            params_hash=params_digest(item.params),
+            safety_level=item.safety_level,
+            handler_ref=item.handler_ref,
+            target_scope=str(descriptor.id) if descriptor is not None else TARGETLESS_SCOPE,
+            target_connection=target_connection_digest(
+                descriptor.model_dump(mode="json") if descriptor else None
+            ),
+            principal_tenant_id=str(item.principal.tenant_id),
+            principal_sub=item.principal.sub,
+            principal_role=item.principal.tenant_role.value,
+            principal_kind=item.principal.principal_kind.value,
+            command_id=command_id,
+            runner_id=runner_id,
+            expires_at=item.expires_at,
+        ),
+    )
+    return item.model_copy(update={"signature": signature})
 
 
 def _verify(
@@ -247,7 +264,7 @@ def _verify(
     runner_id: str | None = _RUNNER_ID,
 ) -> str | None:
     """The edge signature check, as this runner under the command id it got."""
-    return _verify_remote_write_signature(item, command_id=command_id, runner_id=runner_id)
+    return _verify_signature(item, command_id=command_id, runner_id=runner_id)
 
 
 def _fresh() -> datetime:
@@ -266,7 +283,7 @@ def test_unsigned_remote_write_item_is_refused(monkeypatch: pytest.MonkeyPatch) 
     _provision_verify_key(monkeypatch)
     item = _tcp_check_item(host="127.0.0.1", port=9, safety_level="caution", check_ref="chk-rw")
     refusal = _verify(item)
-    assert refusal is not None and "unsigned" in refusal and "remote-write" in refusal
+    assert refusal is not None and "unsigned" in refusal and "gateway command" in refusal
 
 
 def test_missing_freshness_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -314,7 +331,7 @@ def test_refused_when_no_verify_key_provisioned(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("SATELLITE_WRITE_VERIFY_KEY", "")
     get_settings.cache_clear()
     refusal = _verify(item)
-    assert refusal is not None and "remote-write" in refusal
+    assert refusal is not None and "verification key is not provisioned" in refusal
 
 
 async def test_tampered_signed_item_is_refused_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -328,7 +345,7 @@ async def test_tampered_signed_item_is_refused_end_to_end(monkeypatch: pytest.Mo
 
     assert result.status == "refused"
     assert result.result is None
-    assert "remote-write" in (result.error or "")
+    assert "signature verification failed" in (result.error or "")
 
 
 def test_changed_handler_ref_breaks_the_signature(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -417,7 +434,7 @@ def test_signed_item_without_command_or_runner_id_is_refused(
     signing_key = _provision_verify_key(monkeypatch)
     item = _signed_rw_item(signing_key, expires_at=_fresh())
     refusal = _verify(item, command_id=command_id, runner_id=runner_id)
-    assert refusal is not None and "command id" in refusal and "remote-write" in refusal
+    assert refusal is not None and "command id" in refusal and "gateway command" in refusal
 
 
 async def test_signed_item_through_execute_work_item_without_ids_is_refused(
@@ -702,6 +719,7 @@ async def test_runner_result_and_log_name_host_names_of_a_refused_redirect(
     proxmox = ProxmoxConnector(credentials_loader=_proxmox_token_loader)
     monkeypatch.setitem(_handler_resolve._CONNECTOR_INSTANCE_CACHE, ProxmoxConnector, proxmox)
     path_mark, query_mark = ("zq" + secrets.token_hex(12) for _ in range(2))
+    principal = _principal()
     item = RunnerWorkItem(
         check_ref="chk-redirect",
         op_id=f"{product}.get",
@@ -711,10 +729,10 @@ async def test_runner_result_and_log_name_host_names_of_a_refused_redirect(
         handler_ref=handler_ref,
         params=params,
         safety_level="safe",
-        principal=_principal(),
+        principal=principal,
         target_descriptor=ResolvedTargetDescriptor(
             id=uuid.uuid4(),
-            tenant_id=uuid.uuid4(),
+            tenant_id=principal.tenant_id,
             name=f"{product}-runner",
             product=product,
             host=host,
@@ -749,3 +767,144 @@ async def test_runner_result_and_log_name_host_names_of_a_refused_redirect(
     for place, logged in places.items():
         for mark in (path_mark, query_mark):
             assert mark not in logged, f"a mark of the address is in the {place}"
+
+
+# ---------------------------------------------------------------------------
+# Every gateway command is signed: no downgrade to an unsigned "safe" item
+# ---------------------------------------------------------------------------
+
+
+def _recording_handler(calls: list[object]) -> object:
+    """A handler that records each call and returns an empty answer."""
+
+    async def handler(_operator: object, _target: object, params: object) -> dict[str, object]:
+        calls.append(params)
+        return {}
+
+    return handler
+
+
+async def test_signed_safe_command_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A safe gateway command signed by the centre runs on the command path.
+    signing_key = _provision_verify_key(monkeypatch)
+    monkeypatch.setenv(_ALLOWLIST_ENV, "127.0.0.1")
+    server = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    item = _sign_item(
+        signing_key, _tcp_check_item(host="127.0.0.1", port=port, expires_at=_fresh())
+    )
+    try:
+        result = await execute_work_item(item, command_id=_COMMAND_ID, runner_id=_RUNNER_ID)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert result.status == "ok"
+    assert result.result is not None and result.result["connected"] is True
+
+
+async def test_write_relabelled_safe_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A signed caution item whose safety_level is changed to "safe" fails the
+    # signature, so it never skips the write checks; the handler never runs.
+    signing_key = _provision_verify_key(monkeypatch)
+    item = _signed_rw_item(signing_key, expires_at=_fresh())
+    item = item.model_copy(update={"safety_level": "safe"})
+    calls: list[object] = []
+    _use_handler(monkeypatch, _recording_handler(calls))
+
+    result = await execute_work_item(item, command_id=_COMMAND_ID, runner_id=_RUNNER_ID)
+
+    assert result.status == "refused"
+    assert "signature verification failed" in (result.error or "")
+    assert calls == []
+
+
+@pytest.mark.parametrize("signature", [None, ""])
+async def test_unsigned_safe_command_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, signature: str | None
+) -> None:
+    # The same write with the signature removed and the label set to "safe",
+    # with another handler: a gateway command runs only signed, at every tier.
+    signing_key = _provision_verify_key(monkeypatch)
+    item = _signed_rw_item(signing_key, expires_at=_fresh())
+    item = item.model_copy(
+        update={
+            "safety_level": "safe",
+            "signature": signature,
+            "handler_ref": "meho_backplane.connectors.vmware.ops.vm_destroy",
+        }
+    )
+    calls: list[object] = []
+    _use_handler(monkeypatch, _recording_handler(calls))
+    store = ExecutedCommandStore(tmp_path / "executed")
+
+    result = await execute_command_once(_COMMAND_ID, item, store, runner_id=_RUNNER_ID)
+
+    assert result.status == "refused"
+    assert "unsigned" in (result.error or "")
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"tenant_id": uuid.UUID("66666666-6666-6666-6666-666666666666")},
+        {"sub": "someone-else"},
+        {"sub": ""},
+        {"tenant_role": TenantRole.TENANT_ADMIN},
+        {"principal_kind": PrincipalKind.USER},
+    ],
+)
+def test_changed_principal_breaks_the_signature(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, object]
+) -> None:
+    # The handler runs as the signed principal: a changed tenant, subject,
+    # role or kind is refused.
+    signing_key = _provision_verify_key(monkeypatch)
+    item = _signed_rw_item(signing_key, expires_at=_fresh())
+    assert _verify(item) is None
+    item = item.model_copy(update={"principal": item.principal.model_copy(update=change)})
+    refusal = _verify(item)
+    assert refusal is not None and "signature verification failed" in refusal
+
+
+async def test_principal_of_a_second_tenant_is_refused_on_the_command_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Even a validly signed item is refused when its principal is in another
+    # tenant than its target.
+    signing_key = _provision_verify_key(monkeypatch)
+    tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
+    principal_b = _principal().model_copy(update={"tenant_id": tenant_b})
+    item = _signed_rw_item(
+        signing_key,
+        expires_at=_fresh(),
+        target_descriptor=_target_descriptor(uuid.uuid4(), tenant_a),
+        principal=principal_b,
+    )
+    assert _verify(item) is None
+
+    result = await execute_work_item(item, command_id=_COMMAND_ID, runner_id=_RUNNER_ID)
+
+    assert result.status == "refused"
+    assert "principal's tenant is not the target's tenant" in (result.error or "")
+
+
+async def test_principal_of_a_second_tenant_is_refused_on_the_plain_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The same check holds for a safe item without a command id.
+    monkeypatch.setenv(_ALLOWLIST_ENV, "127.0.0.1")
+    item = _tcp_check_item(
+        host="127.0.0.1",
+        port=9,
+        target_descriptor=_target_descriptor(uuid.uuid4(), uuid.uuid4()),
+    )
+    calls: list[object] = []
+    _use_handler(monkeypatch, _recording_handler(calls))
+
+    result = await execute_work_item(item)
+
+    assert result.status == "refused"
+    assert "principal's tenant is not the target's tenant" in (result.error or "")
+    assert calls == []

@@ -185,7 +185,7 @@ value, so it needs no migration:
 
 | `safety_level` | Satellite tier | Mint outcome |
 |---|---|---|
-| `safe` | `SAFE` | mints on `AUTO_EXECUTE` — the read path, **unchanged** |
+| `safe` | `SAFE` | mints on `AUTO_EXECUTE` — the read path; the command is signed like every command, so no signing key → `SIGNING_UNAVAILABLE` |
 | `caution` | `REMOTE_WRITE` | mints **only** through the composed write-path gate: a committed approval, the central signing key and a matching allowlist entry must all be in place, or the mint is refused |
 | `dangerous`, `destructive` (or unknown) | `EXCLUDED` | **never** minted to a satellite |
 
@@ -225,8 +225,10 @@ through):
   needs the `tenant_admin` role; a non-`safe` item gets 422
   `assignment_op_not_safe` and nothing is stored.
 - **Edge executor** — `_screen_item` (`runner/executor.py`): re-screens the
-  delivered item independently, refusing `EXCLUDED` outright, verifying a
-  `REMOTE_WRITE` item's signature (mechanism 1, below) and re-checking it
+  delivered item independently, refusing `EXCLUDED` outright and any item
+  whose principal is in another tenant than its target, verifying the
+  signature of every gateway command (mechanism 1, below), and re-checking a
+  `REMOTE_WRITE` item
   through the per-runner allowlist gate against the runner's **own**
   provisioning config (mechanism 2's "checked at mint *and* re-checked at the
   edge", below).
@@ -266,19 +268,24 @@ work item, plus approval-bound minting.
   transaction. No command row is written and the approval stays unused.
   The refusals of other operations (unknown operation, an operation not
   allowed for a runner, a read refused by policy) write a log line only.
-- **Signed capability.** On a bound mint the centre signs the canonical
-  payload (`SignedWorkItem`, version 2: `op_id` + `params_hash` +
-  `handler_ref` + `target_scope` + `target_connection` + `command_id` +
+- **Signed capability.** On every mint the centre signs the canonical
+  payload (`SignedWorkItem`, version 3: `op_id` + `params_hash` +
+  `safety_level` + `handler_ref` + `target_scope` + `target_connection` +
+  the principal's tenant, subject, role and kind + `command_id` +
   `runner_id` + `expires_at`) with its Ed25519 **signing (private) key** and stamps the base64 signature on the
-  `gateway_command` row (`signature` column, migration `0092`). This is the
-  deliberate, **write-tier-only** reversal of #2500: for a `safe` read an
-  edge-verifiable signature bought nothing, but for a write it is the offline
-  integrity + freshness + target-scope check against transit tampering (T2)
-  and the non-repudiation anchor the effect audit references. Asymmetric on
+  `gateway_command` row (`signature` column, migration `0092`). This
+  reverses #2500 for gateway commands: it is the offline integrity +
+  freshness + target-scope check against transit tampering (T2) and the
+  non-repudiation anchor the effect audit references. A `safe` command is
+  signed too. The runner cannot tell a read from a write by itself (it has
+  no database, and generic operations are known only there), so it never
+  trusts the item's own `safety_level`: a write relabelled `safe` fails the
+  signature, and an unsigned command is refused. Asymmetric on
   purpose (`runner/work_item_signing.py`, stdlib + `cryptography` only, no DB
   import): the runner holds only the **verification (public) key**, provisioned
   at enrollment, so a compromised runner cannot forge a capability. No signing
-  key → `MintRefusalCode.REMOTE_WRITE_SIGNING_UNAVAILABLE` (fail-closed). The
+  key → `MintRefusalCode.REMOTE_WRITE_SIGNING_UNAVAILABLE` for a write and
+  `MintRefusalCode.SIGNING_UNAVAILABLE` for a `safe` command (fail-closed). The
   DB consume latch (`consume_command`) is **retained unchanged** for
   at-most-once acceptance — the signature does not replace central state.
   The signed `params_hash` is the work-item digest `params_digest`, a plain
@@ -286,7 +293,8 @@ work item, plus approval-bound minting.
   key. The approval lookup, the mint audit row and the effect audit rows use
   the keyed hashes instead (see the params hash section in
   `docs/codebase/approvals.md`).
-- **Edge verification.** `_verify_remote_write_signature` (`runner/executor.py`)
+- **Edge verification.** `_verify_signature` (`runner/executor.py`) runs for
+  every item delivered with a command id, at every tier. It
   reconstructs the canonical payload from the delivered item, verifies the
   signature with the provisioned public key (integrity + target-scope), then
   refuses a stale item on the separate `expires_at` freshness check. An
@@ -298,10 +306,15 @@ work item, plus approval-bound minting.
   id, tenant, host, port, fqdn, `secret_ref`, `auth_model`, the TLS settings,
   `secret_field_map` and `extras`. Both ends read the descriptor through
   `ResolvedTargetDescriptor` first, so defaults and types agree. The mint
-  refuses (`REMOTE_WRITE_SIGNING_UNAVAILABLE`) before the approval is used
+  refuses (`REMOTE_WRITE_SIGNING_UNAVAILABLE`, or `SIGNING_UNAVAILABLE` for a
+  `safe` command) before the approval is used
   when the runner cannot read the descriptor, when its `id` is not the
   approved target, when its `tenant_id` is not the asker's tenant, or when
   only one of target and descriptor is given.
+  The principal is the login that minted the command (for a write, the asker
+  the approval names); the handler runs as it, so a changed tenant, subject,
+  role or kind fails the signature. Every item whose principal is in another
+  tenant than its target is refused, on both paths.
   `command_id` is the new `gateway_command` row id and `runner_id` the runner
   name the command is minted for. At the edge both come from outside the item:
   `execute_command_once(command_id, item, store, runner_id=...)` passes the id
@@ -309,9 +322,13 @@ work item, plus approval-bound minting.
   without them (for example through the plain `execute_work_item(item)` path)
   is refused. Replay: the same command id a second time is answered from the
   record-before-run store and runs nothing; the same item under a new command
-  id, or on another runner, fails the signature. The long-poll envelope
-  (`GatewayCommandEnvelope`) does not carry `handler_ref` yet, because no
-  runner loop reads `/next` yet; the loop that does must ship it.
+  id, or on another runner, fails the signature. Without a command id only a
+  `safe` item runs: that is the recurring assignment, which the materialiser
+  builds from `safe` operations only and the runner fetches over its own
+  logged-in connection; it is not signed. The long-poll envelope
+  (`GatewayCommandEnvelope`) does not carry `handler_ref`, the principal's
+  role and kind, or the signature yet, because no runner loop reads `/next`
+  yet; the loop that does must ship them.
 
 ### Mechanism 2 — per-runner capability allowlist (#3190)
 

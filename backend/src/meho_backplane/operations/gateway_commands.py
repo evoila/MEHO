@@ -190,7 +190,8 @@ class MintRefusalCode(StrEnum):
     per-runner capability allowlist, ANDed with the approval binding so the tier
     is satisfiable only when both pass; ``REMOTE_WRITE_SIGNING_UNAVAILABLE``
     refuses a remote-write mint that cannot be signed because the central
-    signing key is not provisioned (#3189); ``RUNNER_REVOKED`` is the
+    signing key is not provisioned (#3189), and ``SIGNING_UNAVAILABLE`` refuses a
+    ``safe`` mint for the same reason (every command is signed); ``RUNNER_REVOKED`` is the
     write-tier revocation refusal (#3192, the Stage-3 gate) — a revoked runner
     gets no new ``remote-write`` mint, checked before the composed gate so a
     revoked runner reads the specific refusal; ``ASKER_BLOCKED`` refuses a
@@ -207,6 +208,7 @@ class MintRefusalCode(StrEnum):
     REMOTE_WRITE_GATE_UNSATISFIED = "remote_write_gate_unsatisfied"
     REMOTE_WRITE_NOT_ALLOWLISTED = "remote_write_not_allowlisted"
     REMOTE_WRITE_SIGNING_UNAVAILABLE = "remote_write_signing_unavailable"
+    SIGNING_UNAVAILABLE = "signing_unavailable"
     RUNNER_REVOKED = "runner_revoked"
     ASKER_BLOCKED = "asker_blocked"
     ASKER_BLOCK_UNREADABLE = "asker_block_unreadable"
@@ -215,8 +217,8 @@ class MintRefusalCode(StrEnum):
 
 
 @dataclass(frozen=True)
-class _WriteSigning:
-    """What the mint signs a remote-write capability with, besides the row fields.
+class _CommandSigning:
+    """What the mint signs a gateway command with, besides the row fields.
 
     ``handler_ref`` is the descriptor's handler (``""`` when it has none: the
     runner refuses such an item anyway) and ``target_connection`` is the
@@ -687,7 +689,23 @@ async def mint_gateway_command(
             gate_reason or f"policy gate returned {verdict.value!r}, not auto-execute",
         )
 
-    # --- Mint the SAFE-tier capability (unsigned; #2500 authorization) ----
+    # --- Mint the SAFE-tier capability, signed like every command --------
+    signing, signing_refusal = _command_signing(
+        target=target,
+        target_descriptor=target_descriptor,
+        tenant_id=operator.tenant_id,
+        handler_ref=descriptor.handler_ref or "",
+    )
+    if signing is None:
+        structlog.get_logger(__name__).info(
+            "gateway_command_mint_refused",
+            reason=MintRefusalCode.SIGNING_UNAVAILABLE.value,
+            op_id=op_id,
+            operator_sub=operator.sub,
+        )
+        return _refused(
+            MintRefusalCode.SIGNING_UNAVAILABLE, f"op {op_id!r} refused: {signing_refusal}"
+        )
     return await _finalize_mint(
         session,
         operator=operator,
@@ -700,6 +718,7 @@ async def mint_gateway_command(
         expires_at=expires_at,
         started=started,
         safety_level=descriptor.safety_level,
+        signing=signing,
     )
 
 
@@ -772,7 +791,7 @@ async def _screen_remote_write(
     approval_request_id: uuid.UUID | None,
     target_descriptor: dict[str, Any] | None,
     handler_ref: str,
-) -> tuple[Any, _WriteSigning | None, MintResult | None]:
+) -> tuple[Any, _CommandSigning | None, MintResult | None]:
     """Run the four read-only remote-write checks; the first that fails refuses.
 
     Returns ``(approval, signing, refusal)``. No check uses up the approval:
@@ -786,7 +805,6 @@ async def _screen_remote_write(
     4. The runner allowlist has the op class and target, by the matcher the
        runner runs too: ``REMOTE_WRITE_NOT_ALLOWLISTED``.
     """
-    from meho_backplane.settings import get_settings
 
     refuse = functools.partial(
         _refuse_remote_write,
@@ -827,29 +845,19 @@ async def _screen_remote_write(
     if blocked_refusal is not None:
         return None, None, blocked_refusal
 
-    try:
-        signing_key = load_signing_key(get_settings().satellite_write_signing_key)
-    except SigningKeyUnavailableError as exc:
-        return (
-            None,
-            None,
-            await refuse(
-                MintRefusalCode.REMOTE_WRITE_SIGNING_UNAVAILABLE,
-                f"remote-write op {op_id!r} refused: {exc}",
-            ),
-        )
-    target_connection = _target_connection(
-        target_descriptor, target_id=target_id, tenant_id=operator.tenant_id
+    signing, signing_refusal = _command_signing(
+        target=target,
+        target_descriptor=target_descriptor,
+        tenant_id=operator.tenant_id,
+        handler_ref=handler_ref,
     )
-    if target_connection is None:
+    if signing is None:
         return (
             None,
             None,
             await refuse(
                 MintRefusalCode.REMOTE_WRITE_SIGNING_UNAVAILABLE,
-                f"remote-write op {op_id!r} refused: the target descriptor is not one "
-                "the runner can read, or it is not this target in this tenant, so its "
-                "connection fields cannot be signed",
+                f"remote-write op {op_id!r} refused: {signing_refusal}",
             ),
         )
 
@@ -873,7 +881,41 @@ async def _screen_remote_write(
             ),
         )
 
-    return approval, _WriteSigning(signing_key, handler_ref, target_connection), None
+    return approval, signing, None
+
+
+def _command_signing(
+    *,
+    target: Any,
+    target_descriptor: dict[str, Any] | None,
+    tenant_id: uuid.UUID | None,
+    handler_ref: str,
+) -> tuple[_CommandSigning | None, str]:
+    """Load what a gateway command is signed with, or say why it cannot be signed.
+
+    Every gateway command is signed, a ``safe`` one too: the runner runs a
+    command only with a valid signature, so it never trusts the item's own
+    ``safety_level``. Returns ``(signing, "")``, or ``(None, reason)`` when the
+    signing key is not set up or the target descriptor cannot be signed.
+    """
+    from meho_backplane.settings import get_settings
+
+    try:
+        signing_key = load_signing_key(get_settings().satellite_write_signing_key)
+    except SigningKeyUnavailableError as exc:
+        return None, str(exc)
+    raw_target_id = getattr(target, "id", None) if target is not None else None
+    target_connection = _target_connection(
+        target_descriptor,
+        target_id=raw_target_id if isinstance(raw_target_id, uuid.UUID) else None,
+        tenant_id=tenant_id,
+    )
+    if target_connection is None:
+        return None, (
+            "the target descriptor is not one the runner can read, or it is not "
+            "this target in this tenant, so its connection fields cannot be signed"
+        )
+    return _CommandSigning(signing_key, handler_ref, target_connection), ""
 
 
 def _target_connection(
@@ -1031,7 +1073,7 @@ async def _finalize_mint(
     expires_at: datetime | None,
     started: float,
     safety_level: str,
-    signing: _WriteSigning | None = None,
+    signing: _CommandSigning | None = None,
     approval_request_id: uuid.UUID | None = None,
     asker_sub: str | None = None,
 ) -> MintResult:
@@ -1040,13 +1082,13 @@ async def _finalize_mint(
     Shared tail of both mint paths (safe and remote-write). *safety_level* is
     stamped on the row (#3192) so the delivery-path revocation re-check can
     tier-scope without a second descriptor lookup. When *signing* is
-    supplied (the remote-write tier), the capability is signed over its
-    canonical payload — the new row's id, the runner it is bound to, the
-    handler, the target connection fields, and the row's *bounded*
-    ``expires_at``, so the signed freshness bound matches what the runner will
-    verify — and the signature is stamped on the command row (migration 0092). The mint
-    audit payload records ``approval_request_id`` / ``signed`` for the
-    remote-write lineage; the safe path leaves both unset (unchanged shape).
+    supplied (both mint paths pass it), the capability is signed over its
+    canonical payload — the new row's id, the runner it is bound to, the risk
+    level, the handler, the target connection fields, the minting principal,
+    and the row's *bounded* ``expires_at``, so the signed freshness bound
+    matches what the runner will verify — and the signature is stamped on the
+    command row (migration 0092). The mint audit payload records ``signed``,
+    and ``approval_request_id`` for the remote-write lineage.
 
     Two params hashes: the command row and the signature bind
     :func:`~meho_backplane.runner.work_item_signing.params_digest`, because
@@ -1077,9 +1119,14 @@ async def _finalize_mint(
             SignedWorkItem(
                 op_id=op_id,
                 params_hash=command_digest,
+                safety_level=safety_level,
                 handler_ref=signing.handler_ref,
                 target_scope=_target_scope(target),
                 target_connection=signing.target_connection,
+                principal_tenant_id=str(operator.tenant_id),
+                principal_sub=operator.sub,
+                principal_role=operator.tenant_role.value,
+                principal_kind=operator.principal_kind.value,
                 command_id=str(command.id),
                 runner_id=runner_id,
                 expires_at=command.expires_at,
