@@ -22,9 +22,10 @@ import (
 func checkKeycloakBaseURL(raw string, allowHTTPLoopback bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
-		return fmt.Errorf(
-			"--keycloak-base-url %q is not a full URL like https://keycloak.example.com",
-			raw)
+		// The text the operator gave is not echoed: it can carry a
+		// password or token in its user part or query.
+		return errors.New(
+			"--keycloak-base-url is not a full URL like https://keycloak.example.com")
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "https":

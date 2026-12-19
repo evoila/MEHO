@@ -57,6 +57,27 @@ func TestCheckKeycloakBaseURL(t *testing.T) {
 	}
 }
 
+// A URL that cannot be used is refused without echoing it, since the
+// user part or the query can hold a password or token.
+func TestCheckKeycloakBaseURL_BadURLErrorEchoesNoSecret(t *testing.T) {
+	for _, raw := range []string{
+		"https://admin:made-up-pw-91c2@%zz/?token=made-up-token-4d7e",
+		"https://admin:made-up-pw-91c2@/realms?token=made-up-token-4d7e",
+		"admin:made-up-pw-91c2@keycloak.example.com?token=made-up-token-4d7e",
+		"made-up-pw-91c2",
+	} {
+		err := checkKeycloakBaseURL(raw, true)
+		if err == nil || !strings.Contains(err.Error(), "not a full URL") {
+			t.Fatalf("%q: err = %v, want a not-a-full-URL error", raw, err)
+		}
+		for _, secret := range []string{"made-up-pw-91c2", "made-up-token-4d7e"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("%q: error text %q carries %q", raw, err, secret)
+			}
+		}
+	}
+}
+
 // A plain http:// URL to another host stops Bootstrap before anything is
 // sent, so the admin password never leaves the machine.
 func TestBootstrap_RefusesHTTPBeforeSending(t *testing.T) {
