@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from meho_backplane.ui.routes.approvals.in_order import build_in_order_router
 from meho_backplane.ui.routes.approvals.outcome_check import build_outcome_check_router
+from meho_backplane.ui.routes.approvals.passkey_touch import build_passkey_touch_router
 from meho_backplane.ui.routes.approvals.routes import build_approvals_router
 from meho_backplane.ui.routes.approvals.touch import build_touch_router
 
@@ -41,5 +42,6 @@ __all__ = [
     "build_approvals_router",
     "build_in_order_router",
     "build_outcome_check_router",
+    "build_passkey_touch_router",
     "build_touch_router",
 ]

@@ -343,6 +343,20 @@ def caller_line(row: ApprovalRequest, reader: Operator | None) -> str | None:
     return lines.get(kind) if isinstance(kind, str) else None
 
 
+def asked_by_name(row: ApprovalRequest) -> str:
+    """Who asked, as one short name for the touch card.
+
+    The person's name; ``agent:<name>`` for an agent; the login id only
+    when MEHO has no name for it.
+    """
+    name = row.principal_name
+    if row.principal_kind == "agent":
+        if not name:
+            return _service_agent_name(row)
+        return name if name.startswith("agent:") else f"agent:{name}"
+    return name or row.principal_sub
+
+
 def _service_agent_name(row: ApprovalRequest) -> str:
     """The agent of a ``service_agent`` request: ``agent:<name>`` when known.
 

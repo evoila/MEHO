@@ -5121,7 +5121,10 @@ Templates: `approvals/_touch.html` (the card),
    your passkey". Its button opens the touch card.
 2. The card shows the request (operation, connector, target, risk
    level, who asked), the 6-character match code and the button "Touch
-   to approve". The match code names this request; it is good for
+   to approve". "Who asked" is the person's name, `agent:<name>` for an
+   agent, and the login id only when MEHO has no name. For one step of a
+   composite operation, "Operation" is the composite operation and
+   "Step" the operation of this request. The match code names this request; it is good for
    `APPROVAL_PRESENCE_TOUCH_VALID_SECONDS`. The card says what approving
    does: "Approving runs the operation at once", or, for a request that
    waits for the one who asked (`waits_for_requester`), that the
@@ -5134,10 +5137,13 @@ Templates: `approvals/_touch.html` (the card),
    the approval id. The card after the approve (`_run_state.html`) says
    the same two ways.
 3. The button sends the browser to Keycloak. The person touches the
-   passkey and comes back to the result page.
+   passkey and comes back to the result page. A person with a MEHO
+   passkey touches it right on the card instead (see "Passkey touch right
+   on the approvals page" below).
 4. A person with no passkey reads one sentence on the card that says
-   where to add one (the account page of Keycloak), and uses "Approve
-   without a passkey". That button is the normal approve.
+   where to add one (the account page of Keycloak, and the MEHO account
+   page `/ui/account` for the touch right on the card), and uses
+   "Approve without a passkey". That button is the normal approve.
 
 **Routes.** The touch routes need the `operator` role
 (`require_ui_operator`), and so does the return from Keycloak. A
@@ -5305,6 +5311,69 @@ PostgreSQL that a failed start and an approve take turns.
 runs the migration forward and back on PostgreSQL with rows.
 `tests/integration/test_migration_0210_touch_limit_not_started_reasons_pg.py`
 does the same for the two reasons of the limit on started touches.
+
+## Passkey touch right on the approvals page
+
+A person who added a passkey on the MEHO account page (`/ui/account`)
+approves with it right on the touch card: the browser asks for Touch ID,
+Face ID, Windows Hello or a security key on the same page, and the
+approval window shows the outcome in place. There is no trip to
+Keycloak, and the person stays in the approvals list. It works with
+`observe` and with `required`.
+
+Code: `ui/routes/approvals/passkey_touch.py` (the two routes),
+`ui/static/src/app/approval-passkey-touch.js` (the button), and
+`auth/webauthn_service.py` (`begin_assertion`, `verify_assertion`).
+
+**What the card shows.**
+
+* The person has a MEHO passkey in this tenant: "Touch to approve" asks
+  the browser for it. The way through Keycloak shows only when the
+  browser cannot ask for a passkey ("Use the sign-in page"). The script
+  checks this when it loads too, so the card of a command-line link shows
+  that way at once.
+* The person has none: the card is as before, with the way through
+  Keycloak, and a link to `/ui/account` to add a MEHO passkey.
+* MEHO cannot tell (the database lookup of the person's passkeys failed):
+  the card comes back with status `503`, one sentence and the header
+  `Meho-Approval-Step-Refused`. It offers no way to approve: no touch
+  here, no sign-in page, no "Approve without a passkey". A failed lookup
+  never counts as "no passkey", so the card never switches to another
+  way without the person seeing it. This holds with `observe` and
+  `required`, and also for the card a refused touch sends back.
+
+**Routes.** Both need the `operator` role and the CSRF token, and refuse a
+login that is not a person (an agent, a service, the robot login of test
+mode) with `403`. They are not in the OpenAPI document.
+
+| Route | What it does |
+| --- | --- |
+| `POST /ui/approvals/{id}/passkey/begin` | Form field `challenge_id`: the touch challenge of the card. Answers the options for `navigator.credentials.get()` as JSON: user verification required, only the person's passkeys in this tenant. Counts as a touch start for the person, as on the way through Keycloak. `409` when the card's challenge is not this person's, names another request, was used or ended; `400` when the person has no passkey; `503` when `BACKPLANE_URL` cannot carry passkeys. |
+| `POST /ui/approvals/{id}/passkey/finish` | Form fields `challenge_id`, `credential` (the browser's answer as JSON) and `reason`. Checks the touch and approves. The answer is the outcome card, swapped into the approval window. |
+
+**What binds the touch to the card.** The passkey challenge carries a
+hash (`passkey_binding`, `sha256/meho-passkey-approve-v1`) of the touch
+challenge id, the request id, the tenant, the person, and the binding hash
+and card hash of the touch challenge. A touch for one card does not count
+for another request, person or tenant. The passkey challenge works once,
+also after a failed answer, and ends after five minutes. The approve then
+marks the touch challenge used in its own transaction (`use_touch`), which
+refuses it when the request changed after the card was shown.
+
+**Every failure approves nothing**, also with `observe`: no user
+verification, a bad signature, a counter that did not go up, a used or
+old challenge, a touch for another request, another person's or another
+tenant's passkey, a removed passkey, a changed request. The touch card
+comes back with one sentence and a new match code, with status `400`
+(MEHO did not accept the answer), `409` (the challenge or the request
+changed) or `503`, and the header `Meho-Passkey-Touch-Refused`, so the
+script swaps it in.
+
+**The audit row** of the approve names the touch: `touch_method`
+`webauthn` and `passkey_id`, MEHO's id of the passkey (never the
+credential id of the device). With `required` they are in the `presence`
+block of a `passkey_touch` approve, next to the `binding` block. With
+`observe` they are in `presence_observe`, with `result` `ok`.
 
 ## Passkey touch required (`APPROVAL_PRESENCE_TOUCH=required`, #6216)
 
