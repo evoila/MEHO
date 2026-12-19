@@ -153,7 +153,7 @@ class CredentialsReadError(Exception):
     caller that wants "the credential could not be read, whatever the store
     is" catches one class. That matters beyond tidiness: the dispatcher
     renders a handler exception as ``connector_error: <class name>``
-    (``operations/_errors.py``), so a Vault-named class surfacing on a
+    (``operations/_errors/``), so a Vault-named class surfacing on a
     ``credentialBackend=gsm`` deploy — which runs no Vault at all — sends the
     operator hunting a component that isn't installed (#2642). A backend
     raises **its own** subclass; only genuinely store-agnostic failures raise

@@ -1084,7 +1084,9 @@ def test_restage_hint_uses_the_default_store_when_settings_cannot_load(
     def _no_settings() -> None:
         raise KeyError("DATABASE_URL")
 
-    monkeypatch.setattr("meho_backplane.operations._errors.get_settings", _no_settings)
+    monkeypatch.setattr(
+        "meho_backplane.operations._errors.connector_auth.get_settings", _no_settings
+    )
 
     text = _auth_restage_remediation("vrli-lab", "tenants/tid/vrli-lab")
 

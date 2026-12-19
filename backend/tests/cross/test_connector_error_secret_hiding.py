@@ -22,7 +22,9 @@ A negative test turns the hiding off and shows that the check then fails.
 from __future__ import annotations
 
 import ast
+import importlib
 import json
+import pkgutil
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -461,7 +463,12 @@ async def test_second_tenant_gets_its_own_row_and_neither_secret() -> None:
 async def test_check_fails_when_the_hiding_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Negative test: with the cleaning turned off, the raw body leaks and the check fails."""
     monkeypatch.setattr(dispatcher, "redact_error_result", lambda result: result)
-    monkeypatch.setattr(_errors, "_sanitize_free_text", lambda text, cap=256: text)
+    # The builders live in submodules of operations/_errors/ and each one
+    # imports the cleaner by name, so turn it off in every one of them.
+    for info in pkgutil.iter_modules(_errors.__path__):
+        module = importlib.import_module(f"{_errors.__name__}.{info.name}")
+        if hasattr(module, "_sanitize_free_text"):
+            monkeypatch.setattr(module, "_sanitize_free_text", lambda text, cap=256: text)
     secret = _made_up_secret()
     result, row, logs = await _dispatch(_CASES["http 500 json secret field"](secret))
     with pytest.raises(AssertionError, match="holds the secret"):

@@ -98,7 +98,7 @@ awaiting_approval (load-bearing -- the silent-success trap)
 errors land inside it (``status="error"``), not as HTTP 4xx. A
 ``requires_approval`` op routed through the policy gate returns
 ``status="awaiting_approval"`` with ``extras["approval_request_id"]`` (the
-durable pending-row UUID, ``operations/_errors.py`` ``result_awaiting_approval``).
+durable pending-row UUID, ``operations/_errors/`` ``result_awaiting_approval``).
 Since G11.7-T1 (#1401) a human OPERATOR running a ``requires_approval`` op
 is routed to the approval queue (not hard-denied), so this status is the
 common case for the console's governed writes. The result fragment surfaces
