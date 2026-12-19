@@ -97,6 +97,7 @@ spec:
         # to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: update-strategy
+        {{- include "meho.imagePodLabels" . | nindent 8 }}
     spec:
       restartPolicy: Never
       serviceAccountName: {{ $name }}

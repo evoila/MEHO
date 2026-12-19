@@ -1,23 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Console grant writes and agent-principal register are for people.
+"""Console grant writes and agent-principal register and revoke are for people.
 
 A console session whose access token is a service login with the
-``tenant_admin`` role gets 403 ``human_principal_required`` on four
+``tenant_admin`` role gets 403 ``human_principal_required`` on these
 routes, and nothing is written:
 
 * ``POST /ui/agents/grants/create``
 * ``POST /ui/agents/grants/elevate``
 * ``POST /ui/grants/{kind}/{grant_id}/revoke``
 * ``POST /ui/agents/principals/register``
+* ``GET`` and ``POST /ui/agents/principals/{name}/revoke`` (the agent
+  principal stays active)
 
 An agent login is refused too (MEHO caps its role at ``operator``). A
-person with ``tenant_admin`` still uses all four routes; that is covered by
+person with ``tenant_admin`` still uses these routes; that is covered by
 ``test_create_success_redirects``, ``test_elevate_success_redirects``
 (``test_ui_agent_grants.py``), ``test_admin_revoke_roundtrip_changes_both_grant_kinds``
-(``test_ui_unified_grants.py``) and ``test_register_persists_and_redirects``
-(``test_ui_agent_principals.py``).
+(``test_ui_unified_grants.py``), ``test_register_persists_and_redirects``
+and the revoke tests of ``test_ui_agent_principals.py``.
 
 Standing grants for an op with a role floor (``targets.register``, the
 ``topology.*`` writes) in the console: a person with the ``operator``
@@ -74,7 +76,7 @@ def _machine_client(kind: str) -> Any:
     return _authenticated_client(session_id=session_id, jwks=jwks, with_csrf=True)
 
 
-async def _counts() -> tuple[int, int, int, int]:
+async def _counts() -> tuple[int, int, int, int, int]:
     async with get_sessionmaker()() as session:
 
         async def count(model: Any, *where: Any) -> int:
@@ -84,6 +86,7 @@ async def _counts() -> tuple[int, int, int, int]:
         return (
             await count(AgentPermission),
             await count(AgentPrincipal),
+            await count(AgentPrincipal, AgentPrincipal.revoked.is_(True)),
             await count(ServicePrincipalGrant),
             await count(ServicePrincipalGrant, ServicePrincipalGrant.revoked_at.is_not(None)),
         )
@@ -110,12 +113,34 @@ def _post(route: str, client: Any, csrf: str, ids: dict[str, str]) -> Any:
         return client.post(f"/ui/grants/agent/{ids['agent']}/revoke", headers=headers)
     if route == "revoke-service":
         return client.post(f"/ui/grants/service/{ids['service']}/revoke", headers=headers)
+    if route == "revoke-principal-modal":
+        return client.get(f"/ui/agents/principals/{ids['principal']}/revoke")
+    if route == "revoke-principal":
+        return client.post(
+            f"/ui/agents/principals/{ids['principal']}/revoke",
+            data={"confirm_name": ids["principal"]},
+            headers=headers,
+        )
     return client.post(
         "/ui/agents/principals/register", data={"name": "new-agent"}, headers=headers
     )
 
 
-_ROUTES = ("create", "elevate", "revoke-agent", "revoke-service", "register")
+_ROUTES = (
+    "create",
+    "elevate",
+    "revoke-agent",
+    "revoke-service",
+    "revoke-principal-modal",
+    "revoke-principal",
+    "register",
+)
+
+
+async def _principal_name(client_id: str) -> str:
+    async with get_sessionmaker()() as session:
+        query = select(AgentPrincipal.name).where(AgentPrincipal.keycloak_client_id == client_id)
+        return str((await session.execute(query)).scalar_one())
 
 
 @pytest.mark.parametrize("route", _ROUTES)
@@ -126,6 +151,7 @@ def test_a_machine_console_session_is_refused(kind: str, route: str) -> None:
     ids = {
         "agent": str(_seed_grant(tenant_id=_TENANT_A, principal_sub="agent-new")),
         "service": str(_seed_service(_TENANT_A)),
+        "principal": asyncio.run(_principal_name("agent-new")),
     }
     before = asyncio.run(_counts())
     client, mock, csrf = _machine_client(kind)

@@ -1248,6 +1248,78 @@ async def test_reject_request_tenant_isolation(session: AsyncSession) -> None:
     assert decision_rows == []
 
 
+def test_queue_errors_are_the_errors_module_errors() -> None:
+    """The queue gives back the very errors of its errors module.
+
+    The errors live in ``_approval_queue/errors.py``. A second copy of a class
+    would make ``except`` miss the error raised from the other module.
+    """
+    from meho_backplane.operations import approval_queue
+    from meho_backplane.operations._approval_queue import errors
+
+    moved = [name for name in vars(errors) if name[0].isupper() and name not in _ERRORS_IMPORTS]
+    assert "ApprovalError" in moved
+    assert "CANNOT_TELL" in moved
+    for name in moved:
+        assert getattr(approval_queue, name) is getattr(errors, name), name
+        value = getattr(errors, name)
+        if isinstance(value, type):
+            assert issubclass(value, errors.ApprovalError), name
+
+
+#: Names ``errors.py`` imports from other modules, not its own.
+_ERRORS_IMPORTS = frozenset(
+    {"AGENT_NEVER_APPROVES", "Final", "RIGHTS_CHANGE_REFUSAL", "RIGHTS_CHANGE_RULE"}
+)
+
+
+def test_moved_errors_keep_their_rule_and_text() -> None:
+    """The errors keep the rule ids and texts they had in the queue module."""
+    from meho_backplane.operations._approval_queue import errors
+    from meho_backplane.operations.grant_approval import RIGHTS_CHANGE_REFUSAL, RIGHTS_CHANGE_RULE
+    from meho_backplane.policy.fixed_rules import AGENT_NEVER_APPROVES
+
+    request_id = uuid.uuid4()
+    machine = errors.NonHumanApprovalError(operator_sub="agent-1", principal_kind="agent")
+    assert machine.rule == f"floor:{AGENT_NEVER_APPROVES}"
+    assert "approval is a human decision" in str(machine)
+    rights = errors.RightsChangeApprovalError(request_id, operator_sub="op-1", role="operator")
+    assert rights.rule == RIGHTS_CHANGE_RULE
+    assert rights.reason_text == RIGHTS_CHANGE_REFUSAL
+    unreadable = errors.ApprovalCardUnreadableError(request_id, operator_sub="op-1", role="admin")
+    assert unreadable.reason_text == errors.CANNOT_TELL
+    assert str(unreadable) == errors.CANNOT_TELL
+    touch = errors.ApprovalTouchRequiredError(request_id)
+    assert touch.touch_url == f"/ui/approvals/{request_id}/touch"
+
+
+@pytest.mark.asyncio
+async def test_other_tenant_approve_raises_the_errors_module_error(session: AsyncSession) -> None:
+    """An approve from a second tenant raises the class of ``errors.py``, with the request id."""
+    from meho_backplane.operations._approval_queue import errors
+
+    params: dict[str, Any] = {}
+    pending = await create_pending_request(
+        session,
+        operator=_make_operator(tenant_id=_TENANT_ID),
+        connector_id="vault-1.x",
+        op_id="vault.kv.write",
+        target=None,
+        params=params,
+        params_hash=compute_params_hash(params),
+    )
+    await session.commit()
+
+    other_admin = _make_operator(
+        sub="other-tenant-admin", role=TenantRole.TENANT_ADMIN, tenant_id=_OTHER_TENANT_ID
+    )
+    async with get_sessionmaker()() as s2:
+        with pytest.raises(errors.ApprovalError) as caught:
+            await approve_request(s2, pending.id, operator=other_admin, params=params)
+    assert type(caught.value) is errors.ApprovalNotFoundError
+    assert caught.value.request_id == pending.id
+
+
 # ---------------------------------------------------------------------------
 # reject_request
 # ---------------------------------------------------------------------------

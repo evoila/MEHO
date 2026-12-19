@@ -329,8 +329,10 @@ _ACTIVITY = PostgresOp(
         "state, wait_event_type/wait_event, and the backend/xact/query/state "
         "timestamps. The op for 'what is running / blocking / idle in "
         "transaction right now?'. The in-flight query TEXT is intentionally "
-        "omitted because it can contain literal secrets. safety_level=safe, "
-        "read-only."
+        "omitted because it can contain literal secrets. A session whose "
+        "details the login may not see (no pg_read_all_stats) has "
+        "details_hidden=true; then hidden_sessions counts them and complete "
+        "is false. safety_level=safe, read-only."
     ),
     parameter_schema={
         "type": "object",
@@ -360,8 +362,10 @@ _ACTIVITY = PostgresOp(
         "output_shape": (
             "{sessions:[{pid, database, username, application_name, "
             "client_addr, backend_type, state, wait_event_type, wait_event, "
-            "backend_start, xact_start, query_start, state_change}]}. No query "
-            "text is returned."
+            "backend_start, xact_start, query_start, state_change, "
+            "details_hidden}], hidden_sessions, complete}. No query text is "
+            "returned. complete=false means some sessions show no state, so "
+            "counts by state are not the full picture."
         ),
     },
 )
@@ -377,7 +381,9 @@ _SETTINGS = PostgresOp(
         "WAL, autovacuum, timeouts, checksums, and replication; pass 'names' "
         "to fetch a specific list. Each entry carries the effective setting, "
         "unit, category, description, context, source, boot/reset values, and "
-        "whether a restart is pending. safety_level=safe, read-only."
+        "whether a restart is pending. A name with no row (unknown, or not "
+        "readable by the login) is listed in 'missing' and complete is false. "
+        "safety_level=safe, read-only."
     ),
     parameter_schema={
         "type": "object",
@@ -418,7 +424,9 @@ _SETTINGS = PostgresOp(
         },
         "output_shape": (
             "{settings:[{name, setting, unit, category, short_desc, context, "
-            "vartype, source, boot_val, reset_val, pending_restart}]}."
+            "vartype, source, boot_val, reset_val, pending_restart}], "
+            "missing:[name], complete}. complete=false means a name in "
+            "'missing' was not returned, not that it is unset."
         ),
     },
 )
