@@ -506,7 +506,9 @@ hit's `doc_metadata` is the same JSONB column).
    compared, so `<root>-old` is not inside `<root>`.
    The root is the tenant's own folder, `<KB_INGEST_ROOT>/<tenant_id>`
    (`tenant_ingest_root`), so one tenant cannot ingest another tenant's
-   files or the shared root.
+   files or the shared root. Only `KB_INGEST_ROOT` is resolved; the
+   tenant folder itself must not be a link, or a link from tenant A's
+   folder to tenant B's would open B's files to A.
 2. Pre-walk: `list(walk_kb_directory(directory, errors=errors))` reads
    every valid `.md` file, in sorted relative-path order, before any
    write. Per-file walk failures land in `errors`.

@@ -93,9 +93,18 @@ def _resolve_within_ingest_root(directory: Path, tenant_id: uuid.UUID) -> Path:
     idempotently); raises :class:`KbIngestRootError` when it escapes
     the root (#101 L8 + L14). The root is the tenant's own folder
     (:func:`tenant_ingest_root`), so a sibling tenant's folder is
-    outside it too.
+    outside it too. Only the shared root is resolved: the tenant
+    folder itself must not be a link, or ``<root>/<tenant-A>`` linked
+    to ``<root>/<tenant-B>`` would let tenant A read tenant B's files.
     """
-    root_dir = os.path.join(os.path.realpath(tenant_ingest_root(tenant_id)), "")
+    tenant_root = tenant_ingest_root(tenant_id)
+    root_path = os.path.join(os.path.realpath(tenant_root.parent), tenant_root.name)
+    if os.path.islink(root_path):
+        raise KbIngestRootError(
+            f"kb_ingest_path_outside_root: this tenant's ingest root "
+            f"{root_path} is a link, so nothing under it can be ingested"
+        )
+    root_dir = os.path.join(root_path, "")
     real_dir = os.path.join(os.path.realpath(directory), "")
     if not real_dir.startswith(root_dir):
         raise KbIngestRootError(

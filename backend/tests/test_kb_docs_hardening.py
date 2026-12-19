@@ -200,6 +200,44 @@ async def test_ingest_through_a_link_to_another_tenants_folder_is_refused() -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_tenant_folder_that_is_a_link_to_another_tenant_is_refused(dry_run: bool) -> None:
+    """``<root>/<tenant-A>`` linked to ``<root>/<tenant-B>`` does not open B's files to A."""
+    other = tenant_ingest_root(_TENANT_B)
+    _corpus(other / "wiki")
+    tenant_ingest_root(_TENANT_A).symlink_to(other, target_is_directory=True)
+    with pytest.raises(KbIngestRootError, match="is a link"):
+        await KbService().ingest_directory(
+            tenant_ingest_root(_TENANT_A) / "wiki", _TENANT_A, dry_run=dry_run
+        )
+
+
+@pytest.mark.asyncio
+async def test_tenant_folder_that_is_a_link_out_of_the_root_is_refused(tmp_path: Path) -> None:
+    outside = _corpus(tmp_path / "elsewhere")
+    tenant_ingest_root(_TENANT_A).parent.mkdir(parents=True)
+    tenant_ingest_root(_TENANT_A).symlink_to(outside, target_is_directory=True)
+    with pytest.raises(KbIngestRootError, match="is a link"):
+        await KbService().ingest_directory(tenant_ingest_root(_TENANT_A), _TENANT_A, dry_run=True)
+
+
+@pytest.mark.asyncio
+async def test_ingest_root_that_is_a_link_still_works(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A link as the shared ``KB_INGEST_ROOT`` is fine; only the tenant folder may not be one."""
+    real_root = tmp_path / "real-root"
+    real_root.mkdir()
+    linked_root = tmp_path / "linked-root"
+    linked_root.symlink_to(real_root, target_is_directory=True)
+    monkeypatch.setenv("KB_INGEST_ROOT", str(linked_root))
+    get_settings.cache_clear()
+    folder = _corpus(tenant_ingest_root(_TENANT_A) / "wiki")
+    result = await KbService().ingest_directory(folder, _TENANT_A, dry_run=True)
+    assert result.inserted_count == 1
+
+
+@pytest.mark.asyncio
 async def test_ingest_by_traversal_out_of_the_tenant_folder_is_refused() -> None:
     _corpus(tenant_ingest_root(_TENANT_B) / "wiki")
     own = tenant_ingest_root(_TENANT_A)
