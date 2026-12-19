@@ -3640,14 +3640,15 @@ and MEHO is down. With it, the command fails when the new Pod is not
 ready at the end of the time limit.</p>
 <p>Helm does these steps in this order:</p>
 <ol>
-<li>Helm replaces the ConfigMap <code>meho-config</code> (the settings of MEHO) and
-   runs the pre-upgrade setup Jobs of the chart. The old Pod keeps
+<li>Helm runs the pre-upgrade setup Jobs of the chart. The old Pod keeps
    serving, with the settings it read when it started.</li>
 <li><strong>Only with your own PostgreSQL:</strong> the Job <code>meho-migrate</code> runs the
-   database migrations. The old Pod keeps serving while it runs. When
-   it fails, Helm stops here.</li>
-<li>The old Pod stops before the new Pod starts (update strategy
-   <code>Recreate</code>). Old and new code never share the database. The old Pod
+   database migrations. It reads the new settings from <code>meho-config</code>,
+   which Helm writes just before the Job. The old Pod keeps serving
+   while it runs. When it fails, Helm stops here.</li>
+<li>Helm changes the ConfigMap <code>meho-settings</code> (the settings the MEHO
+   Pod reads), also with <code>--no-hooks</code>, and then the Deployment. The old
+   Pod stops before the new Pod starts (update strategy <code>Recreate</code>). Old and new code never share the database. The old Pod
    keeps serving for 5 seconds, so no request runs into a closed Pod.
    Then it takes no new calls and lets running operations finish, for up
    to 60 seconds. An operation that still runs then is written to the
@@ -5481,6 +5482,11 @@ Rows of the next release are in this table at once.</p>
 <td><strong>v0.51.2</strong></td>
 <td>The read scope of a service login is asked for every read, also when a standing grant or a run approval covers the call. A read on a target outside the scope is refused with the error code <code>read_scope_denied</code>, and the standing grant or run approval is not used for it. A read is a call with the HTTP method <code>GET</code> or <code>HEAD</code>, a <code>safe</code> call with no HTTP method, or an operation that declares a read that changes nothing. A level that a person raised does not make a read a change, and neither does the level a multi-step operation gives its step. A change under a standing grant or a run approval keeps the rules of the grant or the run approval. A service login with no read scope gets the same answers as before.</td>
 <td>If a service login with a read scope must read a target under a standing grant or a run approval, add the target to its read scope with <code>meho service-principals read-scope set</code>. No other action.</td>
+</tr>
+<tr>
+<td><strong>v0.51.2</strong></td>
+<td>The MEHO pod now reads its settings from the new ConfigMap <code>&lt;release&gt;-settings</code>, a normal object of the Helm release. So <code>helm upgrade --no-hooks</code> now changes the settings too, and <code>helm uninstall</code> deletes it. <code>&lt;release&gt;-config</code> stays as a Helm hook with the same data, for the migration Job.</td>
+<td>None. If your own scripts read or change <code>&lt;release&gt;-config</code> to change the settings of the running pod, change <code>&lt;release&gt;-settings</code> instead.</td>
 </tr>
 </tbody>
 </table>

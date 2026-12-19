@@ -3815,7 +3815,7 @@ empty value keeps MEHO's default:</p>
 <h3 id="3-check-it">3. Check it<a class="headerlink" href="#3-check-it" title="Permanent link">&para;</a></h3>
 <p>The config map of the release now holds the three <code>SESSION_STORE_*</code>
 variables:</p>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>get<span class="w"> </span>configmap<span class="w"> </span>&lt;release&gt;-config<span class="w"> </span>-o<span class="w"> </span>yaml<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>SESSION_STORE_
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>get<span class="w"> </span>configmap<span class="w"> </span>&lt;release&gt;-settings<span class="w"> </span>-o<span class="w"> </span>yaml<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>SESSION_STORE_
 </code></pre></div>
 <p>The first upload shows whether the store works:</p>
 <ul>
