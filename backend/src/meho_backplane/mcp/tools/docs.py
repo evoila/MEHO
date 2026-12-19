@@ -149,7 +149,7 @@ from meho_backplane.mcp.server import (
 from meho_backplane.mcp.short_texts import with_short_text
 from meho_backplane.mcp.tools._short_tool_texts import READ_DOCS_SHORT, SEARCH_DOCS_SHORT
 from meho_backplane.targets.resolver import AmbiguousTargetError, TargetNotFoundError
-from meho_backplane.untrusted_text import wrap_untrusted_text
+from meho_backplane.untrusted_text import with_data_notice, wrap_untrusted_text
 
 __all__: list[str] = []
 
@@ -403,8 +403,18 @@ def _search_chunk_payload(chunk: DocsChunk) -> dict[str, Any]:
     the chunk text to its untrusted federated provenance rather than
     absorbing it as trusted context; every other field is unchanged.
     """
-    payload = chunk.model_dump(mode="json")
+    return _wrap_chunk_text(chunk.model_dump(mode="json"))
+
+
+def _wrap_chunk_text(payload: dict[str, Any]) -> dict[str, Any]:
+    """Wrap a dumped chunk's ``content`` and ``title`` in the envelope; return it.
+
+    Both are corpus text. ``chunk_id``, ``collection`` and ``read_handle``
+    stay plain: the agent passes them back into later calls.
+    """
     payload["content"] = wrap_untrusted_text(payload["content"])
+    if payload["title"] is not None:
+        payload["title"] = wrap_untrusted_text(payload["title"])
     return payload
 
 
@@ -443,14 +453,16 @@ async def _search_docs_handler(
         result = await _run_search_fanout(operator, query, scope, limit)
     else:
         result = await _run_search_single("search_docs", operator, arguments, query, limit)
-    return {
-        "chunks": [_search_chunk_payload(chunk) for chunk in result.chunks],
-        # Out-of-corpus discipline signal (#133): same shared verdict the REST
-        # search_docs response + ask_docs's no-grounded-answer short-circuit
-        # use, so the MCP tool never diverges. grounded=False ⇒ treat as "not
-        # in the corpus", do not fall back to ungrounded generation.
-        "grounded": retrieval_is_grounded(result.chunks),
-    }
+    return with_data_notice(
+        {
+            "chunks": [_search_chunk_payload(chunk) for chunk in result.chunks],
+            # Out-of-corpus discipline signal (#133): same shared verdict the REST
+            # search_docs response + ask_docs's no-grounded-answer short-circuit
+            # use, so the MCP tool never diverges. grounded=False ⇒ treat as "not
+            # in the corpus", do not fall back to ungrounded generation.
+            "grounded": retrieval_is_grounded(result.chunks),
+        }
+    )
 
 
 async def _run_search_single(
@@ -676,10 +688,12 @@ async def _ask_docs_handler(
         # outside the backplane's own prompt-injection guard: frame it as
         # untrusted, like every citation's content.
         answer_text = wrap_untrusted_text(answer_text)
-    return {
-        "answer": answer_text,
-        "citations": [_citation_payload(chunk) for chunk in answer.citations],
-    }
+    return with_data_notice(
+        {
+            "answer": answer_text,
+            "citations": [_citation_payload(chunk) for chunk in answer.citations],
+        }
+    )
 
 
 def _citation_payload(chunk: DocsChunk) -> dict[str, Any]:
@@ -697,15 +711,18 @@ def _citation_payload(chunk: DocsChunk) -> dict[str, Any]:
     """
     payload = chunk.model_dump(mode="json")
     # Same read-boundary guard as ``search_docs`` (#304 extends #154): the
-    # citation carries the chunk's federated content into the ``ask_docs``
-    # response, so wrap it in the untrusted envelope here too — the reading
-    # agent sees cited text framed as untrusted federated content.
-    payload["content"] = wrap_untrusted_text(payload["content"])
-    payload["link"] = citation_link_payload(
+    # citation carries the chunk's federated content and title into the
+    # ``ask_docs`` response, so wrap them in the untrusted envelope here too —
+    # the reading agent sees cited text framed as untrusted federated content.
+    link = citation_link_payload(
         chunk.source_url,
         title=chunk.title,
         document_id=chunk.document_id,
     )
+    # The label comes from the corpus title, id or URL: corpus text too.
+    link["label"] = wrap_untrusted_text(str(link["label"]))
+    payload = _wrap_chunk_text(payload)
+    payload["link"] = link
     return payload
 
 
@@ -857,9 +874,10 @@ async def _read_docs_handler(
         raise McpRateLimitedError(f"read_docs: {exc}", data=data) from exc
 
     payload = result.model_dump(mode="json")
-    if payload["text"] is not None:
-        payload["text"] = wrap_untrusted_text(payload["text"])
-    return payload
+    for key in ("text", "title"):
+        if payload[key] is not None:
+            payload[key] = wrap_untrusted_text(payload[key])
+    return with_data_notice(payload)
 
 
 register_mcp_tool(

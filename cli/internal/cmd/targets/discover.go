@@ -220,7 +220,7 @@ func printImportYAML(out, errOut io.Writer, product string, r *api.TargetsDiscov
 		fmt.Fprintln(errOut, "no candidate targets discovered for this product")
 	}
 	for _, s := range r.Skipped {
-		fmt.Fprintf(errOut, "skipped %s: %s\n", s.Name, s.Reason)
+		fmt.Fprintf(errOut, "skipped %s: %s\n", output.SafeText(s.Name), output.SafeText(s.Reason))
 	}
 	encoder := yaml.NewEncoder(out)
 	encoder.SetIndent(2)

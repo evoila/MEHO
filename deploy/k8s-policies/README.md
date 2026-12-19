@@ -130,8 +130,10 @@ you run the image from your own registry, add its name to the list
 kubectl apply -f deploy/k8s-policies/tetragon/meho-tracing-policy.yaml
 ```
 
-The policy finds MEHO pods by the label `app.kubernetes.io/name=meho`. If
-you set `nameOverride` in the chart values, change the label in the file.
+The policy finds MEHO pods by the label `app.kubernetes.io/part-of=meho`.
+The chart puts it on every pod that runs the MEHO image: the backplane, the
+database migration, the core's setup Jobs and the update Job. If you set
+`nameOverride` in the chart values, change the label in the file.
 To block a shell instead of only reporting it, change the shell
 selector's action from `Post` to `Sigkill`.
 

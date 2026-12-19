@@ -93,6 +93,11 @@ def test_values_openshift_renders_the_built_in_core() -> None:
     assert core <= names
     ingress = next(d for d in docs if d["kind"] == "Ingress")
     assert ingress["spec"]["ingressClassName"] == "openshift-default"
+    # The router runs on the host network, so the Keycloak rule stays off
+    # until the chart lets it in (#4050). The OpenBao rule needs no router.
+    policies = {n for n in names if n.startswith("NetworkPolicy/")}
+    assert "NetworkPolicy/meho-vault" in policies
+    assert not {"NetworkPolicy/meho-keycloak", "NetworkPolicy/meho-keycloak-ingress"} & policies
     for doc in docs:
         if doc["kind"] in {"Deployment", "StatefulSet", "Job"}:
             key = f"{doc['kind']}/{doc['metadata']['name']}"

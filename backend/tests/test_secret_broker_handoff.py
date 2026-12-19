@@ -2026,9 +2026,10 @@ def _preview_ctx(params: dict[str, Any]) -> PreviewContext:
 
 async def test_import_preview_never_shows_the_handoff() -> None:
     token = f"wrap-{secrets.token_hex(8)}"
-    preview = await build_secret_handoff_import_preview(
-        _preview_ctx(_import_params(token, expect_fingerprint="A" * 64, reason="move db"))
-    )
+    with bound_target_view(WHOLE_TENANT):
+        preview = await build_secret_handoff_import_preview(
+            _preview_ctx(_import_params(token, expect_fingerprint="A" * 64, reason="move db"))
+        )
     assert preview == {
         "action": "secret.handoff.import",
         "store_target": _STORE_TARGET,

@@ -1193,3 +1193,156 @@ async def test_register_of_a_revoked_name_is_409_before_anything_is_made(
         factory.return_value.create_client.assert_not_awaited()
     assert writes == []
     assert await _fetch_principals(_TENANT_B) == []
+
+
+# ---------------------------------------------------------------------------
+# Revoke and write grant: only a person, and a write grant needs the touch
+# ---------------------------------------------------------------------------
+
+
+def _machine_token(key: Any, *, kind: str, tenant_id: uuid.UUID = _TENANT_A) -> str:
+    """A service or agent login with tenant_admin, the role an agent is made with."""
+    return mint_token(
+        key,
+        sub=f"machine-{kind}",
+        tenant_role=TenantRole.TENANT_ADMIN.value,
+        tenant_id=str(tenant_id),
+        principal_kind=kind,
+    )
+
+
+async def _all_allowlist_rows() -> list[RunnerWriteAllowlistEntry]:
+    async with get_sessionmaker()() as session:
+        return list((await session.execute(select(RunnerWriteAllowlistEntry))).scalars())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
+@pytest.mark.parametrize("tenant_id", [_TENANT_A, _TENANT_B], ids=["same-tenant", "other-tenant"])
+async def test_machine_tenant_admin_cannot_revoke_a_runner(
+    client: TestClient, kind: str, tenant_id: uuid.UUID
+) -> None:
+    """A service or agent login gets 403 before Keycloak or the row is touched.
+
+    A machine login of another tenant gets the same 403, before any lookup,
+    so it learns nothing about the runner names of this tenant.
+    """
+    await _seed_tenants()
+    await _seed_runner_row("edge-runner")
+    key = make_rsa_keypair(f"kid-machine-revoke-{kind}")
+    factory = _mock_kc_ok()
+    with (
+        patch("meho_backplane.auth.runner_principals.KeycloakAdminClient.from_settings", factory),
+        respx.mock as r,
+    ):
+        mock_discovery_and_jwks(r, public_jwks(key))
+        resp = client.delete(
+            "/api/v1/runner-principals/edge-runner/revoke",
+            headers={
+                "Authorization": f"Bearer {_machine_token(key, kind=kind, tenant_id=tenant_id)}"
+            },
+        )
+    assert resp.status_code == 403, resp.text
+    detail = resp.json()["detail"]
+    assert detail.startswith("human_principal_required")
+    assert "meho runner-principal revoke" in detail
+    factory.return_value.disable_client.assert_not_awaited()
+    factory.return_value.delete_client.assert_not_awaited()
+    (row,) = await _fetch_principals(_TENANT_A)
+    assert row.revoked is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
+@pytest.mark.parametrize("tenant_id", [_TENANT_A, _TENANT_B], ids=["same-tenant", "other-tenant"])
+async def test_machine_login_of_either_tenant_cannot_grant_a_runner_write(
+    client: TestClient, kind: str, tenant_id: uuid.UUID
+) -> None:
+    """A service or agent login gets 403 on the write grant and nothing is granted."""
+    await _seed_tenants()
+    await _seed_runner_row("edge-runner")
+    key = make_rsa_keypair(f"kid-machine-grant-{kind}")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        resp = client.post(
+            "/api/v1/runner-principals/edge-runner/write-allowlist",
+            json={"op_pattern": "vmware.vm.tag_set", "target_scope": "*"},
+            headers={
+                "Authorization": f"Bearer {_machine_token(key, kind=kind, tenant_id=tenant_id)}"
+            },
+        )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"].startswith("human_principal_required")
+    assert await _all_allowlist_rows() == []
+
+
+@pytest.mark.asyncio
+async def test_machine_login_is_refused_before_the_body_is_checked(client: TestClient) -> None:
+    """An empty or wrong-typed body still gets the 403, not a 422 that names the fields."""
+    await _seed_tenants()
+    await _seed_runner_row("edge-runner")
+    key = make_rsa_keypair("kid-machine-grant-body")
+    headers = {"Authorization": f"Bearer {_machine_token(key, kind='service')}"}
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        empty = client.post(
+            "/api/v1/runner-principals/edge-runner/write-allowlist", json={}, headers=headers
+        )
+        wrong = client.post(
+            "/api/v1/runner-principals/edge-runner/write-allowlist",
+            json={"op_pattern": 7},
+            headers=headers,
+        )
+    for resp in (empty, wrong):
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"].startswith("human_principal_required")
+    assert await _all_allowlist_rows() == []
+
+
+@pytest.mark.asyncio
+async def test_write_grant_needs_the_passkey_touch_when_required(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With APPROVAL_PRESENCE_TOUCH=required a person gets 401 touch_required and no grant."""
+    monkeypatch.setenv("APPROVAL_PRESENCE_TOUCH", "required")
+    get_settings.cache_clear()
+    await _seed_tenants()
+    await _seed_runner_row("edge-runner")
+    key = make_rsa_keypair("kid-person-grant-touch")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        resp = client.post(
+            "/api/v1/runner-principals/edge-runner/write-allowlist",
+            json={"op_pattern": "vmware.vm.tag_set", "target_scope": "*"},
+            headers={"Authorization": f"Bearer {_token(key)}"},
+        )
+    assert resp.status_code == 401, resp.text
+    assert resp.json()["detail"]["detail"] == "touch_required"
+    assert "insufficient_user_authentication" in resp.headers["WWW-Authenticate"]
+    assert await _all_allowlist_rows() == []
+
+
+@pytest.mark.asyncio
+async def test_touch_required_still_lets_a_person_revoke_a_runner(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The touch is for the write grant only: the revoke kill switch keeps working."""
+    monkeypatch.setenv("APPROVAL_PRESENCE_TOUCH", "required")
+    get_settings.cache_clear()
+    await _seed_tenants()
+    await _seed_runner_row("edge-runner")
+    key = make_rsa_keypair("kid-person-revoke-touch")
+    with (
+        patch(
+            "meho_backplane.auth.runner_principals.KeycloakAdminClient.from_settings",
+            _mock_kc_ok(),
+        ),
+        respx.mock as r,
+    ):
+        mock_discovery_and_jwks(r, public_jwks(key))
+        resp = client.delete(
+            "/api/v1/runner-principals/edge-runner/revoke",
+            headers={"Authorization": f"Bearer {_token(key)}"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["revoked"] is True

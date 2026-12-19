@@ -20,9 +20,12 @@ The operator-supplied service ``name`` is interpolated only inside a
 single-quoted PowerShell literal via
 :func:`~meho_backplane.connectors._shared.pwsh.ps_single_quote` (embedded
 ``'`` doubled — complete escaping inside a single-quoted PowerShell string).
-``Start-Service`` / ``Stop-Service`` / ``Restart-Service`` read ``-Name`` as
-a wildcard pattern, so the lifecycle writes refuse a name with ``*``, ``?``,
-``[`` or ``]``: ``Stop-Service -Name '*'`` would stop every service.
+``Get-Service`` / ``Start-Service`` / ``Stop-Service`` / ``Restart-Service``
+read ``-Name`` as a wildcard pattern, so every op that takes a name refuses
+``*``, ``?``, ``[`` or ``]``: ``Stop-Service -Name '*'`` would stop every
+service. The name must also be 1 to 256 characters, not blank, and free of
+control, line-break and format characters. The schema and the handler both
+check this, so a name that skipped the schema still sends nothing.
 The transport is ``powershell -EncodedCommand`` (base64 UTF-16LE), so the
 shell never parses the script — only the PowerShell parser does.
 
@@ -35,15 +38,12 @@ References
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
-from meho_backplane.connectors._shared.pwsh import (
-    PS_WILDCARD_PATTERN,
-    ps_single_quote,
-    pwsh_run,
-    refuse_ps_wildcard,
-)
+from meho_backplane.connectors._shared.pwsh import ps_single_quote, pwsh_run
 from meho_backplane.connectors.winsrv.ops import SSH_TRANSPORT_NOTE, WinsrvOp, normalise_json_rows
 from meho_backplane.operations.attribute_rules import Credential
 from meho_backplane.operations.effect_sentence import register_effect_sentence
@@ -64,6 +64,57 @@ __all__ = [
 # The Get-Service projection every read returns — the operator-relevant
 # subset. Selected explicitly so the JSON shape stays stable and bounded.
 _SERVICE_SELECT: str = "Name, DisplayName, Status, StartType"
+
+#: Windows caps a service name at 256 characters.
+_NAME_MAX_LEN: int = 256
+
+#: What a service name must not hold: a wildcard character (``*`` ``?`` ``[``
+#: ``]``), a control character (C0, DEL, C1), a line or paragraph separator,
+#: or a common format character (soft hyphen, zero-width and direction marks,
+#: byte-order mark). One character class, so the search takes linear time.
+#: Shared by the parameter schema (``not``/``pattern``) and
+#: :func:`_validate_service_name`, which also refuses every other format
+#: character by its Unicode category.
+_NAME_FORBIDDEN_PATTERN: str = (
+    r"[*?\[\]\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e"
+    r"\u2060-\u206f\ufeff\ufff9-\ufffb]"
+)
+_NAME_FORBIDDEN_RE: re.Pattern[str] = re.compile(_NAME_FORBIDDEN_PATTERN)
+
+#: Unicode categories a service name must not hold: control, format, line
+#: separator, paragraph separator.
+_NAME_FORBIDDEN_CATEGORIES: frozenset[str] = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+#: The error text names the rule, never the value.
+_NAME_RULE: str = (
+    f"service name must be one exact name of 1 to {_NAME_MAX_LEN} characters, not blank, "
+    "with no wildcard characters (* ? [ ]) and no control, line-break or format characters"
+)
+
+#: The agent hint for ``name`` states the same rule as the schema.
+_NAME_HINT: str = (
+    f"Required. One exact service short name, at most {_NAME_MAX_LEN} characters; "
+    "no * ? [ ] and no control or line-break characters. Use winsrv.service.list to find it."
+)
+
+
+def _validate_service_name(raw: Any) -> str:
+    """Return *raw* if it is one exact service name, else raise :exc:`ValueError`.
+
+    Every handler that takes a name calls this before it builds the script,
+    so a refused name never reaches the host. Real names such as
+    ``MSSQL$SQLEXPRESS`` pass: the name only ever sits inside a single-quoted
+    PowerShell literal.
+    """
+    if (
+        not isinstance(raw, str)
+        or not 1 <= len(raw) <= _NAME_MAX_LEN
+        or not raw.strip()
+        or _NAME_FORBIDDEN_RE.search(raw) is not None
+        or any(unicodedata.category(ch) in _NAME_FORBIDDEN_CATEGORIES for ch in raw)
+    ):
+        raise ValueError(_NAME_RULE)
+    return raw
 
 
 async def winsrv_service_list(
@@ -104,7 +155,7 @@ async def winsrv_service_get(
     ``PwshRunError``), not a false-empty read. ``rows`` normally has one
     element.
     """
-    name: str = params["name"]
+    name = _validate_service_name(params.get("name"))
     script = (
         "$ErrorActionPreference = 'Stop'; "
         f"$svc = @(Get-Service -Name {ps_single_quote(name)} "
@@ -120,7 +171,7 @@ async def winsrv_service_get(
 async def _service_action(
     connector: WinsrvConnector,
     target: Any,
-    name: str,
+    name: Any,
     cmdlet: str,
     action: str,
     operator: Operator | None,
@@ -133,7 +184,7 @@ async def _service_action(
     :class:`~meho_backplane.connectors._shared.pwsh.PwshRunError`. On success
     the trailing ``Get-Service`` reads back the resulting ``Status``.
     """
-    refuse_ps_wildcard(name, what="service name", cmdlet=cmdlet)
+    name = _validate_service_name(name)
     quoted = ps_single_quote(name)
     script = (
         "$ErrorActionPreference = 'Stop'; "
@@ -155,7 +206,7 @@ async def winsrv_service_start(
 ) -> dict[str, Any]:
     """Handler for ``winsrv.service.start`` (caution) — ``Start-Service``."""
     return await _service_action(
-        connector, target, params["name"], "Start-Service", "start", operator
+        connector, target, params.get("name"), "Start-Service", "start", operator
     )
 
 
@@ -167,7 +218,7 @@ async def winsrv_service_stop(
 ) -> dict[str, Any]:
     """Handler for ``winsrv.service.stop`` (dangerous) — ``Stop-Service``."""
     return await _service_action(
-        connector, target, params["name"], "Stop-Service", "stop", operator
+        connector, target, params.get("name"), "Stop-Service", "stop", operator
     )
 
 
@@ -179,24 +230,21 @@ async def winsrv_service_restart(
 ) -> dict[str, Any]:
     """Handler for ``winsrv.service.restart`` (dangerous) — ``Restart-Service``."""
     return await _service_action(
-        connector, target, params["name"], "Restart-Service", "restart", operator
+        connector, target, params.get("name"), "Restart-Service", "restart", operator
     )
 
 
+#: One exact service, never a wildcard pattern (every op that takes a name).
 _NAME_PROP: dict[str, Any] = {
     "type": "string",
     "minLength": 1,
+    "maxLength": _NAME_MAX_LEN,
     "pattern": "\\S",
-    "description": "The Windows service short name (the ``Name`` column, e.g. ``MSSQLSERVER``).",
-}
-
-#: The name of a lifecycle write: one exact service, never a wildcard pattern.
-_ACTION_NAME_PROP: dict[str, Any] = {
-    **_NAME_PROP,
-    "not": {"pattern": PS_WILDCARD_PATTERN},
+    "not": {"pattern": _NAME_FORBIDDEN_PATTERN},
     "description": (
         "The Windows service short name (the ``Name`` column, e.g. ``MSSQLSERVER``). "
-        "One exact name: ``*``, ``?``, ``[`` and ``]`` are refused."
+        f"One exact name of at most {_NAME_MAX_LEN} characters: ``*``, ``?``, ``[``, ``]`` "
+        "and control or line-break characters are refused."
     ),
 }
 
@@ -257,7 +305,7 @@ def _action_op(
         ),
         parameter_schema={
             "type": "object",
-            "properties": {"name": _ACTION_NAME_PROP},
+            "properties": {"name": _NAME_PROP},
             "required": ["name"],
             "additionalProperties": False,
         },
@@ -281,7 +329,7 @@ def _action_op(
                 f"``MSSQLSERVER`` after a config change). {undo_text} "
                 f"safety_level={safety_level}. " + SSH_TRANSPORT_NOTE
             ),
-            "parameter_hints": {"name": "Required. The service short name."},
+            "parameter_hints": {"name": _NAME_HINT},
             "output_shape": "{'name', 'action', 'status', 'op_class': 'write'}.",
         },
     )
@@ -366,7 +414,7 @@ SERVICE_OPS: tuple[WinsrvOp, ...] = (
                 "Call to read one named Windows service's current state "
                 "(e.g. is ``MSSQLSERVER`` running?). Read-only. " + SSH_TRANSPORT_NOTE
             ),
-            "parameter_hints": {"name": "Required. The service short name."},
+            "parameter_hints": {"name": _NAME_HINT},
             "output_shape": "{'name', 'rows': [<service object>], 'total': <int>}.",
         },
     ),

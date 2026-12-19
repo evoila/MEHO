@@ -109,6 +109,7 @@ import structlog
 from meho_backplane.api.v1.connectors_ingest import get_llm_client_factory
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.profile import NAMED_AUTH_SCHEMES
+from meho_backplane.mcp.human_only import person_only_check
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
 from meho_backplane.mcp.tools._connector_shared import (
@@ -136,6 +137,7 @@ from meho_backplane.operations.ingest import (
     get_job_registry,
     run_ingest_job,
 )
+from meho_backplane.operations.ingest.person_only import CONNECTOR_SETUP_PERSON_ONLY
 from meho_backplane.operations.ingest.source_replacement import stored_specs
 
 __all__: list[str] = []
@@ -691,6 +693,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
+        caller_check=person_only_check("meho_connector_ingest", CONNECTOR_SETUP_PERSON_ONLY),
     ),
     handler=_ingest_handler,
 )

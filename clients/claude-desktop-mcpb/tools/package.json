@@ -1,0 +1,10 @@
+{
+  "name": "meho-claude-desktop-mcpb-tools",
+  "version": "0.0.0",
+  "description": "The @anthropic-ai/mcpb CLI that build.sh runs to pack the bundle. build.sh installs it with `npm ci --ignore-scripts` from the committed lock. Not shipped in the bundle; not published.",
+  "private": true,
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2"
+  }
+}

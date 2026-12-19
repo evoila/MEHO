@@ -194,6 +194,13 @@ installs wrote the pod range there as `networkPolicy.postgresCIDR` and
 `vaultCIDR`; the update writes the file again from the answers in
 `install.json`, which removes them. The file holds no secret.
 
+The block `coreKeycloak` ends with `ingress.exposeAdmin`, `false` on a
+first install. It says whether the MEHO address routes the Keycloak admin
+console. The value comes from the key `keycloak_console` of `install.json`,
+which only `meho-host keycloak-console on` and `off` change
+([linux-server-meho-host.md](linux-server-meho-host.md#keycloak-console-on-and-keycloak-console-off)).
+So an update keeps an open console open and a closed console closed.
+
 The file also holds the outgoing rule of the MEHO pod, as
 `networkPolicy.extraEgress` (#6612, `render_egress_values`). The chart's
 NetworkPolicy lets the pod reach only the built-in parts and DNS. Without
@@ -201,13 +208,22 @@ this rule, MEHO on form 2 reaches none of the systems it manages and not
 the AI service. The rule lets the pod reach **every address outside the
 built-in Kubernetes, on every port**: an `ipBlock` of `0.0.0.0/0` with
 `except` for the pod range (`--cluster-cidr`), the service range
-(`--service-cidr`) and each IPv4 address of this machine as a `/32`
-(`machine_addresses`). So the pod reaches no other pod through this rule,
-and none of RKE2's own ports on this machine (the Kubernetes API, the
-kubelet, etcd). An address inside the two ranges, such as the one of
-RKE2's `flannel.1` interface, is closed by its range already and is left
-out. Kubernetes says an `ipBlock` should name addresses outside the
+(`--service-cidr`), the link-local range `169.254.0.0/16` and each IPv4
+address of this machine as a `/32` (`machine_addresses`). So the pod
+reaches no other pod through this rule, and none of RKE2's own ports on
+this machine (the Kubernetes API, the kubelet, etcd). The link-local range
+holds a cloud's metadata service (`169.254.169.254`), which hands out the
+login data of the machine. An address inside the two ranges, such as the
+one of RKE2's `flannel.1` interface, is closed by its range already and is
+left out. Kubernetes says an `ipBlock` should name addresses outside the
 cluster; the `except` list keeps the cluster out.
+
+The addresses are the ones of the moment install.sh runs. When DHCP gives
+the machine a new address later, that address is open to MEHO until
+install.sh runs again (an update, or the same version once more, writes
+the rule with the addresses of then). So install.sh warns when an address
+comes from DHCP (`dhcp_addresses`: `ip` marks it `dynamic`) and asks for a
+fixed address or a DHCP reservation.
 
 The pod reaches its own console address through a second rule, which the
 chart adds from `values-single-node.yaml`
@@ -323,6 +339,11 @@ because the update writes RKE2's settings again from the stored answers,
 and `target_networks` because it writes the values file again.
 `meho-host target-networks` changes the line of `target_networks`, or adds
 it in front of `from_disk` in a record of an older `install.sh`.
+`keycloak_console` (`true` or `false`, a JSON boolean) is in the record for
+the same reason: it is the value of `coreKeycloak.ingress.exposeAdmin` in
+the values file. A first install writes `false`.
+`meho-host keycloak-console` changes the line, or adds it in front of
+`from_disk` in a record of an older `install.sh`.
 
 ```json
 {
@@ -340,6 +361,7 @@ it in front of `from_disk` in a record of an older `install.sh`.
     "service_cidr": "10.43.0.0/16",
     "join_address": "",
     "target_networks": "",
+    "keycloak_console": false,
     "from_disk": false
   }
 }
@@ -430,7 +452,9 @@ breaks the rule of its option stops the update: the file was changed by
 hand. A record of an older `install.sh` has no `join_address` and no
 `target_networks`; each then counts as empty. `target_networks` is checked
 with the rule of `lib/targets.sh` against the ranges of the record, so a
-list changed by hand to one the rule refuses stops the update too.
+list changed by hand to one the rule refuses stops the update too. A record
+without `keycloak_console` keeps the console closed. Any other value than
+`true` or `false` stops the update.
 
 The options of a first install stop an update with "An update keeps the
 install's answers", even with the same value: `--hostname`,

@@ -233,6 +233,14 @@ def _scope_name(tenant_id: UUID | None) -> Literal["tenant", "install"]:
     return "install" if tenant_id is None else "tenant"
 
 
+def _is_enabled_fields(is_enabled: bool | None, row: EndpointDescriptor) -> dict[str, Any]:
+    """The ``edit_op`` audit fields of an ``is_enabled`` edit: the value and whose row changed."""
+    if is_enabled is None:
+        return {}
+    row_tenant_id = None if row.tenant_id is None else str(row.tenant_id)
+    return {"is_enabled_set_to": is_enabled, "row_tenant_id": row_tenant_id}
+
+
 def _several_copies_error(
     connector_id: str, scope: ConnectorScope, copies: list[ConnectorCopy]
 ) -> AmbiguousConnectorScopeError:
@@ -1325,7 +1333,8 @@ class ReviewService:
         approval requirement through an install-wide change.
         The ``is_enabled_set_to`` key is included verbatim only
         when ``is_enabled`` was edited — that's the key the cascade
-        query reads. The ``llm_instructions`` value itself is NOT
+        query reads — with ``row_tenant_id``, the tenant of the edited
+        row (``None`` for a built-in row). The ``llm_instructions`` value itself is NOT
         echoed into the payload (operator-authored blobs are big
         enough to bloat the audit table without value, same
         rationale ``edit_group`` uses for ``when_to_use``).
@@ -1441,8 +1450,7 @@ class ReviewService:
                 "approval_ended_for_tenants": [str(t) for t in policy.approval_ended_for_tenants],
                 "reason": reason,
             }
-            if is_enabled is not None:
-                payload["is_enabled_set_to"] = is_enabled
+            payload.update(_is_enabled_fields(is_enabled, op_row))
             await write_audit_row(
                 session,
                 operator_sub=self._operator.sub,

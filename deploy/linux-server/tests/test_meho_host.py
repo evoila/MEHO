@@ -97,6 +97,10 @@ OK_LINES = [
     ),
     "[ok]   console-certificate: valid for meho.example.com until 2027-10-23 (365 days left)",
     "[ok]   connector-packages: none",
+    (
+        "[ok]   keycloak-console: closed: the MEHO address does not route the Keycloak admin "
+        "console. To add people, open it with: sudo meho-host keycloak-console on"
+    ),
 ]
 CHECK_NAMES = [
     "node",
@@ -107,6 +111,7 @@ CHECK_NAMES = [
     "cis-profile",
     "console-certificate",
     "connector-packages",
+    "keycloak-console",
 ]
 FIREWALL_FIX = (
     "Fix: load the MEHO firewall and keep it on at every start: systemctl enable "
@@ -280,7 +285,7 @@ class CheckTests(CheckTestCase):
 
         self.assertEqual(1, result.returncode)
         lines = result.stdout.splitlines()
-        self.assertEqual(8, len(lines), result.stdout)
+        self.assertEqual(9, len(lines), result.stdout)
         self.assertEqual(
             "[FAIL] node: RKE2 does not answer. Fix: check that RKE2 runs: "
             "systemctl status rke2-server; see RKE2's log: journalctl -u rke2-server -e",
@@ -293,6 +298,15 @@ class CheckTests(CheckTestCase):
             f"read. Fix: check the node and pods lines first. Then {SUPPORT_HINT}",
             lines[6],
         )
+        # The node line found that RKE2 does not answer, so the line of the
+        # Keycloak admin console asks it nothing more.
+        self.assertEqual(
+            "[WARN] keycloak-console: the Ingress meho of MEHO cannot be read, so meho-host "
+            "cannot tell whether the Keycloak admin console is open. Fix: check the node and "
+            "pods lines first. Then run the check again.",
+            lines[8],
+        )
+        self.assertNotIn("get ingress", self.host.calls())
 
     def test_a_pod_that_waits_or_is_not_ready_is_named(self) -> None:
         self.host.answer(
@@ -771,6 +785,17 @@ class ConsoleCertificateLineTests(CheckTestCase):
         )
 
 
+def pem_begin(kind: str = "", block: str = "") -> str:
+    """The BEGIN line of a private key in PEM form, built from parts, so the
+    secret scan of the repo does not read the made-up keys as real ones."""
+    return f"-----BEGIN {kind}PRIVATE" + f" KEY{block}-----"
+
+
+def pem_end(kind: str = "", block: str = "") -> str:
+    """The END line of a private key in PEM form."""
+    return f"-----END {kind}PRIVATE" + f" KEY{block}-----"
+
+
 class SupportBundleTests(HostTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -1020,6 +1045,111 @@ class SupportBundleTests(HostTestCase):
         self.assertIn('{"body": "{\\"password\\": \\"[removed]\\", \\"user\\": \\"app\\"}"}', log)
         self.assertEqual(2, log.count('\\"user\\": \\"app\\"'))
         self.assertIn("DB_PASSWORD=[removed] next=stays", log)
+
+    def test_a_private_key_over_many_lines_is_removed_as_a_whole(self) -> None:
+        # No body line of these made-up keys holds a key name or a Secret
+        # value, so only the PEM rules can remove them.
+        lines = [
+            "2026-10-23T11:00:00Z before the keys",
+            f"2026-10-23T11:00:01Z {pem_begin('RSA ')}",
+            "2026-10-23T11:00:01Z fakeRsaBody0001",
+            "2026-10-23T11:00:01Z fakeRsaBody0002==",
+            f"2026-10-23T11:00:01Z {pem_end('RSA ')}",
+            "2026-10-23T11:00:02Z between the keys",
+            pem_begin("ENCRYPTED "),
+            "Proc-Type: 4,ENCRYPTED",
+            "fakeEncryptedBody0003",
+            pem_end("ENCRYPTED "),
+            pem_begin("OPENSSH "),
+            "fakeOpensshBody0004",
+            pem_end("OPENSSH "),
+            pem_begin("PGP ", " BLOCK"),
+            "fakePgpBody0005",
+            pem_end("PGP ", " BLOCK"),
+            # A key on one line, as JSON writes it.
+            json.dumps({"body": f"{pem_begin('EC ')}\nfakeEcBody0006\n{pem_end('EC ')}\n", "ok": True}),
+            # A certificate is no secret: support needs it.
+            "-----BEGIN CERTIFICATE-----",
+            "fakeCertificateBody",
+            "-----END CERTIFICATE-----",
+            "2026-10-23T11:00:03Z after the keys",
+        ]
+        self.host.answer("kube_logs", "\n".join(lines) + "\n")
+
+        log = self.bundle()["pods/meho.meho-keycloak-0.log"]
+
+        for value in ("Body0001", "Body0002", "Body0003", "Body0004", "Body0005", "Body0006"):
+            with self.subTest(value=value):
+                self.assertNotIn(value, log)
+        self.assertNotIn("PRIVATE KEY", log)
+        self.assertNotIn("Proc-Type", log)
+        self.assertEqual(
+            "2026-10-23T11:00:00Z before the keys\n"
+            "2026-10-23T11:00:01Z [removed private key]\n"
+            "2026-10-23T11:00:02Z between the keys\n"
+            "[removed private key]\n"
+            "[removed private key]\n"
+            "[removed private key]\n"
+            '{"body": "[removed private key]\\n", "ok": true}\n'
+            "-----BEGIN CERTIFICATE-----\n"
+            "fakeCertificateBody\n"
+            "-----END CERTIFICATE-----\n"
+            "2026-10-23T11:00:03Z after the keys\n",
+            log,
+        )
+
+    def test_a_key_that_starts_on_the_end_line_of_another_key_is_removed(self) -> None:
+        # Two key files joined with cat, the first without a last line
+        # break: the second key starts on the END line of the first.
+        lines = [
+            "before",
+            pem_begin("RSA "),
+            "fakeFirstBody0012",
+            f"{pem_end('RSA ')}{pem_begin('EC ')}",
+            "fakeSecondBody0013",
+            f"{pem_end('EC ')} tail {pem_begin()}",
+            "fakeThirdBody0014",
+            pem_end(),
+            "after",
+        ]
+        self.host.answer("kube_logs", "\n".join(lines) + "\n")
+
+        log = self.bundle()["pods/meho.meho-keycloak-0.log"]
+
+        self.assertEqual(
+            "before\n"
+            "[removed private key]\n"
+            "[removed private key]\n"
+            " tail [removed private key]\n"
+            "after\n",
+            log,
+        )
+
+    def test_a_private_key_in_a_secret_is_removed_from_a_log_as_a_whole(self) -> None:
+        # The rule of the Secret's value holds only the first line of the
+        # key, the BEGIN line. The PEM rules come first, so they still find
+        # the key's start.
+        key = f"{pem_begin()}\nfakeSecretKeyBody0008\nfakeSecretKeyBody0009\n{pem_end()}"
+        self.host.answer("kube_secret_values", f"tls.key={key}\ntls.crt=fake-certificate-text\n")
+        self.host.answer("kube_logs", f"loaded key\n{key}\nready\n")
+
+        log = self.bundle()["pods/meho.meho-keycloak-0.log"]
+
+        self.assertEqual("loaded key\n[removed private key]\nready\n", log)
+
+    def test_a_private_key_without_an_end_line_takes_the_rest_of_the_file(self) -> None:
+        # A log cut off in the middle of a key: the rest of the file could
+        # be the key, so it goes. The other files stay whole.
+        self.host.answer(
+            "kube_logs", f"first line\n{pem_begin()}\nfakeCutBody0010\nfakeCutBody0011\n"
+        )
+
+        files = self.bundle()
+
+        self.assertEqual(
+            "first line\n[removed private key]\n", files["pods/meho.meho-keycloak-0.log"]
+        )
+        self.assertIn("fake journal line", files["rke2-server.journal.txt"])
 
     def test_the_bundle_is_written_when_rke2_is_down(self) -> None:
         self.host.answer("kubectl_rc", "1")
