@@ -699,6 +699,25 @@ A Dashboard and its Sensors can move to another site as one JSON file
   Sensor whose identity the import set to `__sensor__`. It carries no
   params.
 
+### Writes are for people
+
+Sensor create / edit / delete / pause / resume / run now, Dashboard create /
+edit / delete, the Dashboard import and a runner's check assignment
+(`PUT /api/v1/checks/assignment/{runner}`) need a person with the
+`tenant_admin` role, on REST and on MCP. The person check runs first: a
+service, agent or runner login gets 403 `human_principal_required` whatever
+its role, also with an empty body, and a person below `tenant_admin` then
+gets `insufficient_role`. A body that is not JSON at all is a 422 from
+FastAPI before any check, and writes nothing. The REST gate is
+`require_admin_person` in `api/v1/_person_writes.py`. The MCP tools
+(`meho_sensor_create` / `_delete` / `_pause` / `_resume`) declare
+`person_only_check` and call `ensure_human_mcp_caller` in the handler. The
+runbook template writes and the run reassign follow the same rule on REST,
+MCP and the console (`require_ui_admin_person`). Reads are unchanged. The
+tests are `tests/test_api_v1_authoring_person_only_writes.py`,
+`tests/test_mcp_authoring_tools_need_a_person.py` and
+`tests/test_ui_runbook_authoring_needs_a_person.py`.
+
 ## Dependencies
 
 - **#2504** `meho_backplane.checks.assertions` — `AssertionSpec` (embedded

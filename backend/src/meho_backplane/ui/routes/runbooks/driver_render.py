@@ -50,6 +50,7 @@ from meho_backplane.ui.templating import get_templates
 
 __all__ = [
     "StepView",
+    "may_view_run",
     "render_driver_page",
     "render_not_found",
     "render_step_fragment",
@@ -136,7 +137,7 @@ async def render_driver_page(
 
     * **Advance** only when ``session.operator_sub == assigned_to``.
     * **Reassign** only for a ``tenant_admin`` (the soft probe hides the
-      control; the POST re-gates hard via ``require_ui_admin``).
+      control; the POST re-gates hard via ``require_ui_admin_person``).
 
     A failed current step renders the failed-step banner with the stored
     text of why it failed (:meth:`RunbookRunService.get_failed_step_message`),
@@ -146,14 +147,21 @@ async def render_driver_page(
     banner with no step body and no Advance. ``RunNotFoundError`` (unknown
     or cross-tenant run id) renders the 404 page rather than leaking
     existence via a status-code differential.
+
+    Only the run's assignee or a ``tenant_admin`` sees the run (the same
+    scope as the run list). Anyone else gets the same 404 page as for an
+    unknown run id.
     """
     service = RunbookRunService()
+    probe = await resolve_role_probe(request, session)
     try:
+        assignee = await service.get_run_assignee(session.tenant_id, run_id)
+        if not probe.is_tenant_admin and assignee != session.operator_sub:
+            return render_not_found(request, run_id)
         current = await service.get_current_step(session.tenant_id, session.operator_sub, run_id)
     except RunNotFoundError:
         return render_not_found(request, run_id)
 
-    probe = await resolve_role_probe(request, session)
     csrf_token = mint_csrf_token(str(session.session_id))
     context = _base_context(run_id=run_id, csrf_token=csrf_token)
     context["is_admin"] = probe.is_tenant_admin
@@ -166,7 +174,6 @@ async def render_driver_page(
         context["terminal_state"] = "abandoned"
         context["abandoned_at"] = current.abandoned_at
     else:
-        assignee = await service.get_run_assignee(session.tenant_id, run_id)
         context["is_assignee"] = session.operator_sub == assignee
         context["template_slug"] = current.template_slug
         context["template_version"] = current.template_version
@@ -177,6 +184,21 @@ async def render_driver_page(
     response = get_templates().TemplateResponse(request, "runbooks/run_driver.html", context)
     set_csrf_cookie(response, csrf_token)
     return response
+
+
+async def may_view_run(request: Request, session: UISessionContext, run_id: uuid.UUID) -> bool:
+    """Return whether the caller may see the run's current step.
+
+    A ``tenant_admin`` sees every run of the tenant; anyone else sees only a
+    run assigned to them, the same scope as the run list. A role that cannot
+    be read counts as not admin. Raises :class:`RunNotFoundError` when
+    *run_id* does not resolve in this tenant.
+    """
+    probe = await resolve_role_probe(request, session)
+    if probe.is_tenant_admin:
+        return True
+    assignee = await RunbookRunService().get_run_assignee(session.tenant_id, run_id)
+    return assignee == session.operator_sub
 
 
 def render_not_found(request: Request, run_id: uuid.UUID) -> HTMLResponse:

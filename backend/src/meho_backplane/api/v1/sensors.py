@@ -72,6 +72,10 @@ from fastapi import status as http_status
 from fastapi.responses import Response
 
 from meho_backplane.api.v1._errors import http_for, register_error
+from meho_backplane.api.v1._person_writes import (
+    MACHINE_SENSOR_WRITE_REMEDIATION,
+    require_admin_person,
+)
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import authorize_tenant_scope, require_role
 from meho_backplane.checks.runner_binding import SensorRunnerBindingError
@@ -115,7 +119,7 @@ router = APIRouter(prefix="/api/v1/sensors", tags=["sensors"])
 #: default argument positions are disallowed). Same shape as
 #: :mod:`meho_backplane.api.v1.scheduler`.
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
-_require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+_require_admin_person = require_admin_person(MACHINE_SENSOR_WRITE_REMEDIATION)
 
 register_error(
     SensorConnectorMismatchError,
@@ -205,7 +209,7 @@ async def list_sensors(
 )
 async def create_sensor(
     body: SensorCreate,
-    operator: Annotated[Operator, _require_admin],
+    operator: Annotated[Operator, _require_admin_person],
 ) -> SensorRead:
     """Create one sensor under the operator's tenant.
 
@@ -292,7 +296,7 @@ async def create_sensor(
 )
 async def delete_sensor(
     sensor_id: Annotated[uuid.UUID, Path()],
-    operator: Annotated[Operator, _require_admin],
+    operator: Annotated[Operator, _require_admin_person],
     tenant_filter: UUID | None = Query(default=None),
 ) -> Response:
     """Hard-delete one sensor by id.
@@ -376,7 +380,7 @@ async def list_sensor_results(
 async def edit_sensor(
     sensor_id: Annotated[uuid.UUID, Path()],
     body: SensorUpdate,
-    operator: Annotated[Operator, _require_admin],
+    operator: Annotated[Operator, _require_admin_person],
     tenant_filter: UUID | None = Query(default=None),
 ) -> SensorRead:
     """Change some fields of one sensor; keep its id, history and dashboards.
@@ -452,12 +456,12 @@ async def edit_sensor(
 )
 async def run_sensor_now(
     sensor_id: Annotated[uuid.UUID, Path()],
-    operator: Annotated[Operator, _require_admin],
+    operator: Annotated[Operator, _require_admin_person],
     tenant_filter: UUID | None = Query(default=None),
 ) -> SensorRunAccepted:
     """Run one sensor once now.
 
-    ``tenant_admin`` only. The call makes the sensor due at once. The
+    A person with ``tenant_admin`` only. The call makes the sensor due at once. The
     runner runs it at its next tick, with its normal login and rules, and
     the result shows in the sensor's results. The call never runs the
     operation itself. A paused sensor is 409 ``sensor_paused``: resume it

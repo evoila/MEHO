@@ -117,6 +117,7 @@ from meho_backplane.db.models import Tenant
 from meho_backplane.health import ui_readiness_verdict
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.ui.audit import bind_ui_view_audit
+from meho_backplane.ui.auth.human import ensure_ui_human
 from meho_backplane.ui.auth.revalidation import (
     StoredTokenTenantRemovedError,
     revalidate_read_session,
@@ -150,6 +151,7 @@ __all__ = [
     "UISessionContext",
     "UISessionMiddleware",
     "require_ui_admin",
+    "require_ui_admin_person",
     "require_ui_any_role",
     "require_ui_call_role",
     "require_ui_operator",
@@ -829,6 +831,28 @@ async def require_ui_admin(
     )
 
 
+async def require_ui_admin_person(
+    session: UISessionContext = Depends(require_ui_session),
+) -> UISessionContext:
+    """:func:`require_ui_admin` that also needs a person, checked first.
+
+    For the console authoring pages that only a person may use (runbook
+    template writes and a run reassign). A console session of a machine
+    login (agent, service or runner) gets ``403 human_principal_required``
+    whatever its role; a person below ``tenant_admin`` then gets ``403
+    tenant_admin_required``.
+    """
+    from meho_backplane.auth.operator import TenantRole
+
+    return await _require_ui_role(
+        session,
+        minimum=TenantRole.TENANT_ADMIN,
+        detail="tenant_admin_required",
+        log_prefix="ui_admin_gate",
+        person_only=True,
+    )
+
+
 async def require_ui_operator(
     request: Request,
     session: UISessionContext = Depends(require_ui_session),
@@ -966,13 +990,15 @@ async def _require_ui_role(
     log_prefix: str,
     is_change: bool = False,
     call_request: Request | None = None,
+    person_only: bool = False,
 ) -> UISessionContext:
     """Shared body of the role-gated console dependencies.
 
     Loads the decrypted session row, re-verifies its access token through
     the refresh-aware JWT chain, and raises ``403 <detail>`` when the token's
-    role ranks below *minimum*. Binds the operator identity into the audit
-    contextvars on success.
+    role ranks below *minimum*. With *person_only*, a machine login gets
+    ``403 human_principal_required`` before the role check. Binds the
+    operator identity into the audit contextvars on success.
     """
     # Deferred import avoids a circular dependency: auth.middleware →
     # auth.jwt (ok) but auth.jwt → settings → (no ui module import).
@@ -1015,6 +1041,9 @@ async def _require_ui_role(
             status_code=exc.status_code,
         )
         raise
+
+    if person_only:
+        ensure_ui_human(operator)
 
     if call_request is not None:
         sentence = await _reader_call_sentence(operator, call_request)

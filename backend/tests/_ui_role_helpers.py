@@ -18,6 +18,8 @@ role check itself is tested with real tokens in
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from meho_backplane.auth.operator import TenantRole
@@ -36,11 +38,17 @@ def allow_ui_operator_role(monkeypatch: pytest.MonkeyPatch) -> None:
         detail: str,
         log_prefix: str,
         is_change: bool = False,
+        **more: Any,
     ) -> UISessionContext:
         if minimum is TenantRole.OPERATOR:
             return session
         return await real_check(
-            session, minimum=minimum, detail=detail, log_prefix=log_prefix, is_change=is_change
+            session,
+            minimum=minimum,
+            detail=detail,
+            log_prefix=log_prefix,
+            is_change=is_change,
+            **more,
         )
 
     monkeypatch.setattr(middleware, "_require_ui_role", _check)

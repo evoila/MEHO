@@ -65,8 +65,13 @@ with ``tenant_admin`` and ``mcp:admin`` is refused.
 ``auto-execute`` grant only, which narrows the agent. A ``deny`` or
 ``needs-approval`` grant limits the agent, and removing it can let a
 broader grant apply again, so its handler calls
-:func:`ensure_human_mcp_caller` for those rows. The
-login kind comes from the token, also when MEHO infers it (a
+:func:`ensure_human_mcp_caller` for those rows.
+
+The sensor writes (``meho_sensor_create`` / ``_delete`` / ``_pause`` /
+``_resume``), the five runbook template writes and ``meho_runbook_reassign``
+are for people too, the same as their REST routes and console pages: each
+declares :func:`person_only_check` and its handler calls
+:func:`ensure_human_mcp_caller`. The login kind comes from the token, also when MEHO infers it (a
 client-credentials token without a ``principal_kind`` claim is a service
 login).
 """

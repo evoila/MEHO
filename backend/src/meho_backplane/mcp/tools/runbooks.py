@@ -99,6 +99,7 @@ from pydantic import ValidationError
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.input_refusal import error_text
 from meho_backplane.kb.schemas import InvalidKbSlugError
+from meho_backplane.mcp.human_only import ensure_human_mcp_caller, person_only_check
 from meho_backplane.mcp.registry import (
     READ_ONLY,
     ToolDefinition,
@@ -142,6 +143,14 @@ _log = structlog.get_logger(__name__)
 #: flips are ``write``; list + show are ``read``.
 _OP_CLASS_READ: Final[str] = "read"
 _OP_CLASS_WRITE: Final[str] = "write"
+
+#: Where a person writes a template, named in the refusal a machine login
+#: gets from the five template write tools.
+_TEMPLATE_HUMAN_PATH: Final[str] = (
+    "A person writes a runbook template in the operator console, or with the CLI: "
+    "`meho runbook draft-template <slug>`, `meho runbook edit-template <slug>`, "
+    "`meho runbook publish-template <slug>` or `meho runbook deprecate-template <slug>`."
+)
 
 #: The caller-actionable service exceptions that map to JSON-RPC
 #: ``-32602``. Bad input or a missing / wrong-state entity is the
@@ -251,7 +260,8 @@ _DRAFT_DESCRIPTION: Final[str] = (
     "governance-graded artifact.\n\n"
     "If a draft already exists for the slug, this fails with -32602. Use "
     "`meho_runbook_edit_template` to mutate the existing draft.\n\n"
-    "Requires TENANT_ADMIN role."
+    "Requires TENANT_ADMIN role and a person's login: a machine login "
+    "(agent, service or runner) is refused."
 )
 
 _EDIT_DESCRIPTION: Final[str] = (
@@ -286,7 +296,8 @@ _EDIT_DESCRIPTION: Final[str] = (
     "Drafts are mutable across sessions. Published versions are pinned for "
     "in-flight\n"
     "runs and forked-on-edit.\n\n"
-    "Requires TENANT_ADMIN role.\n\n"
+    "Requires TENANT_ADMIN role and a person's login: a machine login "
+    "(agent, service or runner) is refused.\n\n"
     "When NOT to use: editing while a junior is mid-run against the same "
     "slug. Forking\n"
     "on edit means new starts pick up the new draft once published, but "
@@ -312,7 +323,8 @@ _PUBLISH_DESCRIPTION: Final[str] = (
     "Use when: the senior has signed off on a draft and wants juniors to be "
     "able to\n"
     "start runs against it.\n\n"
-    "Requires TENANT_ADMIN role.\n\n"
+    "Requires TENANT_ADMIN role and a person's login: a machine login "
+    "(agent, service or runner) is refused.\n\n"
     "Errors:\n"
     "- -32602 if the template is missing or already deprecated."
 )
@@ -329,7 +341,8 @@ _DEPRECATE_DESCRIPTION: Final[str] = (
     "changed, a\n"
     "backend was upgraded) and you want to stop new operators starting "
     "against it.\n\n"
-    "Requires TENANT_ADMIN role."
+    "Requires TENANT_ADMIN role and a person's login: a machine login "
+    "(agent, service or runner) is refused."
 )
 
 _DISCARD_DESCRIPTION: Final[str] = (
@@ -348,7 +361,8 @@ _DISCARD_DESCRIPTION: Final[str] = (
     "success.\n\n"
     "Use when: you drafted a template incorrectly and want it gone before "
     "publishing.\n\n"
-    "Requires TENANT_ADMIN role."
+    "Requires TENANT_ADMIN role and a person's login: a machine login "
+    "(agent, service or runner) is refused."
 )
 
 _LIST_DESCRIPTION: Final[str] = (
@@ -475,6 +489,7 @@ async def _draft_template_handler(
     :class:`DuplicateDraftError` / :class:`InvalidKbSlugError` to
     ``-32602``.
     """
+    ensure_human_mcp_caller(operator, "meho_runbook_draft_template", _TEMPLATE_HUMAN_PATH)
     service = RunbookTemplateService()
     slug = _resolve_template_slug("meho_runbook_draft_template", arguments)
     try:
@@ -499,6 +514,7 @@ async def _edit_template_handler(
     response carries ``forked_from`` (source version + ``in_flight_run_count``);
     on the in-place path it is ``None``.
     """
+    ensure_human_mcp_caller(operator, "meho_runbook_edit_template", _TEMPLATE_HUMAN_PATH)
     service = RunbookTemplateService()
     slug = _resolve_template_slug("meho_runbook_edit_template", arguments)
     try:
@@ -518,6 +534,7 @@ async def _publish_template_handler(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Promote ``(slug, version)`` from draft to published. Idempotent."""
+    ensure_human_mcp_caller(operator, "meho_runbook_publish_template", _TEMPLATE_HUMAN_PATH)
     service = RunbookTemplateService()
     slug = _resolve_template_slug("meho_runbook_publish_template", arguments)
     try:
@@ -538,6 +555,7 @@ async def _deprecate_template_handler(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Retire ``(slug, version)`` from published to deprecated. Idempotent."""
+    ensure_human_mcp_caller(operator, "meho_runbook_deprecate_template", _TEMPLATE_HUMAN_PATH)
     service = RunbookTemplateService()
     slug = _resolve_template_slug("meho_runbook_deprecate_template", arguments)
     try:
@@ -563,6 +581,7 @@ async def _discard_template_handler(
     and :class:`TemplateNotFoundError` (missing / already-removed) to
     ``-32602`` via :data:`_INVALID_PARAMS_ERRORS`.
     """
+    ensure_human_mcp_caller(operator, "meho_runbook_discard_template", _TEMPLATE_HUMAN_PATH)
     service = RunbookTemplateService()
     slug = _resolve_template_slug("meho_runbook_discard_template", arguments)
     try:
@@ -746,6 +765,7 @@ register_mcp_tool(
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
+        caller_check=person_only_check("meho_runbook_draft_template", _TEMPLATE_HUMAN_PATH),
         op_class=_OP_CLASS_WRITE,
     ),
     handler=_draft_template_handler,
@@ -768,6 +788,7 @@ register_mcp_tool(
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
+        caller_check=person_only_check("meho_runbook_edit_template", _TEMPLATE_HUMAN_PATH),
         op_class=_OP_CLASS_WRITE,
     ),
     handler=_edit_template_handler,
@@ -790,6 +811,7 @@ register_mcp_tool(
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
+        caller_check=person_only_check("meho_runbook_publish_template", _TEMPLATE_HUMAN_PATH),
         op_class=_OP_CLASS_WRITE,
     ),
     handler=_publish_template_handler,
@@ -812,6 +834,7 @@ register_mcp_tool(
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
+        caller_check=person_only_check("meho_runbook_deprecate_template", _TEMPLATE_HUMAN_PATH),
         op_class=_OP_CLASS_WRITE,
     ),
     handler=_deprecate_template_handler,
@@ -834,6 +857,7 @@ register_mcp_tool(
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
+        caller_check=person_only_check("meho_runbook_discard_template", _TEMPLATE_HUMAN_PATH),
         op_class=_OP_CLASS_WRITE,
     ),
     handler=_discard_template_handler,
