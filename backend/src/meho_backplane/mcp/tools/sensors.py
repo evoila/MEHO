@@ -48,7 +48,8 @@ on the wire. When a page does not fit, its last rows are left out,
 ``delivery`` is ``partial`` and the answer says where to go on:
 ``next_offset`` for the list, ``next_cursor`` for the results. So paging
 still reaches every row. A list page that is full at ``limit`` while more
-sensors remain is also ``partial`` with ``next_offset``. A single row too
+sensors remain is also ``partial`` with ``next_offset``, and a results
+page with a ``next_cursor`` is ``partial`` too. A single row too
 large to send on its own is refused with ``output_too_large``: the CLI and
 REST still read it.
 """
@@ -619,9 +620,15 @@ async def _results_handler(
 
     def build(kept: int) -> dict[str, Any]:
         if kept == len(rows):
-            return with_data_notice(
-                {"items": rows, "next_cursor": page.next_cursor, "delivery": "complete"}
-            )
+            answer: dict[str, Any] = {
+                "items": rows,
+                "next_cursor": page.next_cursor,
+                "delivery": "complete",
+            }
+            if page.next_cursor is not None:
+                answer["delivery"] = "partial"
+                answer["remediation"] = "More rows remain. Send next_cursor to read them."
+            return with_data_notice(answer)
         # The cursor of the last row sent, so the next page starts right after it.
         return with_data_notice(
             {
@@ -664,8 +671,8 @@ register_mcp_tool(
             "opaque cursor (echo next_cursor back). Raw rows -- no smoothing, "
             "downsampling, or aggregation (the client aggregates). Text the "
             "target sent back (value, evidence, reason) is wrapped as "
-            "untrusted data. When the page is too large to send, delivery is "
-            "'partial': send next_cursor to read the rest. "
+            "untrusted data. When more rows remain, delivery is 'partial': "
+            "send next_cursor to read the rest. "
             "Tenant-scoped via the JWT; a cross-tenant / absent sensor id -> "
             "'sensor_not_found'."
         ),

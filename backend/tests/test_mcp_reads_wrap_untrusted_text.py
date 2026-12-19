@@ -429,13 +429,59 @@ async def test_sensor_results_cut_page_leads_to_every_row_once(
         if answer["next_cursor"] is None:
             assert answer["delivery"] == "complete"
             break
-        if answer["delivery"] == "partial":
-            assert answer["omitted_items"] > 0
+        assert answer["delivery"] == "partial"
         arguments = {"sensor_id": str(sensor_id), "cursor": answer["next_cursor"]}
         assert pages < 20
 
     assert pages > 1
     assert values == list(range(len(times)))
+
+
+async def test_sensor_results_page_full_at_limit_says_more_remain(two_tenants: None) -> None:
+    sensor_id = await _sensor(_TENANT_A, "disk-space")
+    await _record(sensor_id, list(range(5)), {"note": "x"})
+
+    deliveries: list[str] = []
+    values: list[int] = []
+    arguments: dict[str, Any] = {"sensor_id": str(sensor_id), "limit": 2}
+    while True:
+        answer = await sensor_tools._results_handler(_operator(), arguments)
+        deliveries.append(answer["delivery"])
+        values.extend(item["value"] for item in answer["items"])
+        assert "omitted_items" not in answer
+        if answer["next_cursor"] is None:
+            break
+        arguments = {"sensor_id": str(sensor_id), "limit": 2, "cursor": answer["next_cursor"]}
+        assert len(deliveries) < 10
+
+    assert deliveries == ["partial", "partial", "complete"]
+    assert values == list(range(5))
+
+
+async def test_sensor_results_page_with_exactly_limit_rows_is_complete(
+    two_tenants: None,
+) -> None:
+    sensor_id = await _sensor(_TENANT_A, "disk-space")
+    await _record(sensor_id, list(range(3)), {"note": "x"})
+
+    answer = await sensor_tools._results_handler(
+        _operator(), {"sensor_id": str(sensor_id), "limit": 3}
+    )
+
+    assert len(answer["items"]) == 3
+    assert answer["next_cursor"] is None
+    assert answer["delivery"] == "complete"
+    assert "remediation" not in answer
+
+
+async def test_sensor_results_with_no_rows_is_complete(two_tenants: None) -> None:
+    sensor_id = await _sensor(_TENANT_A, "disk-space")
+
+    answer = await sensor_tools._results_handler(_operator(), {"sensor_id": str(sensor_id)})
+
+    assert answer["items"] == []
+    assert answer["next_cursor"] is None
+    assert answer["delivery"] == "complete"
 
 
 async def test_sensor_results_of_another_tenant_stay_hidden(two_tenants: None) -> None:
