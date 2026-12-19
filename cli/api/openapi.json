@@ -9268,7 +9268,7 @@
           "audit"
         ],
         "summary": "Reflex Endpoint",
-        "description": "Return reflex-adoption KPIs for *operator* over the requested window.\n\nReads request usage events (``request_usage``), not ``audit_log``. MEHO\ncollects them only when ``REQUEST_USAGE_RETENTION_DAYS`` is set, so the\nreport is empty when that setting is off and covers only the time\nsince collection started.\n\nTenant scoping: callers are scoped to ``operator.tenant_id``; a\n``tenant_filter`` naming a different tenant returns 403\n``cross_tenant_requires_platform_admin`` unless the caller holds the\n``platform_admin`` capability (#1638). *since* / *until* accept\n``<N>d`` / ``<N>h`` (relative) or an ISO-8601 date; malformed \u2192 400.\n*until* defaults to now. An empty window is a structured zero report\n(both surfaces present, ``None`` ratios), not 404.",
+        "description": "Return reflex-adoption KPIs for *operator* over the requested window.\n\nReads request usage events (``request_usage``), not ``audit_log``. MEHO\ncollects them only when ``REQUEST_USAGE_RETENTION_DAYS`` is set, so the\nreport is empty when that setting is off and covers only the time\nsince collection started.\n\nTenant scoping: callers are scoped to ``operator.tenant_id``; a\n``tenant_filter`` naming a different tenant returns 403\n``cross_tenant_requires_platform_admin`` unless the caller holds the\n``platform_admin`` capability (#1638). *since* / *until* accept\n``<N>d`` / ``<N>h`` (relative) or an ISO-8601 date; malformed \u2192 400.\n*until* defaults to now. A window that is empty, reversed or wider\nthan :data:`~meho_backplane.reflex.adoption.MAX_WINDOW` (90 days) \u2192 400,\nso one call never reads an unbounded slice of the table. A window with\nno rows is a structured zero report (both surfaces present, ``None``\nratios), not 404.",
         "operationId": "reflex_endpoint_api_v1_audit_reflex_get",
         "parameters": [
           {
@@ -10795,7 +10795,7 @@
           "agent-principals"
         ],
         "summary": "Revoke Agent Principal",
-        "description": "Revoke an agent principal (kill switch).\n\nDisables the Keycloak client (blocks new token grants) and marks\nthe DB row ``revoked=true``. Returns the updated row.\n``tenant_admin`` only. Returns 404 when absent or already revoked.",
+        "description": "Revoke an agent principal (kill switch).\n\nDisables the Keycloak client (blocks new token grants) and marks\nthe DB row ``revoked=true``. Returns the updated row.\nOnly a person with ``tenant_admin``: a service, agent or runner login\ngets 403 ``human_principal_required``. Returns 404 when absent or\nalready revoked.",
         "operationId": "revoke_agent_principal_api_v1_agent_principals__name__revoke_delete",
         "parameters": [
           {
@@ -11083,7 +11083,7 @@
           "runner-principals"
         ],
         "summary": "Revoke Runner Principal",
-        "description": "Revoke a runner principal (kill switch).\n\nTurns the runner's Keycloak client off (blocks new token grants) and\ndeletes it, and marks the DB row ``revoked=true``. Returns the updated row.\n``tenant_admin`` only. Returns 404 when absent or already revoked.",
+        "description": "Revoke a runner principal (kill switch).\n\nTurns the runner's Keycloak client off (blocks new token grants) and\ndeletes it, and marks the DB row ``revoked=true``. Returns the updated row.\nOnly a person with ``tenant_admin``: a service or agent login gets 403\n``human_principal_required``. Returns 404 when absent or already revoked.",
         "operationId": "revoke_runner_principal_api_v1_runner_principals__name__revoke_delete",
         "parameters": [
           {
@@ -11189,7 +11189,7 @@
           "runner-principals"
         ],
         "summary": "Grant Runner Write Capability",
-        "description": "Grant one ``remote-write`` capability to a runner (#3190).\n\nThe **separate human step** a write capability requires after enrollment:\na person with ``tenant_admin`` only (a service or agent login gets 403\n``human_principal_required``), and never reachable by a runner's own read-only,\nroute-caged token \u2014 so a runner cannot widen its own allowlist (threat T7,\ndecision recommendation 2). Programmatic enrollment grants no write\ncapability at birth; this route is the only path that adds one. The grant\nis bound at issuance (``created_by_sub`` records the operator) and\nidempotent on ``(op_pattern, target_scope)``. 404 when the runner is\nunknown or revoked.",
+        "description": "Grant one ``remote-write`` capability to a runner (#3190).\n\nThe **separate human step** a write capability requires after enrollment:\n``tenant_admin`` only, and never reachable by a runner's own read-only,\nroute-caged token \u2014 so a runner cannot widen its own allowlist (threat T7,\ndecision recommendation 2). Programmatic enrollment grants no write\ncapability at birth; this route is the only path that adds one. The grant\nis bound at issuance (``created_by_sub`` records the operator) and\nidempotent on ``(op_pattern, target_scope)``. 404 when the runner is\nunknown or revoked.\n\nOnly a person: a service or agent login gets 403\n``human_principal_required``. With ``APPROVAL_PRESENCE_TOUCH=required``\nthe answer is 401 ``touch_required``, the same as a standing grant: a\nREST call carries no passkey touch, and nothing is granted.",
         "operationId": "grant_runner_write_capability_api_v1_runner_principals__name__write_allowlist_post",
         "parameters": [
           {
@@ -12013,7 +12013,7 @@
           "checks"
         ],
         "summary": "Put Assignment",
-        "description": "Replace runner *runner*'s assignment document (tenant-admin-authenticated).\n\nValidates every authored item before storing; a failing item is a\nstructured 422 (``assignment_target_unknown`` / ``assignment_op_unknown``\n/ ``assignment_op_not_safe``) and nothing is written.",
+        "description": "Replace runner *runner*'s assignment document (a person with tenant_admin).\n\nA service, agent or runner login gets 403 ``human_principal_required``\nand nothing is stored.\n\nValidates every authored item before storing; a failing item is a\nstructured 422 (``assignment_target_unknown`` / ``assignment_op_unknown``\n/ ``assignment_op_not_safe``) and nothing is written.",
         "operationId": "put_assignment_api_v1_checks_assignment__runner__put",
         "parameters": [
           {
@@ -13453,7 +13453,7 @@
           "approvals"
         ],
         "summary": "List Approvals",
-        "description": "List approval requests for the operator's tenant.\n\nDefaults to listing only ``pending`` requests. Supports filtering\nby status via ``?status=approved`` / ``?status=rejected`` /\n``?status=expired`` / ``?status=withdrawn``, ``?status=all`` for every\nstate (the same sentinel ``meho_approvals_list`` accepts), and by\nchange ticket via\n``?work_ref=gh:evoila/meho#1`` (whole id, see the work_ref parameter). Returns newest-first\n(``created_at DESC``) by default; ``?order=oldest`` returns\noldest-first (``created_at ASC``, ties broken on ``id``) so a chain of\nrequests under one change ticket reads in the order it was sent\n(#3596). ``limit`` / ``offset`` page through the result; no ``limit``\nreturns every match. ``?outcome_unknown=true`` lists the approved\nrequests whose outcome MEHO does not know (#5026), the same list the\nconsole, the CLI and MCP show; ``status`` is then ignored.",
+        "description": "List approval requests for the operator's tenant.\n\nDefaults to listing only ``pending`` requests. Supports filtering\nby status via ``?status=approved`` / ``?status=rejected`` /\n``?status=expired`` / ``?status=withdrawn``, ``?status=all`` for every\nstate (the same sentinel ``meho_approvals_list`` accepts), and by\nchange ticket via\n``?work_ref=gh:evoila/meho#1`` (whole id, see the work_ref parameter). Returns newest-first\n(``created_at DESC``) by default; ``?order=oldest`` returns\noldest-first (``created_at ASC``, ties broken on ``id``) so a chain of\nrequests under one change ticket reads in the order it was sent\n(#3596). ``limit`` / ``offset`` page through the result; no ``limit``\nreturns the first 500 matches (the cap), and the\n``X-Meho-More-Results: true`` header says more requests match than the\npage holds. ``?outcome_unknown=true`` lists the approved\nrequests whose outcome MEHO does not know (#5026), the same list the\nconsole, the CLI and MCP show; ``status`` is then ignored.",
         "operationId": "list_approvals_api_v1_approvals_get",
         "parameters": [
           {
@@ -13489,10 +13489,10 @@
               "maximum": 500,
               "minimum": 1,
               "nullable": true,
-              "description": "Return at most this many requests (1..500). Omit for no limit.",
+              "description": "Return at most this many requests (1..500). Omitted means 500. When more match, the X-Meho-More-Results header is 'true'.",
               "title": "Limit"
             },
-            "description": "Return at most this many requests (1..500). Omit for no limit."
+            "description": "Return at most this many requests (1..500). Omitted means 500. When more match, the X-Meho-More-Results header is 'true'."
           },
           {
             "name": "offset",
@@ -13557,6 +13557,14 @@
                     "$ref": "#/components/schemas/ApprovalRequestView"
                   },
                   "title": "Response List Approvals Api V1 Approvals Get"
+                }
+              }
+            },
+            "headers": {
+              "X-Meho-More-Results": {
+                "description": "'true' when more requests match than this page holds; read the next page with offset. Absent on the last page.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }

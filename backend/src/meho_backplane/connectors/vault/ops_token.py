@@ -45,7 +45,8 @@ when set, else the deployment-wide role; a refused target role fails the
 call with no fallback), offloads the blocking hvac call with
 ``asyncio.to_thread``. The ``token`` backend is
 core (always mounted); ``list_accessors`` normalises an empty-store
-``404`` to ``{"keys": []}``.
+``404`` (no error in the body) to ``{"keys": []}``; any other ``404``
+raises.
 """
 
 from __future__ import annotations
@@ -54,7 +55,8 @@ from typing import Any, Final
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.send_check import to_thread_checked
-from meho_backplane.connectors.vault.ops_auth import _extract_data, _extract_keys
+from meho_backplane.connectors.vault.list_answer import list_or_empty
+from meho_backplane.connectors.vault.ops_auth import _extract_data
 from meho_backplane.connectors.vault.ops_token_schemas import (
     VAULT_TOKEN_CREATE_LLM_INSTRUCTIONS,
     VAULT_TOKEN_CREATE_PARAMETER_SCHEMA,
@@ -84,19 +86,6 @@ __all__ = [
     "vault_token_lookup_accessor",
     "vault_token_revoke_accessor",
 ]
-
-
-def _hvac_invalid_path() -> type[BaseException]:
-    """Return :class:`hvac.exceptions.InvalidPath` (lazy import).
-
-    Kept as a tiny indirection so the ``except`` clause reads uniformly.
-    hvac is a hard dependency (imported transitively via ``ops_auth``),
-    so this never fails.
-    """
-    import hvac.exceptions
-
-    invalid_path: type[BaseException] = hvac.exceptions.InvalidPath
-    return invalid_path
 
 
 #: The refusal of every ``vault.token.create`` call.
@@ -163,12 +152,8 @@ async def vault_token_list_accessors(
     token secrets). An empty token store normalises to ``{"keys": []}``.
     """
     async with vault_client_for_target(operator, target) as client:
-        try:
-            payload = await to_thread_checked(client.auth.token.list_accessors)
-        except _hvac_invalid_path():
-            return {"keys": []}
-
-    return {"keys": _extract_keys(payload)}
+        keys = await list_or_empty(client.auth.token.list_accessors)
+    return {"keys": keys}
 
 
 async def vault_token_lookup_accessor(

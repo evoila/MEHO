@@ -337,6 +337,8 @@ More to read:
   `Connector` base class, fingerprint and probe.
 - [`connectors-shared-vault-creds.md`](connectors-shared-vault-creds.md):
   how a connector reads the target's secret.
+- [`connectors-shared-url-safety.md`](connectors-shared-url-safety.md):
+  how a connector checks a value before it goes into a vendor URL path.
 
 ## Building an overlay image
 

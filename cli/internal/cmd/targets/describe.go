@@ -144,7 +144,7 @@ func printTargetSummary(w io.Writer, t *api.Target) {
 	if t.Fqdn != nil && *t.Fqdn != "" {
 		fmt.Fprintf(w, "%-18s %s\n", "fqdn:", output.SafeText(*t.Fqdn))
 	}
-	fmt.Fprintf(w, "%-18s %s\n", "auth_model:", string(t.AuthModel))
+	fmt.Fprintf(w, "%-18s %s\n", "auth_model:", output.SafeText(string(t.AuthModel)))
 	fmt.Fprintf(w, "%-18s %t\n", "vpn_required:", t.VpnRequired)
 	fmt.Fprintf(w, "%-18s %s\n", "high_risk:", highRiskText(t.HighRisk, (*string)(t.HighRiskSource)))
 	if t.SecretRef != nil && *t.SecretRef != "" {
@@ -295,5 +295,5 @@ func highRiskText(highRisk *bool, source *string) string {
 	if source == nil || *source == "" {
 		return "yes"
 	}
-	return "yes (set by " + *source + ")"
+	return "yes (set by " + output.SafeText(*source) + ")"
 }

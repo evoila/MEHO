@@ -1005,3 +1005,39 @@ func TestWriteParkedHintForACallTheRequesterRuns(t *testing.T) {
 		t.Errorf("hint must not say that the approval runs it; got:\n%s", got)
 	}
 }
+
+// TestPrintGenericShowsServerControlCharactersAsEscapes — the generic
+// render shows ESC, C1 and bidi characters from the result as visible
+// escapes. JSON keeps C1 and bidi characters as they are, and a result
+// that is not JSON prints as it came, so both need the escape.
+func TestPrintGenericShowsServerControlCharactersAsEscapes(t *testing.T) {
+	c := New("vault-1.x")
+	for name, result := range map[string]string{
+		"json":     "{\"k\":\"v\u009b\u202e\"}",
+		"not json": "{bad \x1b[2K\u009b\u202e",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			c.PrintGeneric(&buf, "vault.kv.read", &CallResult{
+				Status: "ok", Result: json.RawMessage(result),
+			})
+			out := buf.String()
+			if strings.ContainsAny(out, "\x1b\u009b\u202e") {
+				t.Errorf("output holds a raw ESC, C1 or bidi character:\n%q", out)
+			}
+			if !strings.Contains(out, `\x9b\u202e`) {
+				t.Errorf("output has no visible escapes:\n%q", out)
+			}
+		})
+	}
+}
+
+// TestPrintGenericShowsAStatusWithEscapesAsEscapes — a status from the
+// server is server text too.
+func TestPrintGenericShowsAStatusWithEscapesAsEscapes(t *testing.T) {
+	var buf bytes.Buffer
+	New("vault-1.x").PrintGeneric(&buf, "vault.kv.read", &CallResult{Status: "odd\x1b[2K"})
+	if strings.Contains(buf.String(), "\x1b") || !strings.Contains(buf.String(), `odd\x1b[2K`) {
+		t.Errorf("status line not escaped:\n%q", buf.String())
+	}
+}

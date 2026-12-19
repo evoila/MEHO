@@ -44,7 +44,7 @@ func TestListOutcomeUnknownSendsFilterAndNoStatus(t *testing.T) {
 	defer srv.Close()
 	client := newTestClient(t, srv)
 
-	items, err := fetchList(context.Background(), client, listOpts{OutcomeUnknown: true})
+	items, _, err := fetchList(context.Background(), client, listOpts{OutcomeUnknown: true})
 	if err != nil {
 		t.Fatalf("fetchList: %v", err)
 	}
