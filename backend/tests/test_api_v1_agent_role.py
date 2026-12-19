@@ -132,6 +132,12 @@ _PERSON_ONLY_PATHS: frozenset[str] = frozenset(
         "/api/v1/checks/assignment/demo",
     }
 )
+# Convention, event-source and broadcast-override writes are for people too.
+_PERSON_ONLY_PREFIXES = (
+    "/api/v1/conventions",
+    "/api/v1/event-sources",
+    "/api/v1/broadcast/overrides",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -255,7 +261,7 @@ async def test_agent_token_is_refused_on_tenant_admin_writes(
     response = await _send(ac, method, path, body, _admin_token(key, principal_kind="agent"))
 
     assert response.status_code == 403, response.text
-    if path in _PERSON_ONLY_PATHS:
+    if path in _PERSON_ONLY_PATHS or path.startswith(_PERSON_ONLY_PREFIXES):
         # Only a person may make these changes; that check runs first.
         assert response.json()["detail"].startswith("human_principal_required")
     else:

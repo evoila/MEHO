@@ -112,8 +112,7 @@ async def resolve_read_context(
 
 
 async def resolve_write_context(
-    request: Request,
-    session_ctx: UISessionContext | None = None,
+    session_ctx: UISessionContext = _require_session_dep,
 ) -> ConventionsWriteContext:
     """FastAPI dependency: lift the full operator + gate to a person with tenant_admin.
 
@@ -124,8 +123,6 @@ async def resolve_write_context(
     authority the read context's soft ``is_tenant_admin`` hint only
     optimistically mirrors in the template.
     """
-    if session_ctx is None:
-        session_ctx = await require_ui_session(request)
     operator = await lift_person_admin(session_ctx)
     return ConventionsWriteContext(
         operator=operator,

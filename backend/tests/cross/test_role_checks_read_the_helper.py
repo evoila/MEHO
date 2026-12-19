@@ -429,7 +429,7 @@ MOVED_READS: Final[dict[str, int]] = {
     "ui/routes/audit/stored_session.py": 1,
     "ui/routes/connectors/credential.py": 1,
     "ui/routes/connectors/high_risk.py": 1,
-    "ui/routes/connectors/operator.py": 3,
+    "ui/routes/connectors/operator.py": 4,
     "ui/routes/connectors/review_copy.py": 1,
     "ui/routes/connectors/review_drawer.py": 1,
     "ui/routes/connectors/review_router.py": 1,

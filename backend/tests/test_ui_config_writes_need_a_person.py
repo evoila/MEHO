@@ -335,3 +335,56 @@ def test_a_person_with_tenant_admin_opens_the_page(name: str) -> None:
         mock.stop()
 
     assert response.status_code == 200, response.text
+
+
+def _person_session_body() -> dict[str, Any]:
+    """The fields of a real tenant A person session, as a request body."""
+    keypair, _jwks = _make_keypair_and_jwks()
+    session_id = _seed_session_sync(
+        tenant_id=_TENANT_A,
+        access_token=_admin_token(keypair, tenant_id=_TENANT_A),
+        operator_sub="op-alice",
+    )
+    return {"session_id": str(session_id), "operator_sub": "op-alice", "tenant_id": str(_TENANT_A)}
+
+
+@pytest.mark.parametrize("body", ["empty", "person-session"])
+@pytest.mark.parametrize("kind", ["service", "agent", "runner"])
+def test_a_json_body_does_not_replace_the_console_session(kind: str, body: str) -> None:
+    """The convention write gate takes the session from the cookie, never from the body.
+
+    A machine session that sends ``{}`` or the fields of a person's session
+    as a JSON body still gets 403 ``human_principal_required`` (not 422),
+    and the convention stays.
+    """
+    _seed()
+    before = _state()
+    payload = {} if body == "empty" else _person_session_body()
+    client, mock, csrf = _machine_client(kind)
+    try:
+        response = client.request(
+            "DELETE",
+            f"/ui/conventions/{_CONVENTION}",
+            json=payload,
+            headers=_csrf_headers(csrf),
+        )
+    finally:
+        mock.stop()
+
+    assert response.status_code == 403, response.text
+    assert response.json() == {"detail": "human_principal_required"}
+    assert _state() == before
+
+
+def test_a_person_delete_with_an_empty_json_body_still_works() -> None:
+    _seed()
+    client, mock, csrf = _person_client()
+    try:
+        response = client.request(
+            "DELETE", f"/ui/conventions/{_CONVENTION}", json={}, headers=_csrf_headers(csrf)
+        )
+    finally:
+        mock.stop()
+
+    assert response.status_code == 204, response.text
+    assert _CONVENTION not in [row[1] for row in _state()[0] if row[0] == str(_TENANT_A)]

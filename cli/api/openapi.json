@@ -16573,7 +16573,7 @@
           "ui-broadcast"
         ],
         "summary": "Ui Broadcast Overrides Create",
-        "description": "``POST /ui/broadcast/overrides`` -- create a rule, re-render the table.\n\ntenant_admin-gated (403 outright for a non-admin -- the form is not\nrendered for them). The form fields are validated into\n:class:`BroadcastOverrideCreate`, so the backend's glob-not-regex and\nscope-pair rules surface as a :class:`ValidationError` echoed inline; a\nduplicate ``(tenant_id, op_id_pattern, scope_field, scope_value)``\nsurfaces the 409 ``broadcast_override_already_exists`` inline. On\nsuccess the refreshed fragment is swapped back in.",
+        "description": "``POST /ui/broadcast/overrides`` -- create a rule, re-render the table.\n\nFor a person with tenant_admin (403 outright for a machine login or a\nnon-admin -- the form is not rendered for them). The form fields are validated into\n:class:`BroadcastOverrideCreate`, so the backend's glob-not-regex and\nscope-pair rules surface as a :class:`ValidationError` echoed inline; a\nduplicate ``(tenant_id, op_id_pattern, scope_field, scope_value)``\nsurfaces the 409 ``broadcast_override_already_exists`` inline. On\nsuccess the refreshed fragment is swapped back in.",
         "operationId": "ui_broadcast_overrides_create_ui_broadcast_overrides_post",
         "requestBody": {
           "required": true,
@@ -16615,7 +16615,7 @@
           "ui-broadcast"
         ],
         "summary": "Ui Broadcast Overrides Delete",
-        "description": "``DELETE /ui/broadcast/overrides/{override_id}`` -- delete, re-render.\n\ntenant_admin-gated. The cross-tenant / unknown-id case surfaces as the\nbackend's 404 ``broadcast_override_not_found`` (never 403 -- existence\nis not leaked across tenants), rendered as a \"rule already removed\"\nnotice; the refreshed table re-renders either way so the operator sees\nthe current state.",
+        "description": "``DELETE /ui/broadcast/overrides/{override_id}`` -- delete, re-render.\n\nFor a person with tenant_admin, like the create. The cross-tenant /\nunknown-id case surfaces as the backend's 404\n``broadcast_override_not_found`` (never 403 -- existence is not leaked\nacross tenants), rendered as a \"rule already removed\" notice; the\nrefreshed table re-renders either way so the operator sees the current\nstate.",
         "operationId": "ui_broadcast_overrides_delete_ui_broadcast_overrides__override_id__delete",
         "parameters": [
           {
@@ -20307,17 +20307,6 @@
         "summary": "Ui Conventions Create Modal",
         "description": "``GET /ui/conventions/create`` -- HTMX author modal fragment.",
         "operationId": "ui_conventions_create_modal_ui_conventions_create_get",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UISessionContext",
-                "nullable": true,
-                "title": "Session Ctx"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -20325,16 +20314,6 @@
               "text/html": {
                 "schema": {
                   "type": "string"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -20534,17 +20513,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UISessionContext",
-                "nullable": true,
-                "title": "Session Ctx"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -20588,17 +20556,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UISessionContext",
-                "nullable": true,
-                "title": "Session Ctx"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -20642,17 +20599,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UISessionContext",
-                "nullable": true,
-                "title": "Session Ctx"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -33584,10 +33530,6 @@
             "minimum": -32768.0,
             "title": "Priority",
             "default": 0
-          },
-          "session_ctx": {
-            "$ref": "#/components/schemas/UISessionContext",
-            "nullable": true
           }
         },
         "type": "object",
@@ -33616,10 +33558,6 @@
             "maximum": 32767.0,
             "minimum": -32768.0,
             "title": "Priority"
-          },
-          "session_ctx": {
-            "$ref": "#/components/schemas/UISessionContext",
-            "nullable": true
           }
         },
         "type": "object",
@@ -33649,10 +33587,6 @@
             "maxLength": 200,
             "title": "Title",
             "default": ""
-          },
-          "session_ctx": {
-            "$ref": "#/components/schemas/UISessionContext",
-            "nullable": true
           }
         },
         "type": "object",
