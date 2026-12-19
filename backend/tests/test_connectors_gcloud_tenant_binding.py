@@ -466,6 +466,43 @@ async def test_an_odd_workload_identity_pool_list_is_an_error(
             await connector.gcloud_wif_pools_list(_OPERATOR, target, {})
 
 
+@pytest.mark.parametrize("value", _ODD_LIST_FIELDS)
+async def test_an_odd_key_list_is_an_error_not_zero_keys(
+    connector: GcloudConnector, value: object
+) -> None:
+    target = _StubTarget(name="gc", tenant_id=_TENANT_A, gcp_impersonate_sa=_SA_A)
+    with respx.mock() as mock:
+        mock.get(f"{_SA_LIST_URL}/{_SA_A}/keys").respond(200, json={"keys": value})
+        with pytest.raises(ValueError, match="odd 'keys' field"):
+            await connector.gcloud_iam_service_account_keys_list(
+                _OPERATOR, target, {"service_account_email": _SA_A}
+            )
+
+
+@pytest.mark.parametrize("value", _ODD_LIST_FIELDS)
+async def test_an_odd_policy_binding_list_is_an_error_not_no_bindings(
+    connector: GcloudConnector, value: object
+) -> None:
+    target = _StubTarget(name="gc", tenant_id=_TENANT_A, gcp_impersonate_sa=_SA_A)
+    with respx.mock() as mock:
+        mock.post(_POLICY_URL).respond(200, json={"etag": "BwY=", "bindings": value})
+        with pytest.raises(ValueError, match="odd 'bindings' field"):
+            await connector.gcloud_iam_policy_read(_OPERATOR, target, {})
+
+
+@pytest.mark.parametrize("body", [{}, {"keys": None}, {"keys": []}])
+async def test_a_missing_or_empty_key_list_is_zero_keys(
+    connector: GcloudConnector, body: dict[str, Any]
+) -> None:
+    target = _StubTarget(name="gc", tenant_id=_TENANT_A, gcp_impersonate_sa=_SA_A)
+    with respx.mock() as mock:
+        mock.get(f"{_SA_LIST_URL}/{_SA_A}/keys").respond(200, json=body)
+        result = await connector.gcloud_iam_service_account_keys_list(
+            _OPERATOR, target, {"service_account_email": _SA_A}
+        )
+    assert result == {"rows": [], "total": 0}
+
+
 # ---------------------------------------------------------------------------
 # Answers that are not a JSON object
 # ---------------------------------------------------------------------------

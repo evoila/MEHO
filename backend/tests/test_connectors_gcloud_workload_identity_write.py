@@ -446,6 +446,26 @@ async def test_binding_add_adds_only_the_member_and_sends_the_etag(
     }
 
 
+@pytest.mark.parametrize("bindings", [False, 0, "x", {}, ["x"], [None]])
+async def test_binding_add_refuses_an_odd_policy_and_writes_nothing(
+    connector: GcloudConnector, bindings: object
+) -> None:
+    # Read as an empty list, the new policy would hold only the new binding
+    # and drop every other binding on the service account.
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(f"{_SA_URL}:getIamPolicy").respond(
+            200, json={"version": 3, "etag": "BwYread=", "bindings": bindings}
+        )
+        set_route = mock.post(f"{_SA_URL}:setIamPolicy").respond(200, json={"etag": "BwYnew="})
+        with pytest.raises(ValueError, match="odd 'bindings' field"):
+            await connector.gcloud_sa_binding_add(
+                _OPERATOR,
+                _TARGET,
+                params={"service_account_email": _SA, "role": _WIF_ROLE, "member": _MEMBER},
+            )
+    assert not set_route.called
+
+
 async def test_binding_add_makes_a_new_binding_when_the_role_has_none(
     connector: GcloudConnector,
 ) -> None:

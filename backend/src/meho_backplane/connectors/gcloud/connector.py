@@ -1146,7 +1146,7 @@ class GcloudConnector(
                 "valid_before_time": key.get("validBeforeTime"),
                 "disabled": bool(key.get("disabled", False)),
             }
-            for key in payload.get("keys") or []
+            for key in page_items(payload, "keys")
         ]
         return {"rows": rows, "total": len(rows)}
 
@@ -1296,7 +1296,7 @@ class GcloudConnector(
                     "members": b.get("members") or [],
                     "condition": b.get("condition"),
                 }
-                for b in (payload.get("bindings") or [])
+                for b in page_items(payload, "bindings")
             ],
         }
 

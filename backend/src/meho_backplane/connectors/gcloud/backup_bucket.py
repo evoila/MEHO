@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 import httpx
 
+from meho_backplane.connectors.gcloud.paging import page_items
 from meho_backplane.connectors.gcloud.session import GcloudTargetLike, gcp_project
 from meho_backplane.connectors.gcloud.workload_identity import (
     _ETAG_CONFLICT_STATUSES,
@@ -190,7 +191,7 @@ def _binding_rows(policy: dict[str, Any]) -> list[dict[str, Any]]:
             "members": list(b.get("members") or []),
             "condition": (b.get("condition") or {}).get("title") if b.get("condition") else None,
         }
-        for b in policy.get("bindings") or []
+        for b in page_items(policy, "bindings")
     ]
 
 
@@ -392,7 +393,7 @@ async def bucket_access_add(
 
     await _project_bucket(connector, target, name, operator=operator)
     policy = await _get_policy(connector, target, name, operator=operator)
-    bindings = list(policy.get("bindings") or [])
+    bindings = page_items(policy, "bindings")
     plain = [b for b in bindings if b.get("role") == role and not b.get("condition")]
     result: dict[str, Any] = {
         "bucket": name,

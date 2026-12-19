@@ -438,6 +438,9 @@ that looks complete. Each page's list field is read with `paging.page_items`
 (or `paging.page_scopes` for the `items` object of an aggregated Compute
 list): a missing field is an empty list, but a field of the wrong type
 (`false`, a string, a list holding a non-object) raises `ValueError`.
+The same check reads the `keys` list of a service account and the
+`bindings` list of every IAM policy MEHO reads or changes, so an odd policy
+is never read as "no bindings" and never written back without them.
 
 ### fingerprint()
 

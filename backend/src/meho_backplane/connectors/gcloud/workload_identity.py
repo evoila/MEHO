@@ -270,7 +270,7 @@ def _binding_rows(policy: dict[str, Any]) -> list[dict[str, Any]]:
             "members": list(b.get("members") or []),
             "condition": b.get("condition"),
         }
-        for b in policy.get("bindings") or []
+        for b in page_items(policy, "bindings")
     ]
 
 
@@ -463,7 +463,7 @@ async def sa_binding_remove(
     _refuse_hidden_conditions(policy)
     etag = policy.get("etag")
     new_bindings, removed, only_conditional, members_left = _without_member(
-        list(policy.get("bindings") or []), role, member
+        page_items(policy, "bindings"), role, member
     )
     result: dict[str, Any] = {
         "service_account_email": account,
@@ -489,7 +489,9 @@ async def sa_binding_remove(
 
 def _refuse_hidden_conditions(policy: dict[str, Any]) -> None:
     """Refuse a policy in the older format, where Google hides binding conditions."""
-    if any(_HIDDEN_CONDITION_MARK in str(b.get("role", "")) for b in policy.get("bindings") or []):
+    if any(
+        _HIDDEN_CONDITION_MARK in str(b.get("role", "")) for b in page_items(policy, "bindings")
+    ):
         raise ValueError(
             "Google returned this policy in an older format that hides the conditions of some "
             "bindings (a role name contains '_withcond_'). MEHO cannot change such a policy "
