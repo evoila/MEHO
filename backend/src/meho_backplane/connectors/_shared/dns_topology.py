@@ -22,12 +22,19 @@ its zones its own way and hands the A, AAAA and CNAME records here as
 The time is not in the properties: the map stores when a refresh first
 and last saw each row, so a property that changed on every refresh would
 only fill the history.
+
+A zone the server has but MEHO could not read is in the target's
+``zones_skipped``. The refresh keeps the records it knew from such a zone
+(:func:`skipped_zones`, :func:`records_of_zones` and
+:func:`with_kept_records`, used by ``topology/refresh.py``): a zone that
+was not read never looks like a zone with no records.
 """
 
 from __future__ import annotations
 
 import ipaddress
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -41,12 +48,19 @@ from meho_backplane.connectors.schemas import (
 )
 
 __all__ = [
+    "DNS_RECORD_KIND",
     "LINK_TO_KINDS",
     "DnsRecord",
     "DnsZoneSkip",
     "build_dns_topology_hints",
     "normalise_dns_name",
+    "records_of_zones",
+    "skipped_zones",
+    "with_kept_records",
 ]
+
+#: The node kind of one DNS name on the map.
+DNS_RECORD_KIND: NodeKind = "dns-record"
 
 #: The map node kinds a DNS name is linked to: the systems.
 LINK_TO_KINDS: tuple[NodeKind, ...] = ("vm", "host", "node")
@@ -118,8 +132,47 @@ def _record_row(record: DnsRecord) -> dict[str, Any]:
     return row
 
 
-def _sort_key(row: dict[str, Any]) -> tuple[str, str, str, str]:
+def _sort_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
     return (row["type"], row["value"], row["zone"], row.get("view") or "")
+
+
+ZoneKey = tuple[str, str | None]
+
+
+def skipped_zones(nodes: Iterable[NodeHint]) -> frozenset[ZoneKey]:
+    """The ``(zone, view)`` pairs that a DNS snapshot lists as skipped on its target node."""
+    zones: set[ZoneKey] = set()
+    for node in nodes:
+        if node.kind != "target":
+            continue
+        for row in node.properties.get("zones_skipped") or ():
+            if isinstance(row, Mapping) and isinstance(row.get("zone"), str):
+                zones.add((normalise_dns_name(row["zone"]), row.get("view")))
+    return frozenset(zones)
+
+
+def records_of_zones(
+    properties: Mapping[str, Any] | None, zones: frozenset[ZoneKey]
+) -> list[dict[str, Any]]:
+    """The stored records of a DNS name whose zone and view are in *zones*."""
+    rows = (properties or {}).get("records") or ()
+    return [
+        dict(row)
+        for row in rows
+        if isinstance(row, Mapping)
+        and isinstance(row.get("zone"), str)
+        and (normalise_dns_name(row["zone"]), row.get("view")) in zones
+    ]
+
+
+def with_kept_records(hint: NodeHint, kept: list[dict[str, Any]]) -> NodeHint:
+    """*hint* with the *kept* records of skipped zones added to the records it read."""
+    if not kept:
+        return hint
+    rows = {tuple(sorted(row.items())) for row in hint.properties.get("records") or ()}
+    rows.update(tuple(sorted(row.items())) for row in kept)
+    records = sorted((dict(row) for row in rows), key=_sort_key)
+    return hint.model_copy(update={"properties": {**hint.properties, "records": records}})
 
 
 def _links_for(name: str, records: list[DnsRecord]) -> list[LinkHint]:
@@ -210,7 +263,7 @@ def build_dns_topology_hints(
         rows = sorted({tuple(sorted(_record_row(r).items())) for r in name_records})
         nodes.append(
             NodeHint(
-                kind="dns-record",
+                kind=DNS_RECORD_KIND,
                 name=name,
                 properties={
                     "source": source,

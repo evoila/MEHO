@@ -336,6 +336,8 @@ async def test_bind9_missing_and_binary_zone_files_are_skipped() -> None:
     run = _bind9_runner(
         {
             "named-checkconf -p": _proc(_CHECKCONF),
+            # The answer is not UTF-8 text; the exit status of the same read is 0.
+            "cat '/etc/bind/db.example.com' > /dev/null": _proc("0\n"),
             "cat '/etc/bind/db.example.com'": UnicodeDecodeError("utf-8", b"\x00", 0, 1, "bad"),
             "cat '/etc/bind/db.secret'": _proc("", "cat: x: No such file or directory", 1),
         }

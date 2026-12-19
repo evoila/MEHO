@@ -737,10 +737,20 @@ zone. Only reads run; no sudo (see
 - **Skipped, not failed.** A zone file the SSH user may not read
   (`Permission denied`) is skipped with reason `not_allowed`; a missing
   file with `file_missing`; a file that is not a text zone file (for
-  example the `raw` format of a secondary zone) with `not_text`.
+  example the `raw` format of a secondary zone) with `not_text`. An
+  answer that is not UTF-8 text has no exit status from the SSH helper,
+  so MEHO reads the exit status of the same `cat` alone (its output goes
+  to `/dev/null`): `0` gives `not_text`, any other status `read_failed`.
 - **Failed.** A failed `named-checkconf -p`, any other `cat` error or an
-  SSH error raises. The refresh then stores nothing, so a failed read
-  never looks like an empty zone.
+  SSH error raises. The refresh then stores nothing.
+- **Known records of a skipped zone stay.** The refresh keeps every
+  `dns-record` node of this target that has a record of a zone in
+  `zones_skipped` (same zone and view): it is not marked as removed, and
+  it and its edges are left as they are. A name that the refresh read in
+  another zone or view keeps the records of the skipped one too. So a
+  zone that was not read never looks like a zone with no records. A zone
+  that was read and has lost a name, and a zone that is gone from the
+  configuration, lose their names.
 - **Nodes.** The DNS server's own `target` node carries `dns_source`,
   `zones_read` and `zones_skipped` (zone, reason). Each DNS name becomes
   one `dns-record` node (lower case, no trailing dot) with `source` and

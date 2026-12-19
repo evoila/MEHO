@@ -232,6 +232,9 @@ run.
   The refresh then stores nothing, so a failed read never looks like an
   empty zone. (`windns.record.get` itself returns an empty list on an
   error; the map read does not.)
+- **Known records of a skipped zone stay.** The refresh keeps the
+  `dns-record` nodes of a zone in `zones_skipped`, and their edges, as
+  they are (the same rule as for bind9).
 - **Nodes.** The DNS server's own `target` node carries `dns_source`,
   `zones_read` and `zones_skipped` (zone, reason). Each DNS name becomes
   one `dns-record` node (lower case, no trailing dot) with `source` and
