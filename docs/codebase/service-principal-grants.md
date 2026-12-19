@@ -443,7 +443,7 @@ reads the table after a rollback sees the same narrow grants.
 The target selector of older releases (#3349: `target_product` and
 `target_name_pattern`) is gone from the create body (a 422, the body
 refuses unknown fields), the read shape, the CLI, the console and the
-match. Migration `0213` ends every live selector grant (`revoked_by_sub`
+match. Migration `0214` ends every live selector grant (`revoked_by_sub`
 `system:target-list`, the reason names the old product and name pattern).
 The two columns stay, because a database step only adds; a row with one of
 them set matches no call.
@@ -547,7 +547,7 @@ as **orphaned**:
   the target's new id, then revoke the orphaned grant. The orphaned grant
   covers nothing: a deleted target drops out of the grants that named it.
 - A live row with a target selector of an older release (one an older
-  build wrote after migration `0213`) is orphaned too, with a fix that says
+  build wrote after migration `0214`) is orphaned too, with a fix that says
   to make a grant that names each target by its id
   (`service_grants._grant_read`).
 
@@ -898,7 +898,7 @@ on one of these routers has no matching CLI verb in that reference.
   lookup index + two partial unique indexes.
 - `alembic/versions/0098_add_service_principal_grant_target_selector.py`
   (#3349) — selector columns + narrowed targetless partial unique index.
-- `alembic/versions/0213_end_target_selector_grants.py` — ends every
+- `alembic/versions/0214_end_target_selector_grants.py` — ends every
   live selector grant.
 - `operations/service_grants.py` — CRUD service + `find_live_grant`
   (exact target match) + `null_target_only_park_hint` (#3349) +

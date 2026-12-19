@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Behavioural tests for ``0213_end_target_selector_grants``.
+"""Behavioural tests for ``0214_end_target_selector_grants``.
 
 The migration ends every live standing grant that names its targets by a
 product or a name pattern. A grant with one target or no target, and a
 grant that already ended, stay as they are.
 
-Every step targets this migration's own revision (``0213``) and its
-``down_revision`` (``0212``), never ``head``.
+Every step targets this migration's own revision (``0214``) and its
+``down_revision`` (``0213``), never ``head``.
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ from meho_backplane.db.engine import reset_engine_for_testing
 from meho_backplane.db.migrations import alembic_config
 from meho_backplane.settings import get_settings
 
-_REVISION = "0213"
-_DOWN_REVISION = "0212"
+_REVISION = "0214"
+_DOWN_REVISION = "0213"
 _TENANT_ID = "b" * 32
 _OTHER_TENANT_ID = "c" * 32
 _TARGET_ID = "d" * 32
@@ -38,7 +38,7 @@ _BY = "system:target-list"
 
 @pytest.fixture
 def alembic_cfg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tuple[Config, str]]:
-    db_path = tmp_path / "migration_0213.db"
+    db_path = tmp_path / "migration_0214.db"
     async_url = f"sqlite+aiosqlite:///{db_path}"
     monkeypatch.setenv("DATABASE_URL", async_url)
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")

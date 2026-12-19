@@ -802,7 +802,7 @@ def _grant_read(row: ServicePrincipalGrant) -> ServiceGrantRead:
     """The read shape of *row*; a live row with a target selector reads as orphaned.
 
     MEHO writes no target selector and matches no call with one
-    (:func:`find_live_grant`); migration ``0213`` ended every live one. A
+    (:func:`find_live_grant`); migration ``0214`` ended every live one. A
     row an older build writes after it still shows that it covers nothing.
     """
     entry = ServiceGrantRead.model_validate(row)

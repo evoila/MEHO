@@ -6559,7 +6559,7 @@ class _StandingGrantColumns:
     target_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
     # The target selector of an older release (#3349): a product and a name
     # pattern. MEHO no longer writes these columns, and a row with one of
-    # them set matches no call; migration ``0213`` ended every live one.
+    # them set matches no call; migration ``0214`` ended every live one.
     # The columns stay, because a database step only adds.
     target_product: Mapped[str | None] = mapped_column(Text, nullable=True)
     target_name_pattern: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -3,8 +3,8 @@
 
 """End every live standing grant that names its targets by a selector.
 
-Revision ID: 0213
-Revises: 0212
+Revision ID: 0214
+Revises: 0213
 Create Date: 2026-12-18
 
 This migration only changes data. It changes no table.
@@ -34,8 +34,8 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "0213"
-down_revision: str | None = "0212"
+revision: str = "0214"
+down_revision: str | None = "0213"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -69,7 +69,7 @@ _END_SELECTOR_GRANTS: Final[sa.TextClause] = sa.text(
 def upgrade() -> None:
     """End the live standing grants that name their targets by a selector."""
     ended = op.get_bind().execute(_END_SELECTOR_GRANTS, {"by": _REVOKED_BY}).rowcount
-    _LOG.info("0213 standing grants name a list of targets: ended %d selector grants", ended)
+    _LOG.info("0214 standing grants name a list of targets: ended %d selector grants", ended)
 
 
 def downgrade() -> None:
