@@ -50,7 +50,8 @@ The form-2 download is the sixth artefact. After its `release` job,
 `cli-release.yml` calls `linux-download.yml`. That workflow waits until
 `chart.yml` and `image.yml` have published and signed the chart and the
 image of the tag (at most 60 minutes). Then it builds the download, checks
-it, and attaches it to the same Release
+it, attaches it to the same Release and adds its download links to the
+release notes
 ([`docs/codebase/linux-server-download.md`](codebase/linux-server-download.md)).
 
 The operation catalog is the seventh artefact. After its `release` job,
@@ -165,6 +166,14 @@ The workflow has four jobs:
    - Then run the `upload` job again.
    - Never delete the marker on the GitHub release: without it, the next
      release would skip its update test.
+
+   After the upload, the job adds the download links of the four files to
+   the release notes (`deploy/appliance/release-notes-download.sh`). A
+   second run finds them and changes nothing.
+
+**After the upload.** When this is the newest appliance, change the
+version in the form-1 row of "Download" in `README.md`, and in the
+download part of meho.ai.
 
 Only `sign` and `upload` may get a GitHub sign-in token.
 
@@ -543,8 +552,10 @@ owner's own secret store; see "Set up the signing key once") and its
 fingerprint variable, the environments `release` and `release-upload`,
 the bucket and its
 public read access, and the workload identity provider and service
-account. No secret key, no bucket name and no account name is in the
-repository; only the public key is (`deploy/appliance/os-packages-key.asc`).
+account. No secret key and no account name is in the repository; only
+the public key is (`deploy/appliance/os-packages-key.asc`). The bucket
+name is public: the download links in `README.md`, the form-1 guide and
+the release notes name it. The workflows still take it from the variable.
 
 ## Versioning
 

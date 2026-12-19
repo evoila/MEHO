@@ -1,10 +1,9 @@
 # Form 1: the VMware appliance
 
-!!! note "In testing, not released"
+!!! note "Available, in testing"
 
-    The appliance has no public download yet. Ask evoila for a test
-    appliance. Until the first release, some steps of this chapter can
-    still change.
+    Use this form for tests and pilots. Talk to evoila before you run
+    it in production.
 
 The appliance is one OVA file: a ready-made virtual machine for VMware
 vSphere and VMware Cloud Foundation (VCF). You import it into vCenter,
@@ -75,8 +74,21 @@ A release of the appliance has four files:
 - `SHA256SUMS`: the checksums of both files;
 - `SHA256SUMS.cosign.bundle`: the signature of the checksum file.
 
-The OVA is too big for a GitHub release. evoila tells you where the files
-of a release are.
+The OVA is too big for a GitHub release, so the files are in a public
+Google Cloud Storage bucket, one folder per release:
+`https://storage.googleapis.com/meho-appliance-releases/<version>/`. The
+version has no `v`. The notes of each
+[GitHub release](https://github.com/evoila/meho/releases) that has an
+appliance list the links to its four files. The appliance is built and
+tested after the release, so its links come some hours later.
+
+```bash
+VERSION=0.50.1
+BASE=https://storage.googleapis.com/meho-appliance-releases/$VERSION
+curl -fLO "$BASE/meho-appliance-$VERSION.ova"
+curl -fLO "$BASE/SHA256SUMS"
+curl -fLO "$BASE/SHA256SUMS.cosign.bundle"
+```
 
 Check the signature of the checksum file first, then the files. You need
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)

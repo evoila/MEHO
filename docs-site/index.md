@@ -16,8 +16,8 @@ you control. There is no hosted service and no phone-home. You install
 it with one Helm chart into your own Kubernetes cluster. The chart
 brings its own PostgreSQL, Keycloak and OpenBao (an open-source fork of
 Vault), or connects to the ones you already run. Two more ways to
-install are coming: the install on a plain Linux server is available
-and in testing, and a VMware appliance is in progress. See
+install are available and in testing: the install on a plain Linux
+server, and a VMware appliance. See
 [Ways to install MEHO](install/ways-to-install.md).
 
 For a short answer to "what can MEHO do for us?", see
