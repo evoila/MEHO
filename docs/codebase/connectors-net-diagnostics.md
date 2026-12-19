@@ -338,7 +338,13 @@ reachability/identity surface — `status`, response `headers`, the
 `redirect_chain`, a `tls` summary, `timing_ms`, `final_url`, and the
 body's `body_size` / `body_sha256` — but **never the response body**. It
 is a reachability/identity probe, not a fetch/exfil path (the anti-exfil
-floor). Lives in `connectors/net/http_probe.py` with its own registrar
+floor). The body is read under the same response-body cap as every
+connector call (`MEHO_CONNECTOR_MAX_RESPONSE_BYTES`, 100 MiB by default):
+the bytes on the wire and the decoded bytes each stay under it, and an
+answer that names more than one content coding is refused before its body
+is read. Then the result has `reason="body_too_large"`, `reachable=true`,
+the status and headers, and `body_size` / `body_sha256` null — never a
+size or hash of a part of the body. Lives in `connectors/net/http_probe.py` with its own registrar
 (`register_net_http_probe_operations`), queued alongside
 `net.tcp_check`'s registrar in the package `__init__`.
 

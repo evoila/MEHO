@@ -154,6 +154,36 @@ def test_ops_shape_is_read_only() -> None:
         ("GET", "/metrics"),
         ("GET", "/api/v1/admin/tsdb/delete_series"),
         ("GET", "/api/v1/../-/reload"),
+        # Encoded dot segments: Prometheus decodes the path, then cleans it.
+        ("GET", "/api/v1/%2e%2e/-/reload"),
+        ("GET", "/api/v1/%2E%2e/-/reload"),
+        ("GET", "/api/v1/.%2e/-/reload"),
+        ("GET", "/api/v1/%252e%252e/-/reload"),
+        ("GET", "/api/v1/query%2f..%2f..%2f-/reload"),
+        ("GET", "/api/v1/..%5c-/reload"),
+        ("GET", "/api/v1/..;/-/reload"),
+        ("GET", "/api/v1/./query"),
+        # Encoded seven times: still changing after the decode limit.
+        ("GET", "/api/v1/%" + "25" * 6 + "2e%" + "25" * 6 + "2e/-/reload"),
+        # The admin blocklist checks the decoded path.
+        ("GET", "/api/v1/%61dmin/tsdb/snapshot"),
+        ("GET", "/api/v1/%2561dmin/tsdb/snapshot"),
+        # The client drops a fragment, so ``..#x`` reaches the server as ``..``.
+        ("GET", "/api/v1/..#x"),
+        ("GET", "/api/v1/%2e%2e#"),
+        ("GET", "/api/v1/query#x"),
+        ("GET", "/api/v1/query?query=up#x"),
+        # A decoded ``?`` or ``#`` ends the segment.
+        ("GET", "/api/v1/..%23/-/reload"),
+        ("GET", "/api/v1/..%3f/-/reload"),
+        # The server collapses ``//`` and ignores ``;`` parameters before routing.
+        ("GET", "/api/v1/admin"),
+        ("GET", "/api/v1/admin/"),
+        ("GET", "/api/v1//admin/tsdb/snapshot"),
+        ("GET", "/api/v1/%2fadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/%252fadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/%5cadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/admin;x/tsdb/snapshot"),
     ],
 )
 def test_gate_rejects(method: str, path: str) -> None:
@@ -161,8 +191,39 @@ def test_gate_rejects(method: str, path: str) -> None:
         _enforce_read_only(method, path)
 
 
-def test_gate_allows_read_path() -> None:
-    _enforce_read_only("GET", "/api/v1/query")  # must not raise
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/query",
+        "/api/v1/label/job.name/values",
+        "/api/v1/query?query=up%2e%2e",
+        "/api/v1/series?match[]=a/../b",
+        "/api/v1/query?query=a%23b",
+        "/api/v1/label/administrator/values",
+        "/api/v1/status/config",
+    ],
+)
+def test_gate_allows_read_path(path: str) -> None:
+    _enforce_read_only("GET", path)  # must not raise
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/%2e%2e/-/reload",
+        "/api/v1/..#x",
+        "/api/v1/%2e%2e#",
+        "/api/v1//admin/tsdb/snapshot",
+        "/api/v1/admin",
+    ],
+)
+async def test_passthrough_rejects_encoded_traversal_with_no_upstream_call(path: str) -> None:
+    connector = PrometheusConnector()
+    with pytest.raises(PrometheusReadOnlyError):
+        await connector.raw_get(_operator(), _target(), {"path": path})
+    assert respx.calls.call_count == 0
+    await connector.aclose()
 
 
 @respx.mock
