@@ -39511,6 +39511,7 @@
               "$ref": "#/components/schemas/EffectAuditRecord"
             },
             "type": "array",
+            "maxItems": 1000,
             "title": "Effect Records",
             "description": "Tamper-evident store-and-forward effect audit records to ingest."
           }
@@ -45909,6 +45910,7 @@
               "$ref": "#/components/schemas/RunnerResult"
             },
             "type": "array",
+            "maxItems": 1000,
             "title": "Results"
           },
           "set_aside": {

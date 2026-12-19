@@ -92,7 +92,7 @@ from meho_backplane.operations.gateway_commands import (
     GatewayCommandAlreadyConsumedError,
     accept_command_result,
 )
-from meho_backplane.runner.effect_audit import EffectAuditRecord
+from meho_backplane.runner.effect_audit import EFFECT_RECORDS_PER_REPORT_MAX, EffectAuditRecord
 
 __all__ = ["router"]
 
@@ -163,6 +163,7 @@ class GatewayResultBody(BaseModel):
     # so the field is backward-compatible.
     effect_records: list[EffectAuditRecord] = Field(
         default_factory=list,
+        max_length=EFFECT_RECORDS_PER_REPORT_MAX,
         description="Tamper-evident store-and-forward effect audit records to ingest.",
     )
 

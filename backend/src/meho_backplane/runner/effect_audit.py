@@ -62,6 +62,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict
 
 __all__ = [
+    "EFFECT_RECORDS_PER_REPORT_MAX",
     "GENESIS_PREV_HASH",
     "EffectAuditChain",
     "EffectAuditRecord",
@@ -85,6 +86,10 @@ class EffectChainStateError(Exception):
 #: record without a prior head. 64 hex chars keeps it shape-compatible with a
 #: real sha256 digest.
 GENESIS_PREV_HASH: str = "0" * 64
+
+#: The most effect records one result report may carry: 1,000. MEHO refuses a
+#: report with more (422). A write command makes two records.
+EFFECT_RECORDS_PER_REPORT_MAX = 1000
 
 
 class EffectPhase(StrEnum):

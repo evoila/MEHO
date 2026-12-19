@@ -22,10 +22,11 @@ Each tick, in order:
    a ``304`` or a fetch failure keeps the cached assignment so the runner
    keeps executing while the uplink is down),
 3. execute each work item locally,
-4. post the result batch; on failure, spool it. When a saved batch could
-   not be sent in step 1, the new batch goes into the spool behind it
-   instead, so MEHO gets the results of a check in the order the runner
-   made them.
+4. post the results in batches of at most
+   :data:`~meho_backplane.runner.wire.RESULTS_PER_BATCH_MAX`; on failure,
+   spool the batch and the batches after it. When a saved batch could not
+   be sent in step 1, the new batches go into the spool behind it instead,
+   so MEHO gets the results of a check in the order the runner made them.
 
 A wire version refusal on **any** of these calls ends the tick: the runner
 logs both versions, drops the cached assignment and runs nothing until an
@@ -66,6 +67,7 @@ from meho_backplane.runner.login import open_signed_jwt_login
 from meho_backplane.runner.settings import RunnerSettings, get_runner_settings
 from meho_backplane.runner.spool import ResultSpool
 from meho_backplane.runner.wire import (
+    RESULTS_PER_BATCH_MAX,
     RefusedResult,
     RunnerAssignment,
     RunnerResultBatch,
@@ -262,22 +264,33 @@ async def _execute_and_report(
     for item in due:
         state.last_run[item.check_ref] = now
     results = [await execute_work_item(item) for item in due]
-    batch = RunnerResultBatch(runner_id=runner_id, results=results)
-    if not post_now:
-        _log().info("runner_results_queued_behind_spool", results=len(results))
-        spool.write_batch(batch)
-        return
-    try:
-        _log_refused(await client.post_results(batch))
-    except RunnerClientError as exc:
-        # Keep the results for a later tick, also when central refused the
-        # wire version: the refusal is handled by the tick after spooling.
-        _log().warning("runner_results_post_failed", results=len(results), error=str(exc))
-        path = spool.write_batch(batch)
-        if exc.is_permanent:
-            state.refusals[path.name] = _Refusals(tries=1, first_at=_now())
-        if isinstance(exc, RunnerWireVersionMismatchError):
-            raise
+    # MEHO takes at most RESULTS_PER_BATCH_MAX results in one batch.
+    batches = [
+        RunnerResultBatch(
+            runner_id=runner_id, results=results[start : start + RESULTS_PER_BATCH_MAX]
+        )
+        for start in range(0, len(results), RESULTS_PER_BATCH_MAX)
+    ]
+    for index, batch in enumerate(batches):
+        if not post_now:
+            _log().info("runner_results_queued_behind_spool", results=len(batch.results))
+            spool.write_batch(batch)
+            continue
+        try:
+            _log_refused(await client.post_results(batch))
+        except RunnerClientError as exc:
+            # Keep the results for a later tick, also when central refused the
+            # wire version: the refusal is handled by the tick after spooling.
+            # The batches after this one go into the spool behind it.
+            _log().warning("runner_results_post_failed", results=len(batch.results), error=str(exc))
+            path = spool.write_batch(batch)
+            if exc.is_permanent:
+                state.refusals[path.name] = _Refusals(tries=1, first_at=_now())
+            if isinstance(exc, RunnerWireVersionMismatchError):
+                for later in batches[index + 1 :]:
+                    spool.write_batch(later)
+                raise
+            post_now = False
 
 
 def _log_refused(refused: list[RefusedResult]) -> None:

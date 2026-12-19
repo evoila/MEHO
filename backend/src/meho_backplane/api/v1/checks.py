@@ -82,6 +82,7 @@ from meho_backplane.gateway.schemas import (
 )
 from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.runner import wire
+from meho_backplane.runner.result_clean import clean_result
 from meho_backplane.settings import get_settings
 
 __all__ = ["router"]
@@ -324,11 +325,14 @@ async def post_results(
             return ResultIngestResponse(
                 accepted=accepted, duplicates=duplicates, refused=screened.refused or None
             )
+        # With the switch off, no Sensor names the connector: clean each
+        # answer by the default rules before it is stored.
+        tenant = str(operator.tenant_id)
         accepted, duplicates = await ingest_results(
             session,
             tenant_id=operator.tenant_id,
             runner_name=batch.runner_id,
-            results=results,
+            results=[clean_result(item, connector_id=None, tenant=tenant) for item in results],
         )
         # Recovery clear seam (#2501): an accepted result batch proves the
         # runner is alive and reporting, so reset any dead-man flip marker

@@ -73,6 +73,7 @@ from meho_backplane.auth.operator import PrincipalKind, TenantRole
 __all__ = [
     "FEATURES_HEADER",
     "FEATURE_SCHEDULED_CHECKS",
+    "RESULTS_PER_BATCH_MAX",
     "SCHEMA_VERSION",
     "SET_ASIDE_NOTICES_MAX",
     "WIRE_VERSION_HEADER",
@@ -350,6 +351,11 @@ class RefusedResult(BaseModel):
     reason: str
 
 
+#: The most results of one batch: 1,000. MEHO refuses a batch with more
+#: (422); the runner splits its results into batches of at most this many.
+RESULTS_PER_BATCH_MAX = 1000
+
+
 #: The most set-aside notices of one post: 1,000. The runner sends no more in
 #: one post, and MEHO reads only the first 1,000.
 SET_ASIDE_NOTICES_MAX = 1000
@@ -447,7 +453,7 @@ class RunnerResultBatch(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     runner_id: str
-    results: list[RunnerResult] = Field(default_factory=list)
+    results: list[RunnerResult] = Field(default_factory=list, max_length=RESULTS_PER_BATCH_MAX)
     set_aside: list[SetAsideNotice] = Field(default_factory=list)
     set_aside_total: Annotated[int | None, BeforeValidator(_count_or_none)] = None
     set_aside_last_at: Annotated[datetime | None, BeforeValidator(_time_or_none)] = None
