@@ -839,7 +839,13 @@ so unrelated outages don't silently route tokens to disk. On a
 size fallback the wrapper also **evicts** any entry the keyring
 still holds for the same `(service, user)` — a smaller earlier
 login that fit under the cap — so it can't linger as a stale shadow
-(#3320).
+(#3320). The other way round, a keyring `Save` that works removes the
+file entry for the same `(service, user)` that an earlier size fallback
+left, so no stale refresh token stays in `credentials.json`. If that
+file cleanup fails (rights, lock, broken JSON), `Save` returns an
+error naming both stores, so the operator learns the old login is
+still on disk. The keyring cleanup on a size fallback stays
+best-effort.
 
 An `offline_access` refresh token (from `meho login`, the default
 since #5516) is not time-boxed and rides in the same bundle, so on macOS it makes
@@ -3444,6 +3450,18 @@ boundary). The blanket-skip flag sends the admin credentials over an
 unverified connection, so a CA-bundle pin is the correct choice whenever
 the CA cert is available.
 
+**HTTPS only, no redirects.** `--keycloak-base-url` must be `https://`
+(`checkKeycloakBaseURL` in `baseurl.go`, run in `validate()` before
+any request). A plain `http://` URL is taken only with
+`--insecure-allow-http` and only when the host is this machine
+(`localhost`, `127.0.0.0/8`, `::1`) — the same rule `meho login` uses
+for the backplane URL. `Bootstrap` also wraps its HTTP client with
+`withoutRedirects`: any 3xx answer stops the run with a fixed error,
+because a 307/308 would resend the admin password form to the redirect
+target. The error names neither the redirect target nor the answer
+body (an error from `CheckRedirect` would carry the raw `Location`
+URL, so the 3xx is caught in the transport instead).
+
 ### Tests
 
 `bootstrap_test.go` drives a fake Keycloak (`httptest.Server` +
@@ -3478,6 +3496,11 @@ in-memory state maps) through these scenarios, among others:
   and mapper changes with old and new values), and on a half-made
   login flow. A real re-run on a matching realm sends no client PUT.
 - Skip-user-provisioning: 2 clients land, 5 groups, 0 users.
+- `baseurl_test.go`: `http://` to a routed host is refused even with
+  `--insecure-allow-http`, loopback `http://` needs the flag, and a
+  301/302/307/308 on the admin login or on a later admin API call
+  stops the run with no request to the redirect target and no
+  password or `Location` secret in the output.
 - Mandatory-flag validation: missing `--keycloak-base-url`,
   `--realm`, etc. each surface a flag-specific error.
 - Mapper-shape parity with the reference shell script:
