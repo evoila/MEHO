@@ -43,6 +43,9 @@ Two layers, one source of truth:
   synchronous audit row in the same transaction (the "request" row on
   create; the "decision" row on approve/reject/expire; the
   `approval.withdraw` row when the sender takes the request back).
+  The queue is being split into parts under `operations/_approval_queue/`
+  one part at a time. Its errors and their fixed texts are in
+  `_approval_queue/errors.py`. Import them from `approval_queue`, as before.
 - **T5 wires the operator surfaces on top:** `GET /api/v1/approvals/{id}`
   (inspect), the two read MCP tools `meho_approvals_list` and
   `meho_approvals_get` (see [MCP](#mcp-backendsrcmeho_backplanemcptoolsapprovalspy)), and

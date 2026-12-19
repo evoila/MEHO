@@ -60,6 +60,7 @@ from meho_backplane.operations.approval_rate_limit import (
 )
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import verifier_store
+from meho_backplane.ui.auth.pending_flow_models import UIPendingFlow
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 from meho_backplane.ui.paths import static_src_dir, templates_dir
 from meho_backplane.ui.routes.approvals.step_limit import STEP_REFUSED_HEADER
@@ -833,8 +834,16 @@ def test_with_valkey_down_a_touch_does_not_start_and_the_person_can_still_approv
 
 
 def _pending_sign_ins() -> list[str]:
-    """The pending sign-ins in the store, oldest first."""
-    return list(verifier_store.get_verifier_store()._flows)
+    """The pending sign-ins in the store, oldest first, by the hash of their ``state``."""
+
+    async def _keys() -> list[str]:
+        async with get_sessionmaker()() as session:
+            rows = await session.scalars(
+                select(UIPendingFlow.state_hash).order_by(UIPendingFlow.created_at)
+            )
+            return list(rows)
+
+    return asyncio.run(_keys())
 
 
 def _full_store_of_other_people(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -866,12 +875,12 @@ def test_a_touch_start_over_the_limit_takes_no_place_in_the_store_of_pending_sig
     # The start that is allowed stores its pending sign-in, in the place of the oldest.
     assert _start(touch).status_code == 204
     (allowed,) = touch.query["state"]
-    assert _pending_sign_ins() == [others[1], allowed]
+    assert _pending_sign_ins() == [others[1], verifier_store._state_hash(allowed)]
 
     response = _start(touch)
 
     _assert_refused(response)
-    assert _pending_sign_ins() == [others[1], allowed]
+    assert _pending_sign_ins() == [others[1], verifier_store._state_hash(allowed)]
 
 
 @pytest.mark.usefixtures("_own_store_of_pending_sign_ins")

@@ -9,49 +9,70 @@ the code on the redirect URI would defeat the property PKCE protects
 (an intermediate that captures the code would also capture the
 verifier). Server-side custody is the whole point.
 
-This module ships :class:`PKCEVerifierStore` -- a per-process dict
-keyed on the OAuth ``state`` parameter (which authlib generates per
-flow). Entries land in
+This module ships :class:`PKCEVerifierStore`, keyed on the OAuth
+``state`` parameter (which authlib generates per flow). Entries land in
 :func:`meho_backplane.ui.auth.flow.build_authorization_request` and
 are popped exactly once by
 :func:`meho_backplane.ui.auth.flow.exchange_code_for_tokens` -- a
 second callback request with the same ``state`` finds no verifier
 and the flow fails-closed.
 
-Concurrency
------------
+Shared by every replica
+-----------------------
 
-The store is guarded by an :class:`asyncio.Lock`. Single-worker
-uvicorn keeps the dict simple; a multi-worker deploy would need a
-Redis-backed shared custody surface (tracked alongside the JWKS-cache
-upgrade under Initiative #337).
+The flows live in the ``ui_pending_flows`` table
+(:class:`~meho_backplane.ui.auth.pending_flow_models.UIPendingFlow`),
+not in process memory. Keycloak may send the browser back to another
+replica than the one that started the sign-in or the passkey touch;
+that replica finds the flow too, so no sticky Ingress cookie is needed.
+
+* The row key is the SHA-256 of ``state``, never ``state`` itself.
+* The flow is Fernet-encrypted with ``UI_SESSION_ENCRYPTION_KEY`` (the
+  key of the session tokens). A row that does not decrypt or does not
+  read back is treated as unknown: the callback answers ``400``.
+* :meth:`PKCEVerifierStore.pop` deletes the row and reads it in one
+  ``DELETE ... RETURNING``, so of two callbacks with the same ``state``
+  on two replicas only one gets the flow.
+* Each call commits its own short transaction. A database error is
+  raised, never read as "no flow" or as a fresh flow.
 
 Expired-entry sweep
 -------------------
 
-Every :meth:`put` call also drops entries older than
-:data:`AUTHORIZATION_FLOW_TTL_SECONDS`. The sweep is bounded by the
-map's size, runs under the lock, and amortises over the login
-cadence (one drop pass per fresh login -- realistic under any
-operator-facing traffic shape). No background task is needed.
+Every :meth:`put` call also deletes flows older than
+:data:`AUTHORIZATION_FLOW_TTL_SECONDS`. The age comes from the wall
+clock (UTC) of the replica; replicas keep their clocks in sync, and a
+few seconds of drift do not matter against ten minutes.
 
 Size limit
 ----------
 
 The store holds at most :data:`MAX_PENDING_FLOWS` flows. A new flow at the
-limit drops the oldest one first (insertion order is age order). A flow
-that is kept again after a :meth:`PKCEVerifierStore.pop` counts the same way.
+limit drops the oldest one first (by start time). A flow that is kept again
+after a :meth:`PKCEVerifierStore.pop` counts the same way. Two replicas that
+add a flow at the same moment may go over the limit by a few rows; the next
+:meth:`PKCEVerifierStore.put` brings it back.
 """
 
 from __future__ import annotations
 
-import asyncio
-import time
+import hashlib
+import json
 import uuid
 from dataclasses import dataclass
-from typing import Final
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
+
+import structlog
+from cryptography.fernet import InvalidToken
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.approval_sign_in import TouchPresence
+from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.timestamps import as_utc
+from meho_backplane.ui.auth.pending_flow_models import UIPendingFlow
+from meho_backplane.ui.auth.session_store import _decrypt, _encrypt
 
 __all__ = [
     "AUTHORIZATION_FLOW_TTL_SECONDS",
@@ -65,7 +86,7 @@ __all__ = [
 
 
 #: Maximum age (in seconds) of a pending authorization-code flow before
-#: the in-memory PKCE verifier is reaped. 10 minutes is the published
+#: the stored PKCE verifier is reaped. 10 minutes is the published
 #: Keycloak default ``authentication-session-lifespan`` -- a verifier
 #: older than that cannot complete the flow on the IdP side anyway, so
 #: we drop it. Tests override to sub-second values to exercise the
@@ -121,9 +142,9 @@ class PendingFlow:
 
     Holds the PKCE ``code_verifier`` (server-side custody; never
     written to a cookie) and the originally-requested URL the
-    callback should redirect to on success. ``created_at`` is the
-    monotonic-clock value at registration so the reaper can drop
-    abandoned entries without depending on wall-clock skew.
+    callback should redirect to on success. ``created_at`` is when the
+    flow started (UTC); the flow ends
+    :data:`AUTHORIZATION_FLOW_TTL_SECONDS` later.
 
     ``browser_binding`` is the login-CSRF defence (F10, #272): a random
     per-flow secret handed to the initiating browser in a short-lived
@@ -150,7 +171,7 @@ class PendingFlow:
     code_verifier: str
     return_to: str
     browser_binding: str
-    created_at: float
+    created_at: datetime
     session_id: uuid.UUID | None = None
     touch: TouchFlow | None = None
 
@@ -166,13 +187,9 @@ class PKCEVerifierStore:
     second callback request with the same ``state`` finds no verifier
     and the flow fails-closed.
 
-    Tests reach :func:`reset_verifier_store_for_testing` between cases
-    to clear state.
+    The flows live in the ``ui_pending_flows`` table, so the object
+    holds no state of its own: every replica reads the same flows.
     """
-
-    def __init__(self) -> None:
-        self._flows: dict[str, PendingFlow] = {}
-        self._lock = asyncio.Lock()
 
     async def put(
         self,
@@ -186,31 +203,24 @@ class PKCEVerifierStore:
     ) -> None:
         """Register a fresh flow.
 
-        Runs a bounded expired-entry sweep before the insert so the
-        map never grows beyond the live-flow set. ``browser_binding`` is
-        the per-flow secret the callback cross-checks against the
-        initiating browser's cookie (F10, #272).
+        Deletes the expired flows first, so the table never grows beyond
+        the live-flow set. ``browser_binding`` is the per-flow secret the
+        callback cross-checks against the initiating browser's cookie
+        (F10, #272).
         """
-        now = time.monotonic()
-        async with self._lock:
-            # Reap stale entries first. Bounded by the current size of
-            # the map; one pass per fresh login under any traffic shape.
-            stale = [
-                key
-                for key, flow in self._flows.items()
-                if now - flow.created_at > AUTHORIZATION_FLOW_TTL_SECONDS
-            ]
-            for key in stale:
-                del self._flows[key]
-            self._make_room(state)
-            self._flows[state] = PendingFlow(
-                code_verifier=code_verifier,
-                return_to=return_to,
-                browser_binding=browser_binding,
-                created_at=now,
-                session_id=session_id,
-                touch=touch,
-            )
+        now = _now()
+        flow = PendingFlow(
+            code_verifier=code_verifier,
+            return_to=return_to,
+            browser_binding=browser_binding,
+            created_at=now,
+            session_id=session_id,
+            touch=touch,
+        )
+        async with get_sessionmaker()() as session, session.begin():
+            cutoff = now - timedelta(seconds=AUTHORIZATION_FLOW_TTL_SECONDS)
+            await session.execute(delete(UIPendingFlow).where(UIPendingFlow.created_at < cutoff))
+            await _keep(session, state, flow)
 
     async def pop(self, state: str) -> PendingFlow | None:
         """Atomically remove and return the flow for *state*, or ``None``.
@@ -222,14 +232,17 @@ class PKCEVerifierStore:
         (cookie/state replay, deep-link bookmark of an expired
         callback URL, ordinary browser-window race).
         """
-        now = time.monotonic()
-        async with self._lock:
-            flow = self._flows.pop(state, None)
-            if flow is None:
-                return None
-            if now - flow.created_at > AUTHORIZATION_FLOW_TTL_SECONDS:
-                return None
-            return flow
+        async with get_sessionmaker()() as session, session.begin():
+            row = (
+                await session.execute(
+                    delete(UIPendingFlow)
+                    .where(UIPendingFlow.state_hash == _state_hash(state))
+                    .returning(UIPendingFlow.payload, UIPendingFlow.created_at)
+                )
+            ).one_or_none()
+        if row is None:
+            return None
+        return _live_flow(row.payload, row.created_at)
 
     async def put_back(self, state: str, flow: PendingFlow) -> None:
         """Keep *flow* under *state* again, after a :meth:`pop`.
@@ -239,19 +252,8 @@ class PKCEVerifierStore:
         return from Keycloak and the step that saves the decision. The
         limit of :data:`MAX_PENDING_FLOWS` holds here too.
         """
-        async with self._lock:
-            self._make_room(state)
-            self._flows[state] = flow
-
-    def _make_room(self, state: str) -> None:
-        """Make room for the flow of *state*; the caller holds the lock.
-
-        A repeated ``state`` replaces its entry: it is dropped first, so it
-        moves to the newest position. At the limit, the oldest flow goes.
-        """
-        self._flows.pop(state, None)
-        while len(self._flows) >= MAX_PENDING_FLOWS:
-            del self._flows[next(iter(self._flows))]
+        async with get_sessionmaker()() as session, session.begin():
+            await _keep(session, state, flow)
 
     async def is_touch(self, state: str) -> bool:
         """Whether the live flow for *state* is a passkey touch (#6215).
@@ -259,28 +261,190 @@ class PKCEVerifierStore:
         Reads only: the flow stays in the store for its one
         :meth:`pop`. ``False`` for an unknown or ended flow.
         """
-        now = time.monotonic()
-        async with self._lock:
-            flow = self._flows.get(state)
-            return (
-                flow is not None
-                and flow.touch is not None
-                and now - flow.created_at <= AUTHORIZATION_FLOW_TTL_SECONDS
-            )
+        flow = await self._read(state)
+        return flow is not None and flow.touch is not None
 
-    def size(self) -> int:
-        """Return the current number of pending flows.
+    async def _read(self, state: str) -> PendingFlow | None:
+        """The live flow for *state*, left in the store; ``None`` otherwise."""
+        async with get_sessionmaker()() as session:
+            row = (
+                await session.execute(
+                    select(UIPendingFlow.payload, UIPendingFlow.created_at).where(
+                        UIPendingFlow.state_hash == _state_hash(state)
+                    )
+                )
+            ).one_or_none()
+        if row is None:
+            return None
+        return _live_flow(row.payload, row.created_at)
 
-        Test-only helper -- never used on the request hot path. The
-        size is not held under the lock; readers tolerate the
-        eventual-consistency view because the value is diagnostic, not
-        load-bearing.
+    async def size(self) -> int:
+        """Return the current number of stored flows, expired ones included.
+
+        Test-only helper -- never used on the request hot path.
         """
-        return len(self._flows)
+        async with get_sessionmaker()() as session:
+            count = await session.scalar(select(func.count()).select_from(UIPendingFlow))
+        return int(count or 0)
 
 
-#: Process-wide verifier store. One per backplane worker; reset under
-#: test via :func:`reset_verifier_store_for_testing`.
+def _now() -> datetime:
+    """The current time (UTC). A function, so tests can move the clock."""
+    return datetime.now(UTC)
+
+
+def _state_hash(state: str) -> str:
+    """The row key of *state*: its SHA-256, in hex."""
+    return hashlib.sha256(state.encode("utf-8")).hexdigest()
+
+
+async def _keep(session: AsyncSession, state: str, flow: PendingFlow) -> None:
+    """Store *flow* under *state* in the caller's transaction.
+
+    A repeated ``state`` replaces its row. At the limit of
+    :data:`MAX_PENDING_FLOWS`, the oldest flows go first.
+    """
+    key = _state_hash(state)
+    await session.execute(delete(UIPendingFlow).where(UIPendingFlow.state_hash == key))
+    count = await session.scalar(select(func.count()).select_from(UIPendingFlow)) or 0
+    excess = count - MAX_PENDING_FLOWS + 1
+    if excess > 0:
+        oldest = (
+            select(UIPendingFlow.state_hash)
+            .order_by(UIPendingFlow.created_at, UIPendingFlow.state_hash)
+            .limit(excess)
+            .scalar_subquery()
+        )
+        await session.execute(delete(UIPendingFlow).where(UIPendingFlow.state_hash.in_(oldest)))
+    session.add(
+        UIPendingFlow(
+            state_hash=key,
+            payload=_encrypt(json.dumps(_flow_fields(flow))),
+            created_at=flow.created_at,
+        )
+    )
+
+
+def _live_flow(payload: bytes, created_at: datetime) -> PendingFlow | None:
+    """The flow of a stored row, or ``None`` when it ended or cannot be read.
+
+    A row that does not decrypt (another key) or has a wrong shape is
+    never a flow: the callback then fails closed with its ``400``.
+    """
+    started = as_utc(created_at)
+    if _now() - started > timedelta(seconds=AUTHORIZATION_FLOW_TTL_SECONDS):
+        return None
+    # A missing or broken key is raised: that is a setup error, not an
+    # unknown flow.
+    try:
+        text = _decrypt(payload)
+    except InvalidToken:
+        _log_unreadable("InvalidToken")
+        return None
+    try:
+        return _flow_from_fields(json.loads(text), started)
+    except (ValueError, KeyError, TypeError) as exc:
+        _log_unreadable(type(exc).__name__)
+        return None
+
+
+def _log_unreadable(error_type: str) -> None:
+    """Log a stored flow that cannot be read; it counts as no flow."""
+    structlog.get_logger(__name__).warning("ui_pending_flow_unreadable", error_type=error_type)
+
+
+def _flow_fields(flow: PendingFlow) -> dict[str, Any]:
+    """The JSON fields of *flow*, without ``created_at`` (a column of its own)."""
+    touch = flow.touch
+    return {
+        "code_verifier": flow.code_verifier,
+        "return_to": flow.return_to,
+        "browser_binding": flow.browser_binding,
+        "session_id": None if flow.session_id is None else str(flow.session_id),
+        "touch": None
+        if touch is None
+        else {
+            "challenge_id": str(touch.challenge_id),
+            "request_id": str(touch.request_id),
+            "tenant_id": str(touch.tenant_id),
+            "reason": touch.reason,
+            "run_approval": touch.run_approval,
+            "result": touch.result,
+            "nonce": touch.nonce,
+            "presence": None
+            if touch.presence is None
+            else {
+                "acr": touch.presence.acr,
+                "amr": list(touch.presence.amr),
+                "auth_time": touch.presence.auth_time,
+            },
+            "grant_card": touch.grant_card,
+        },
+    }
+
+
+def _flow_from_fields(fields: dict[str, Any], created_at: datetime) -> PendingFlow:
+    """Read back what :func:`_flow_fields` wrote; a wrong shape raises."""
+    session_id = fields["session_id"]
+    return PendingFlow(
+        code_verifier=_text(fields["code_verifier"]),
+        return_to=_text(fields["return_to"]),
+        browser_binding=_text(fields["browser_binding"]),
+        created_at=created_at,
+        session_id=None if session_id is None else uuid.UUID(_text(session_id)),
+        touch=None if fields["touch"] is None else _touch_from_fields(fields["touch"]),
+    )
+
+
+def _touch_from_fields(fields: dict[str, Any]) -> TouchFlow:
+    """Read back the ``touch`` part of a stored flow; a wrong shape raises."""
+    presence = fields["presence"]
+    result = fields["result"]
+    if not isinstance(fields["run_approval"], bool):
+        raise TypeError("run_approval")
+    return TouchFlow(
+        challenge_id=uuid.UUID(_text(fields["challenge_id"])),
+        request_id=uuid.UUID(_text(fields["request_id"])),
+        tenant_id=uuid.UUID(_text(fields["tenant_id"])),
+        reason=_text(fields["reason"]),
+        run_approval=fields["run_approval"],
+        result=None if result is None else _text(result),
+        nonce=_text(fields["nonce"]),
+        presence=None
+        if presence is None
+        else TouchPresence(
+            acr=_text(presence["acr"]),
+            amr=tuple(_text(method) for method in _list(presence["amr"])),
+            auth_time=_whole_number(presence["auth_time"]),
+        ),
+        grant_card=_text(fields["grant_card"]),
+    )
+
+
+def _text(value: object) -> str:
+    """*value* when it is a string; a ``TypeError`` otherwise."""
+    if not isinstance(value, str):
+        raise TypeError("expected a string")
+    return value
+
+
+def _list(value: object) -> list[object]:
+    """*value* when it is a list; a ``TypeError`` otherwise."""
+    if not isinstance(value, list):
+        raise TypeError("expected a list")
+    return value
+
+
+def _whole_number(value: object) -> int:
+    """*value* when it is a whole number (not a bool); a ``TypeError`` otherwise."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("expected a whole number")
+    return value
+
+
+#: Process-wide verifier store. It holds no flows itself (they are in
+#: the database); reset under test via
+#: :func:`reset_verifier_store_for_testing`.
 _VERIFIER_STORE: PKCEVerifierStore = PKCEVerifierStore()
 
 
@@ -297,10 +461,8 @@ def get_verifier_store() -> PKCEVerifierStore:
 def reset_verifier_store_for_testing() -> None:
     """Replace the process-wide store with a fresh instance.
 
-    Test-only -- production never resets the store under a running
-    process. Tests that exercise multiple end-to-end flows under
-    :class:`pytest.MonkeyPatch` call this between cases so a verifier
-    from a prior flow never leaks into the current one.
+    Test-only. The flows are in the database, which every test gets
+    fresh; this only drops a store a test swapped in.
     """
     global _VERIFIER_STORE
     _VERIFIER_STORE = PKCEVerifierStore()

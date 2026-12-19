@@ -57,6 +57,7 @@ def egress_values(
         "            except:\n"
         f'              - "{pod_range}"\n'
         f'              - "{service_range}"\n'
+        '              - "169.254.0.0/16"\n'
         f"{closed}"
     )
 
