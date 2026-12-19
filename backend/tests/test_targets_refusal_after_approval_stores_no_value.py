@@ -136,7 +136,16 @@ async def _no_target() -> None:
         assert (await session.execute(select(TargetORM))).scalars().all() == []
 
 
-async def test_a_refused_realm_after_approval_stores_the_field_not_the_value() -> None:
+def _skip_check_before_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Take away the check before the wait, so the call meets the handler's check."""
+    monkeypatch.delitem(_validate._PARAMS_CHECKS, TARGETS_REGISTER_OP_ID)
+
+
+async def test_a_refused_realm_after_approval_stores_the_field_not_the_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The check before the wait refuses this realm too.
+    _skip_check_before_wait(monkeypatch)
     made = f"m{secrets.token_hex(6)}"
 
     ran = await _approve_and_run(
@@ -190,7 +199,11 @@ async def test_a_long_map_key_after_approval_is_stored_by_its_place(
     await _no_target()
 
 
-async def test_a_refused_vault_login_mount_keeps_its_fixed_reason() -> None:
+async def test_a_refused_vault_login_mount_keeps_its_fixed_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The check before the wait refuses this mount too.
+    _skip_check_before_wait(monkeypatch)
     made = f"m{secrets.token_hex(6)}"
     params = {
         "name": "vault-01",
