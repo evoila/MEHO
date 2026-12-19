@@ -90,6 +90,7 @@ import yaml
 from meho_backplane.auth.principal_block_run import finish_without_block_check
 from meho_backplane.auth.send_check import to_thread_checked
 from meho_backplane.connectors._shared.vault_creds import strip_credential_value
+from meho_backplane.connectors._shared.yaml_text import YamlTextError, load_yaml_text
 from meho_backplane.connectors.base import ConnectorOwnMessage
 from meho_backplane.connectors.rke2._rke2_bin import (
     RKE2_BIN_NOT_FOUND_EXIT,
@@ -925,11 +926,19 @@ async def rke2_config_update(
     _check_approved_key_diff(config_key_diff(current, merged))
     try:
         new_text = yaml.safe_dump(merged, default_flow_style=False, sort_keys=False)
-        reparsed = yaml.safe_load(new_text)
     except (yaml.YAMLError, ValueError, TypeError):
         # The YAML message can quote a value of the config, so it is not used.
         raise Rke2WriteOwnMessageError(
             f"the merged config for {path} could not be written as YAML. Nothing was written."
+        ) from None
+    # Read the new text back with the reader config.get and config.update use,
+    # so the op never writes a file (too large, or with an alias) it cannot
+    # read again. YamlTextError names at most a line number.
+    try:
+        _, reparsed = load_yaml_text(new_text)
+    except YamlTextError as exc:
+        raise Rke2WriteOwnMessageError(
+            f"the merged config for {path} {exc}. Nothing was written."
         ) from None
     if reparsed != merged:
         raise Rke2WriteOwnMessageError(

@@ -150,7 +150,9 @@ T3 (#2430) adds two more **approval-gated node-write ops**
   handler reads the current file the way `config.get` does
   (`read_server_config`: links are resolved and checked, and a read that is
   not known good stops the update), applies the operator's key-level `patch`
-  (`semantics: merge|replace`), validates it re-parses, and writes it back
+  (`semantics: merge|replace`), checks the new text reads back the same
+  with `load_yaml_text` (so it never writes a file over 1 MiB or with an
+  alias that `config.get` would refuse), and writes it back
   atomically (temp in the same folder, `chmod 0600` + `chown root:root`,
   `mv`). The new body goes to the write script on **stdin**, never on the
   command line, so the join token does not show in the node's process list.

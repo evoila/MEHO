@@ -49,6 +49,7 @@ from sqlalchemy import select
 
 import meho_backplane.connectors.rke2  # noqa: F401 -- import for registry side-effects
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.connectors._shared.yaml_text import MAX_YAML_TEXT_BYTES
 from meho_backplane.connectors.rke2 import Rke2SshConnector
 from meho_backplane.connectors.rke2.ops_read import Rke2ConfigReadError
 from meho_backplane.connectors.rke2.ops_write import (
@@ -692,6 +693,54 @@ async def test_config_update_merge_that_is_not_yaml_raises_before_the_write() ->
         mock_cmd.return_value = _proc(stdout="", exit_status=0)
         with pytest.raises(Rke2WriteError, match="could not be written as YAML"):
             await connector.config_update(_TARGET, {"patch": {"a": object()}})
+    assert mock_cmd.await_count == 1  # read only, nothing written
+
+
+@pytest.mark.asyncio
+async def test_config_update_merge_over_the_size_cap_raises_before_the_write() -> None:
+    """A merge the readers would refuse as too large is not written.
+
+    The current file is under 1 MiB, so config.get reads it; the patch makes
+    the merged file larger than 1 MiB.
+    """
+    connector = Rke2SshConnector()
+    current = f"token: {_TOKEN_CANARY}\nnote: {'a' * (MAX_YAML_TEXT_BYTES - 1024)}\n"
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout=current, exit_status=0)
+        with pytest.raises(
+            Rke2WriteError, match=r"is larger than 1 MiB\. Nothing was written"
+        ) as exc:
+            await connector.config_update(_TARGET, {"patch": {"extra": "b" * 4096}})
+    assert mock_cmd.await_count == 1  # read only, nothing written
+    assert _TOKEN_CANARY not in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_config_update_merge_just_under_the_size_cap_is_written() -> None:
+    connector = Rke2SshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.side_effect = [
+            _proc(stdout="", exit_status=0),
+            _proc(stdout="===RKE2_CONFIG_WRITTEN===\n", exit_status=0),
+        ]
+        result = await connector.config_update(
+            _TARGET, {"patch": {"note": "a" * (MAX_YAML_TEXT_BYTES - 1024)}}
+        )
+    assert result["updated"] is True
+    assert mock_cmd.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_config_update_merge_the_dump_writes_as_an_alias_raises_before_the_write() -> None:
+    """One value used under two keys dumps as an anchor and alias, which the readers refuse."""
+    connector = Rke2SshConnector()
+    shared = ["10.0.0.1", "10.0.0.2"]
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout="", exit_status=0)
+        with pytest.raises(Rke2WriteError, match="anchor or alias"):
+            await connector.config_update(
+                _TARGET, {"patch": {"tls-san": shared, "node-ip": shared}}
+            )
     assert mock_cmd.await_count == 1  # read only, nothing written
 
 
