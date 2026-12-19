@@ -304,7 +304,9 @@ def test_the_target_digest_is_keyed_not_a_plain_hash() -> None:
     target.extras = {"api_key": _MADE_UP_SECRET}
     identity = {field: getattr(target, field, None) for field in _TARGET_FIELDS}
 
-    assert _hash(target) != _rebuilt_hash(target_digest=_plain_digest(identity), headers_digest=None)
+    assert _hash(target) != _rebuilt_hash(
+        target_digest=_plain_digest(identity), headers_digest=None
+    )
 
 
 def test_the_header_digest_is_keyed_not_a_plain_hash() -> None:
