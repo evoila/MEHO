@@ -59,7 +59,7 @@ import httpx
 import pytest
 import respx
 from cryptography.fernet import Fernet
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -133,6 +133,8 @@ _HX_HEADERS = {"HX-Request": "true"}
 #: The route-module symbol patched so the handlers get a reconstructed
 #: operator without a live JWKS round-trip.
 _RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes.lift_ui_operator"
+#: The shared soft lift the Pending tab uses to put "waiting for you" first.
+_SOFT_LIFT = "meho_backplane.ui.roles.lift_ui_operator"
 
 #: The route-module symbol the approve handler calls after committing the
 #: decision; mocked so the test does not drive the live dispatcher.
@@ -5197,3 +5199,66 @@ def test_modal_names_the_steps_of_the_run_that_ask_for_their_own_approval() -> N
     assert note == ASK_AGAIN_NOTE
     old = _render_modal_of(_seed_request(tenant_id=_TENANT_A, proposed_effect=effect))
     assert 'data-testid="approval-ask-again' not in old
+
+
+# ---------------------------------------------------------------------------
+# Pending tab order: a swapped or dead session fails closed
+# ---------------------------------------------------------------------------
+
+#: The token check inside the shared lift.
+_VERIFY_TOKEN = "meho_backplane.ui.roles.verify_access_token_with_refresh"
+_PENDING_LIST = "/ui/approvals/list?tab=pending"
+
+
+def test_pending_tab_token_of_a_second_tenant_answers_401() -> None:
+    """A token for another tenant is not the session's: 401, not a list in plain order."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_tenant(_TENANT_B, "tenant-b")
+    _seed_request(tenant_id=_TENANT_A, op_id="vsphere.vm.create")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+    other_tenant = _operator(tenant_id=_TENANT_B)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(_VERIFY_TOKEN, new_callable=AsyncMock, return_value=(None, other_tenant)):
+            response = client.get(_PENDING_LIST, headers=_HX_HEADERS)
+
+    assert response.status_code == 401
+    assert "vsphere.vm.create" not in response.text
+
+
+@pytest.mark.parametrize(
+    "detail", ["session_expired", "ui_session_required", "ui_session_identity_mismatch"]
+)
+def test_pending_tab_dead_or_swapped_session_answers_401(detail: str) -> None:
+    """A dead, gone or swapped session is passed on as 401, not shown in plain order."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_request(tenant_id=_TENANT_A, op_id="vsphere.vm.create")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(
+            _SOFT_LIFT,
+            new_callable=AsyncMock,
+            side_effect=HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail),
+        ):
+            response = client.get(_PENDING_LIST, headers=_HX_HEADERS)
+
+    assert response.status_code == 401
+    assert "vsphere.vm.create" not in response.text
+
+
+def test_pending_tab_token_check_outage_shows_plain_order() -> None:
+    """When the token check cannot finish, the list still shows, with no 'waiting for you' mark."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_request(tenant_id=_TENANT_A, op_id="vsphere.vm.create")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(_SOFT_LIFT, new_callable=AsyncMock, side_effect=RuntimeError("key server down")):
+            response = client.get(_PENDING_LIST, headers=_HX_HEADERS)
+
+    assert response.status_code == 200, response.text
+    assert "vsphere.vm.create" in response.text

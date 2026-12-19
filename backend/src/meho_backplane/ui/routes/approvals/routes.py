@@ -232,6 +232,7 @@ from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 # Re-exported: the sibling approvals modules call ``_routes.lift_ui_operator``
 # so one patch point covers the whole surface in tests.
 from meho_backplane.ui.roles import lift_ui_operator as lift_ui_operator
+from meho_backplane.ui.roles import resolve_ui_operator
 from meho_backplane.ui.routes.approvals.access import require_ui_approvals_access
 from meho_backplane.ui.routes.approvals.render import (
     RESULT_STATE_PILL,
@@ -362,24 +363,6 @@ _APPROVALS_PATH: Final[str] = "/ui/approvals"
 _require_session = Depends(require_ui_approvals_access)
 #: The bell badge only: every console page loads it, so it never refuses.
 _require_any_session = Depends(require_ui_session)
-
-
-async def _operator_or_none(session: UISessionContext) -> Operator | None:
-    """Return the session's :class:`Operator`, or ``None`` when it cannot be checked.
-
-    The Pending tab uses it to put the requests this person may approve
-    first. The list pages are open with the session alone, and a list is
-    still useful without that order. So any failed check (a session that
-    ended, a tenant switched in another tab, the sign-in service not
-    reachable) shows the plain order with no "waiting for you" mark,
-    instead of an error. The decision routes keep the strict
-    :func:`lift_ui_operator`.
-    """
-    try:
-        return await lift_ui_operator(session)
-    except Exception as exc:
-        log.warning("ui_approvals_waiting_order_skipped", error=type(exc).__name__)
-        return None
 
 
 def _is_htmx(request: Request) -> bool:
@@ -860,7 +843,7 @@ async def _build_history_context(
         resolved_order = "oldest"
     else:
         resolved_order = "newest"
-    operator = await _operator_or_none(session) if pending_tab else None
+    operator = await resolve_ui_operator(session) if pending_tab else None
     waiting: set[uuid.UUID] = set()
     if operator is not None:
         rows, has_more, waiting = await _list_pending_waiting_first(

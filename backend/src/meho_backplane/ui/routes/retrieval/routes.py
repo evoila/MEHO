@@ -118,14 +118,13 @@ from meho_backplane.retrieval.usage import (
     parse_since,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator_read
-from meho_backplane.ui.auth.session_ref import session_ref
 from meho_backplane.ui.csrf import (
     CSRF_COOKIE_NAME,
     mint_csrf_token,
     set_csrf_cookie,
     verify_csrf_token,
 )
-from meho_backplane.ui.roles import lift_ui_operator
+from meho_backplane.ui.roles import lift_ui_operator, resolve_ui_operator
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_retrieval_router"]
@@ -173,30 +172,6 @@ _SINCE_OPTIONS: Final[tuple[str, ...]] = ("24h", "7d", "30d", "90d")
 #: surface has the same ``operator`` floor as its REST twin. The surface only
 #: reads, so a Reader gets ``operator_required`` also on its ``POST`` forms.
 _require_session = Depends(require_ui_operator_read)
-
-
-async def _resolve_operator_softly(session: UISessionContext) -> Operator | None:
-    """Reconstruct the operator for the read-only page render, failing **soft**.
-
-    The diagnostics Source / Kind datalists need the operator on the
-    ``GET /ui/retrieval`` render (enumerated own-tenant + own-principal). They
-    must keep rendering even when the JWT round-trip can't complete (a
-    transient JWKS outage, a session revoked in the gap since the middleware
-    check). So any failure projects to ``None`` -- the datalists render empty --
-    mirroring the soft-hide posture
-    :func:`~meho_backplane.ui.routes.connectors.operator.resolve_role_probe`
-    uses. Every ``POST`` handler reconstructs the operator for real, and the
-    substrate's own tenant + per-principal predicates stay authoritative.
-    """
-    try:
-        return await lift_ui_operator(session)
-    except Exception as exc:
-        log.info(
-            "ui_retrieval_operator_probe_unavailable",
-            session_ref=session_ref(session.session_id),
-            reason=type(exc).__name__,
-        )
-        return None
 
 
 async def _load_retrieval_facets(operator: Operator | None) -> RetrievalFacets:
@@ -373,7 +348,9 @@ async def _render_retrieval_index(
     diagnostics form's ``hx-headers`` echo passes the double-submit check.
     """
     csrf_token = mint_csrf_token(str(session.session_id))
-    operator = await _resolve_operator_softly(session)
+    # The datalists need the operator; ``None`` (token check failed) renders
+    # them empty. Each POST lifts the operator strictly.
+    operator = await resolve_ui_operator(session)
     facets = await _load_retrieval_facets(operator)
     context: dict[str, object] = {
         **_diagnostics_form_context(
