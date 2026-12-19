@@ -88,6 +88,7 @@ from meho_backplane.mcp import router as mcp_router
 from meho_backplane.middleware import RequestContextMiddleware
 from meho_backplane.settings import get_settings
 from tests._container_ready import start_test_container
+from tests._kb_ingest_root import use_shared_ingest_root
 from tests._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from tests._oidc_jwt_helpers import ISSUER as _ISSUER
 from tests._pgvector_image import pgvector_test_image
@@ -306,6 +307,7 @@ def kb_ingest_root(
     clears it again on teardown.
     """
     monkeypatch.setenv("KB_INGEST_ROOT", str(tmp_path))
+    use_shared_ingest_root(monkeypatch)
     get_settings.cache_clear()
     return tmp_path
 

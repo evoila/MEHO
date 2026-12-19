@@ -47,6 +47,7 @@ from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import get_settings
 from meho_backplane.untrusted_text import BLOCK_START, DATA_NOTICE
 from tests._kb_embedding_stub import fake_embedding_service
+from tests._kb_ingest_root import use_shared_ingest_root
 from tests.mcp_test_fixtures import (
     build_operator,
     client_with_operator,  # noqa: F401 — pytest-discovered fixture
@@ -68,6 +69,7 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[N
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("KB_INGEST_ROOT", str(tmp_path))
+    use_shared_ingest_root(monkeypatch)
     monkeypatch.delenv("KB_SIMILAR_MIN_SCORE", raising=False)
     monkeypatch.setenv("KB_SIMILAR_CHECK", "true")
     get_settings.cache_clear()

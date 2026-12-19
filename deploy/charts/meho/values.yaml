@@ -587,6 +587,7 @@ config:
   # `kbIngestRoot` via `extraVolumes` + `extraVolumeMounts`, or repoint
   # this value to wherever the content lives. A chassis-only deploy
   # that never ingests carries the default harmlessly.
+  # Each tenant ingests only from its own folder `<kbIngestRoot>/<tenant_id>`.
   kbIngestRoot: "/opt/meho/kb-ingest"
   # -- Reverse-proxy trust list. The backplane Dockerfile invokes uvicorn with
   # `--proxy-headers`, which honours `X-Forwarded-Proto` /

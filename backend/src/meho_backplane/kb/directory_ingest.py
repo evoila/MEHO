@@ -46,20 +46,21 @@ from meho_backplane.lesson_header import add_candidate_expiry
 from meho_backplane.retrieval.indexer import compute_body_hash
 from meho_backplane.settings import get_settings
 
-__all__ = ["KbIngestRootError", "ingest_directory"]
+__all__ = ["KbIngestRootError", "ingest_directory", "tenant_ingest_root"]
 
 
 class KbIngestRootError(ValueError):
-    """The requested ingest directory resolves outside ``KB_INGEST_ROOT``.
+    """The requested ingest directory resolves outside the tenant's ingest root.
 
     Raised by :meth:`KbService.ingest_directory` before any file is
     read when the supplied directory -- after :func:`os.path.realpath`
     follows every symlink and normalises ``..`` segments -- does not
-    land within the configured :attr:`~meho_backplane.settings.Settings.kb_ingest_root`.
-    This is the path-traversal / local-file-inclusion guard for the
-    privileged bulk-ingest surface (#101 rows L8 + L14): a
-    ``tenant_admin`` cannot point the ingest at an arbitrary ``.md``
-    file elsewhere on the backplane host.
+    land within the caller's tenant folder ``<KB_INGEST_ROOT>/<tenant_id>``
+    (:func:`tenant_ingest_root`). This is the path-traversal /
+    local-file-inclusion guard for the privileged bulk-ingest surface
+    (#101 rows L8 + L14): a ``tenant_admin`` cannot point the ingest at
+    an arbitrary ``.md`` file elsewhere on the backplane host, nor at
+    another tenant's folder under the shared root.
 
     Subclass of :class:`ValueError` -- same parent as
     :class:`~meho_backplane.kb.schemas.InvalidKbSlugError` -- so a
@@ -68,8 +69,17 @@ class KbIngestRootError(ValueError):
     """
 
 
-def _resolve_within_ingest_root(directory: Path) -> Path:
-    """Resolve *directory* and confirm it lands within ``KB_INGEST_ROOT``.
+def tenant_ingest_root(tenant_id: uuid.UUID) -> Path:
+    """Return the ingest folder of *tenant_id*: ``<KB_INGEST_ROOT>/<tenant_id>``.
+
+    Each tenant ingests only from its own folder, so one tenant's admin
+    cannot read the content another tenant placed under the shared root.
+    """
+    return Path(get_settings().kb_ingest_root) / str(tenant_id)
+
+
+def _resolve_within_ingest_root(directory: Path, tenant_id: uuid.UUID) -> Path:
+    """Resolve *directory* and confirm it lands within the tenant's ingest root.
 
     Both the configured root and the requested directory are resolved
     -- :func:`os.path.realpath` follows symlinks and collapses ``..`` --
@@ -81,14 +91,25 @@ def _resolve_within_ingest_root(directory: Path) -> Path:
     directory may itself be a link when its real location is inside
     the root. Returns the resolved directory (the walker re-resolves
     idempotently); raises :class:`KbIngestRootError` when it escapes
-    the root (#101 L8 + L14).
+    the root (#101 L8 + L14). The root is the tenant's own folder
+    (:func:`tenant_ingest_root`), so a sibling tenant's folder is
+    outside it too. Only the shared root is resolved: the tenant
+    folder itself must not be a link, or ``<root>/<tenant-A>`` linked
+    to ``<root>/<tenant-B>`` would let tenant A read tenant B's files.
     """
-    root_dir = os.path.join(os.path.realpath(get_settings().kb_ingest_root), "")
+    tenant_root = tenant_ingest_root(tenant_id)
+    root_path = os.path.join(os.path.realpath(tenant_root.parent), tenant_root.name)
+    if os.path.islink(root_path):
+        raise KbIngestRootError(
+            f"kb_ingest_path_outside_root: this tenant's ingest root "
+            f"{root_path} is a link, so nothing under it can be ingested"
+        )
+    root_dir = os.path.join(root_path, "")
     real_dir = os.path.join(os.path.realpath(directory), "")
     if not real_dir.startswith(root_dir):
         raise KbIngestRootError(
             f"kb_ingest_path_outside_root: {directory} resolves to "
-            f"{real_dir}, which is outside the configured ingest root "
+            f"{real_dir}, which is outside this tenant's ingest root "
             f"{root_dir}"
         )
     return Path(real_dir)
@@ -122,8 +143,8 @@ async def ingest_directory(
     Parameters
     ----------
     directory
-        Path to the kb directory. Confined to ``KB_INGEST_ROOT``
-        by :func:`_resolve_within_ingest_root` (raises
+        Path to the kb directory. Confined to the tenant's folder
+        ``<KB_INGEST_ROOT>/<tenant_id>`` by :func:`_resolve_within_ingest_root` (raises
         :class:`KbIngestRootError` on escape, #101). Must exist and
         be a directory; otherwise :class:`NotADirectoryError` /
         :class:`FileNotFoundError` propagates. Inside it, only
@@ -141,8 +162,8 @@ async def ingest_directory(
     if dry_run:
         # A dry run changes nothing, so the request needs no audit row (#3757).
         note_preview()
-    # Confine to KB_INGEST_ROOT before any read; dry-run too (#101).
-    resolved = _resolve_within_ingest_root(directory)
+    # Confine to the tenant's ingest folder before any read; dry-run too (#101).
+    resolved = _resolve_within_ingest_root(directory, tenant_id)
     counts: Counter[_IngestAction] = Counter()
     errors: list[str] = []
     ingested_at = datetime.now(UTC)

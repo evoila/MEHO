@@ -215,7 +215,7 @@ class KbService:
         Sorted pre-walk; slugs claimed by two or more files are reported
         as conflicts and not written; per-file errors are counted and
         the run continues. Raises :class:`KbIngestRootError` when
-        *directory* resolves outside ``KB_INGEST_ROOT`` (#101).
+        *directory* resolves outside ``<KB_INGEST_ROOT>/<tenant_id>`` (#101).
         """
         return await _ingest_directory(directory, tenant_id, dry_run=dry_run)
 

@@ -156,6 +156,7 @@ from meho_backplane.kb.similar import KbSimilarEntry, check_new_entry
 from meho_backplane.kb.stale_revision import KbStaleRevisionError
 from meho_backplane.lesson_header import header_rows
 from meho_backplane.settings import get_settings
+from meho_backplane.ui.auth.human import ensure_ui_human
 from meho_backplane.ui.auth.middleware import (
     UISessionContext,
     require_ui_admin,
@@ -244,6 +245,17 @@ async def _require_tenant_admin(session_ctx: UISessionContext) -> None:
     )
     if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(status_code=403, detail="tenant_admin_required")
+    # A machine login may not change knowledge entries, the same as on REST.
+    ensure_ui_human(operator)
+
+
+async def _person_admin_session(session_ctx: UISessionContext = _require_admin) -> UISessionContext:
+    """Admit a ``tenant_admin`` console login that is a person (upload writes)."""
+    await _require_tenant_admin(session_ctx)
+    return session_ctx
+
+
+_require_person_admin = Depends(_person_admin_session)
 
 
 def _highlight_query_terms(snippet: str, query: str) -> str:
@@ -779,7 +791,7 @@ def build_kb_router() -> APIRouter:
     @router.post("/ui/kb/upload", response_class=HTMLResponse)
     async def kb_upload_single(
         request: Request,
-        session: UISessionContext = _require_admin,
+        session: UISessionContext = _require_person_admin,
         file: UploadFile = File(...),
         slug: str = Form(default=""),
         create_anyway: bool = Form(default=False),
@@ -810,7 +822,7 @@ def build_kb_router() -> APIRouter:
     @router.post("/ui/kb/upload/bulk", response_class=HTMLResponse)
     async def kb_upload_bulk(
         request: Request,
-        session: UISessionContext = _require_admin,
+        session: UISessionContext = _require_person_admin,
         file: list[UploadFile] = File(...),
         create_anyway: bool = Form(default=False),
     ) -> HTMLResponse:

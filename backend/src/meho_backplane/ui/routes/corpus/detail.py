@@ -19,7 +19,7 @@ per-collection surface the table rows link to:
   the ``ref`` value.
 * ``POST /ui/corpus/collections/{collection_key}/probe`` -- the HTMX
   re-probe action. ``tenant_admin``-gated server-side via
-  :func:`resolve_operator_or_403`. Calls the in-process
+  :func:`resolve_human_admin_or_403`. Calls the in-process
   :func:`probe_collection` service inside the route's open transaction
   (mirrors ``api/v1/doc_collections.py``); a :class:`CorpusUnavailable`
   rolls the transaction back and renders a 503 alert fragment (the row's
@@ -119,7 +119,7 @@ from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_opera
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
 from meho_backplane.ui.routes.connectors.operator import (
     OperatorRoleProbe,
-    resolve_operator_or_403,
+    resolve_human_admin_or_403,
     resolve_role_probe,
 )
 from meho_backplane.ui.routes.corpus.routes import _resolve_operator
@@ -141,7 +141,7 @@ _COLLECTION_KEY_MAX = 128
 _require_operator_dep = Depends(require_ui_operator)
 _get_session_dep = Depends(get_session)
 _role_probe_dep = Depends(resolve_role_probe)
-_require_admin_dep = Depends(resolve_operator_or_403)
+_require_admin_dep = Depends(resolve_human_admin_or_403)
 
 
 def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:

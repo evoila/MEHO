@@ -27,6 +27,7 @@ from meho_backplane.lesson_header import LessonHeaderError
 from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import get_settings
 from tests._kb_embedding_stub import fake_embedding_service
+from tests._kb_ingest_root import use_shared_ingest_root
 from tests._switches_off import kb_plain_sentences_off  # noqa: F401 — pytest-discovered fixture
 
 OWNER = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
@@ -40,6 +41,7 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("KB_INGEST_ROOT", str(tmp_path))
+    use_shared_ingest_root(monkeypatch)
     monkeypatch.setenv("KB_SHARED_TENANT_IDS", str(OWNER))
     get_settings.cache_clear()
     yield
