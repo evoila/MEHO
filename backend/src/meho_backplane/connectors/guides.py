@@ -191,9 +191,20 @@ def parse_guide(text: str, source: str) -> Guide:
         front = loader.get_single_data()
     except _FrontError as exc:
         raise GuideError(source, f"front block {exc}") from None
-    except (yaml.YAMLError, RecursionError, ValueError, TypeError, AttributeError) as exc:
+    except (
+        yaml.YAMLError,
+        RecursionError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        IndexError,
+        OverflowError,
+    ) as exc:
         # Past its own errors the safe loader raises ValueError for a date
-        # that does not exist and AttributeError for an empty ``!!timestamp``.
+        # that does not exist, AttributeError for a bad ``!!timestamp``,
+        # KeyError for a bad ``!!bool``, IndexError for an empty ``!!int``
+        # and OverflowError for a huge sexagesimal ``!!float``.
         raise GuideError(source, f"front block is not valid YAML ({type(exc).__name__})") from None
     finally:
         loader.dispose()
@@ -233,13 +244,16 @@ def load_guides_from_dirs(dirs: Iterable[Path]) -> list[Guide]:
     guides: list[Guide] = []
     seen: dict[str, str] = {}
     for folder in dirs:
-        if folder.is_symlink():
-            raise GuideError(str(folder), "is a link; a guides folder must be a real folder")
-        if not folder.exists():
+        mode = _lstat_mode(folder)
+        if mode is None:
             continue
-        if not folder.is_dir():
+        if stat.S_ISLNK(mode):
+            raise GuideError(str(folder), "is a link; a guides folder must be a real folder")
+        if not stat.S_ISDIR(mode):
             raise GuideError(str(folder), "is not a folder")
-        for path in sorted(folder.glob("*.md")):
+        for path in _list_folder(folder):
+            if path.suffix != ".md":
+                continue
             guide = parse_guide(_read_guide(path), str(path))
             if guide.id in seen:
                 raise GuideError(str(path), f"id {guide.id!r} is also used by {seen[guide.id]}")
@@ -256,11 +270,16 @@ def discover_connector_guides(connectors_root: Path | None = None) -> list[Guide
     """
     root = connectors_root or Path(__file__).parent
     folders: list[Path] = []
-    for path in sorted(root.iterdir()):
-        if path.is_symlink():
+    for path in _list_folder(root):
+        mode = _lstat_mode(path)
+        if mode is None:
+            continue
+        if stat.S_ISLNK(mode):
             raise GuideError(str(path), "is a link; connector folders must be real folders")
-        init = path / "__init__.py"
-        if path.is_dir() and not init.is_symlink() and init.is_file():
+        if not stat.S_ISDIR(mode):
+            continue
+        init_mode = _lstat_mode(path / "__init__.py")
+        if init_mode is not None and stat.S_ISREG(init_mode):
             folders.append(path / "guides")
     return load_guides_from_dirs(folders)
 
@@ -329,9 +348,33 @@ def validate_guide_operations(
     return errors
 
 
+def _lstat_mode(path: Path) -> int | None:
+    """Return the file mode of *path* without following a link.
+
+    ``None`` means nothing is there. Any other error (such as no right to
+    look into the parent folder) raises :class:`GuideError`, because
+    ``Path.exists()`` and friends would hide it and so skip guides quietly.
+    """
+    try:
+        return os.lstat(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        raise GuideError(str(path), f"cannot be read ({type(exc).__name__})") from None
+
+
+def _list_folder(folder: Path) -> list[Path]:
+    """List *folder* in a stable order; an unreadable folder raises."""
+    try:
+        return sorted(folder.iterdir())
+    except OSError as exc:
+        raise GuideError(str(folder), f"cannot be read ({type(exc).__name__})") from None
+
+
 def _read_guide(path: Path) -> str:
     """Read one guide file: a real file (not a link), at most the size cap."""
-    if path.is_symlink():
+    mode = _lstat_mode(path)
+    if mode is not None and stat.S_ISLNK(mode):
         raise GuideError(str(path), "is a link; a guide must be a real file")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:

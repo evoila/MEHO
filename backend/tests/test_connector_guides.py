@@ -97,6 +97,10 @@ def test_valid_cross_connector_guide() -> None:
         ("---\nid: 2001-02-30\n---\nbody\n", "not valid YAML (ValueError)"),
         ("---\nid: !!timestamp x\n---\nbody\n", "not valid YAML (AttributeError)"),
         ("---\nid: !!int x\n---\nbody\n", "not valid YAML (ValueError)"),
+        ("---\nid: !!bool x\n---\nbody\n", "not valid YAML (KeyError)"),
+        ('---\nid: !!int ""\n---\nbody\n', "not valid YAML (IndexError)"),
+        ('---\nid: !!float ""\n---\nbody\n', "not valid YAML (IndexError)"),
+        ("---\nid: !!float 1" + ":1" * 400 + "\n---\nbody\n", "not valid YAML (OverflowError)"),
         ("---\n? [a]\n: b\n---\nbody\n", "not valid YAML"),
         (
             _guide_text().replace(
@@ -321,6 +325,35 @@ def test_unreadable_file_is_refused(tmp_path: Path) -> None:
         path.chmod(0o600)
 
 
+_NO_READ = pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0, reason="root reads any folder"
+)
+
+
+@_NO_READ
+def test_unreadable_guides_folder_is_refused(tmp_path: Path) -> None:
+    folder = tmp_path / "guides"
+    _write(folder, "a.md", _guide_text())
+    folder.chmod(0)
+    try:
+        with pytest.raises(GuideError, match="cannot be read"):
+            load_guides_from_dirs([folder])
+    finally:
+        folder.chmod(0o700)
+
+
+@_NO_READ
+def test_guides_folder_inside_a_closed_folder_is_refused(tmp_path: Path) -> None:
+    closed = tmp_path / "vmware"
+    _write(closed / "guides", "a.md", _guide_text())
+    closed.chmod(0)
+    try:
+        with pytest.raises(GuideError, match="cannot be read"):
+            load_guides_from_dirs([closed / "guides"])
+    finally:
+        closed.chmod(0o700)
+
+
 def _package(root: Path, name: str) -> Path:
     folder = root / name
     folder.mkdir(parents=True)
@@ -362,6 +395,41 @@ def test_discover_refuses_a_linked_connector_folder(tmp_path: Path) -> None:
     (root / "vmware").symlink_to(outside)
     with pytest.raises(GuideError, match="is a link"):
         discover_connector_guides(root)
+
+
+@_NO_READ
+def test_discover_refuses_an_unreadable_connector_folder(tmp_path: Path) -> None:
+    folder = _package(tmp_path, "vmware")
+    _write(folder / "guides", "a.md", _guide_text())
+    folder.chmod(0)
+    try:
+        with pytest.raises(GuideError, match="cannot be read"):
+            discover_connector_guides(tmp_path)
+    finally:
+        folder.chmod(0o700)
+
+
+@_NO_READ
+def test_discover_refuses_an_unreadable_guides_folder(tmp_path: Path) -> None:
+    guides = _package(tmp_path, "vmware") / "guides"
+    _write(guides, "a.md", _guide_text())
+    guides.chmod(0)
+    try:
+        with pytest.raises(GuideError, match="cannot be read"):
+            discover_connector_guides(tmp_path)
+    finally:
+        guides.chmod(0o700)
+
+
+@_NO_READ
+def test_discover_refuses_an_unreadable_connectors_root(tmp_path: Path) -> None:
+    _package(tmp_path / "connectors", "vmware")
+    (tmp_path / "connectors").chmod(0)
+    try:
+        with pytest.raises(GuideError, match="cannot be read"):
+            discover_connector_guides(tmp_path / "connectors")
+    finally:
+        (tmp_path / "connectors").chmod(0o700)
 
 
 def test_discover_refuses_a_linked_guides_folder(tmp_path: Path) -> None:

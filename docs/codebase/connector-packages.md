@@ -1130,6 +1130,8 @@ Run `vmware.host.list` first.
   twice, and its nesting and number of values are capped.
 - A link (symlink) is refused: a connector folder, a `guides` folder or a
   guide file must be the real thing. So is a special file, such as a pipe.
+- A folder or file that cannot be read (for example, no read right) is
+  refused too. It is not treated as empty.
 
 `discover_connector_guides` walks every package folder (one with an
 `__init__.py`) under `connectors/`, the same folders the start-up check
