@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Which Vault role runs the ``vault.sys.policy.*`` ops, and the delete check (#3945).
+"""Which Vault role runs the ``vault.sys.*`` ops, and the policy delete check (#3945).
 
-* Each policy handler logs in under the target's ``extras["vault_role"]``
-  (on ``extras["vault_mount"]``), like the KV, auth and token-role ops. A
-  target without a role keeps the deployment default (``meho-mcp``).
+* Each ``vault.sys.*`` handler that logs in (policy, seal status, mounts and
+  auth lists, enable and tune, cluster reads) logs in under the target's
+  ``extras["vault_role"]`` (on ``extras["vault_mount"]``), like the KV, auth
+  and token-role ops. A target without a role keeps the deployment default
+  (``meho-mcp``). A role Vault refuses fails the call; MEHO does not try
+  the default role instead.
 * ``vault.sys.policy.delete`` checks ``delete`` on ``sys/policy/<name>``
   before MEHO asks for approval. Without it, the call is refused with
   ``write_capability_denied`` and no approval request is written.
@@ -26,9 +29,25 @@ import pytest
 from sqlalchemy import func, select
 
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.vault import VaultClientError
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.connectors.schemas import AuthModel, OperationResult
 from meho_backplane.connectors.vault import VaultConnector, register_vault_sys_typed_operations
+from meho_backplane.connectors.vault.ops_sys import (
+    vault_sys_auth_list,
+    vault_sys_mounts_list,
+    vault_sys_seal_status,
+)
+from meho_backplane.connectors.vault.ops_sys_bootstrap import (
+    vault_sys_auth_enable,
+    vault_sys_auth_tune,
+    vault_sys_mounts_enable,
+    vault_sys_mounts_tune,
+)
+from meho_backplane.connectors.vault.ops_sys_cluster import (
+    vault_sys_ha_status,
+    vault_sys_raft_autopilot_state,
+)
 from meho_backplane.connectors.vault.ops_sys_policy import (
     vault_sys_policy_delete,
     vault_sys_policy_delete_capability_preflight,
@@ -150,6 +169,17 @@ _HANDLERS = [
     pytest.param(vault_sys_policy_list, {}, id="list"),
     pytest.param(vault_sys_policy_write, {"name": _POLICY, "policy": "# body\n"}, id="write"),
     pytest.param(vault_sys_policy_delete, {"name": _POLICY}, id="delete"),
+    pytest.param(vault_sys_seal_status, {}, id="seal-status"),
+    pytest.param(vault_sys_mounts_list, {}, id="mounts-list"),
+    pytest.param(vault_sys_auth_list, {}, id="auth-list"),
+    pytest.param(vault_sys_auth_enable, {"method_type": "approle", "path": "ci"}, id="auth-enable"),
+    pytest.param(
+        vault_sys_mounts_enable, {"backend_type": "kv", "path": "kv2"}, id="mounts-enable"
+    ),
+    pytest.param(vault_sys_auth_tune, {"path": "ci"}, id="auth-tune"),
+    pytest.param(vault_sys_mounts_tune, {"path": "kv2"}, id="mounts-tune"),
+    pytest.param(vault_sys_ha_status, {}, id="ha-status"),
+    pytest.param(vault_sys_raft_autopilot_state, {}, id="raft-autopilot"),
 ]
 
 
@@ -174,6 +204,35 @@ async def test_handlers_keep_the_default_role_without_a_target_role(
     await handler(_make_operator(), _make_vault_target(), params)
 
     assert fake.auth.jwt.login_calls == [_DEFAULT_LOGIN]
+
+
+@pytest.mark.parametrize(("handler", "params"), _HANDLERS)
+async def test_handlers_do_not_fall_back_when_vault_refuses_the_target_role(
+    monkeypatch: pytest.MonkeyPatch, handler: Any, params: dict[str, Any]
+) -> None:
+    fake = install_fake_client(monkeypatch, login_exc=hvac.exceptions.Forbidden("role denied"))
+    target = _make_vault_target(vault_role="meho-vault-admin", vault_mount="jwt-meho")
+
+    with pytest.raises(VaultClientError):
+        await handler(_make_operator(), target, params)
+
+    assert fake.auth.jwt.login_calls == [_TARGET_LOGIN]
+
+
+async def test_two_targets_each_log_in_under_their_own_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = install_fake_client(monkeypatch)
+    first = _make_vault_target(vault_role="meho-vault-admin", vault_mount="jwt-meho")
+    second = _make_vault_target(vault_role="meho-read-only")
+
+    await vault_sys_mounts_list(_make_operator(), first, {})
+    await vault_sys_mounts_list(_make_operator(), second, {})
+
+    assert fake.auth.jwt.login_calls == [
+        _TARGET_LOGIN,
+        {"role": "meho-read-only", "jwt": "op-jwt", "path": "jwt"},
+    ]
 
 
 def test_only_the_delete_has_a_permission_check() -> None:

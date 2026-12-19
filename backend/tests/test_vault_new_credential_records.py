@@ -14,6 +14,10 @@
   (``operation_run.result``). An agent gets the same answer as a person.
   Without ``store.vault_kv`` the call is refused before Vault is asked.
   When the Vault write fails, MEHO destroys the new SecretID.
+* The approval card of ``vault.auth.approle.generate_secret_id`` shows the
+  role, the AppRole mount, the CIDR lists and ``metadata`` the call sets
+  (secret-looking keys hidden) and the KV place, the same place the
+  approved call writes to.
 
 Vault is faked in-process (``tests/_vault_fakes.py``).
 """
@@ -36,9 +40,13 @@ from meho_backplane.connectors.vault import (
     register_vault_identity_token_operations,
     register_vault_typed_operations,
 )
+from meho_backplane.connectors.vault.ops_auth_approle_secret_id import (
+    _generate_secret_id_preview,
+)
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, OperationRun
 from meho_backplane.operations import dispatch
+from meho_backplane.operations._preview import PreviewContext
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
@@ -83,7 +91,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> _FakeClient:
     return install_fake_client(monkeypatch)
 
 
-def _operator(sub: str) -> Operator:
+def _operator(sub: str, tenant_id: uuid.UUID = _TENANT_ID) -> Operator:
     # The person who approves is a MEHO-SA-Operator: only that group or an
     # admin may approve another person's high-risk change (#3328).
     return Operator(
@@ -91,7 +99,7 @@ def _operator(sub: str) -> Operator:
         name=None,
         email=None,
         raw_jwt="fake.jwt.value",
-        tenant_id=_TENANT_ID,
+        tenant_id=tenant_id,
         tenant_role=TenantRole.OPERATOR,
         self_approver=sub == "approver",
     )
@@ -316,3 +324,198 @@ async def test_a_failed_vault_write_destroys_the_new_secret_id(
     assert ("could NOT destroy" in text) is destroy_fails
     assert "fake-secret-id-lost" not in text
     assert "fake-secret-id-lost" not in await _audit_blob()
+
+
+async def _parked_card(
+    params: dict[str, Any], tenant_id: uuid.UUID = _TENANT_ID
+) -> ApprovalRequest:
+    parked = await dispatch(
+        operator=_operator("requester", tenant_id),
+        connector_id="vault-1.x",
+        op_id=_SECRET_ID_OP,
+        target=None,
+        params=params,
+    )
+    assert parked.status == "awaiting_approval", parked
+    async with get_sessionmaker()() as session:
+        request = await session.get(
+            ApprovalRequest, uuid.UUID(parked.extras["approval_request_id"])
+        )
+    assert request is not None
+    return request
+
+
+async def test_the_approval_card_shows_the_role_the_cidrs_and_the_kv_place(
+    fake: _FakeClient, _registered: None
+) -> None:
+    params = {
+        **_SECRET_ID_PARAMS,
+        "mount": "approle-ci",
+        "cidr_list": ["10.0.0.0/24"],
+        "token_bound_cidrs": ["10.0.0.5/32", "10.0.0.6/32"],
+        "metadata": {"team": "build"},
+    }
+
+    request = await _parked_card(params)
+
+    assert dict(request.proposed_effect)["preview"] == {
+        "resource": "approle_secret_id",
+        "mount": "approle-ci",
+        "role_name": "ci",
+        "cidr_list": ["10.0.0.0/24"],
+        "token_bound_cidrs": ["10.0.0.5/32", "10.0.0.6/32"],
+        "metadata": {"team": "build"},
+        "stored_to": {"kind": "vault_kv", "mount": "secret", "path": _KV_PATH, "field": "sid"},
+    }
+    # Waiting for approval makes no SecretID.
+    assert fake.auth.approle.generate_secret_id_calls == []
+
+
+async def test_the_approved_call_writes_to_the_place_on_the_card(
+    fake: _FakeClient, _registered: None
+) -> None:
+    fake.auth.approle.secret_id = "fake-secret-id-card"
+    request = await _park_and_approve(_SECRET_ID_OP, _SECRET_ID_PARAMS)
+    card = dict(request.proposed_effect)["preview"]
+
+    answer = await resume_dispatch_after_approval(
+        operator=_operator("approver"), request=request, params=None
+    )
+
+    assert answer.status == "ok", answer
+    stored_to = {k: v for k, v in answer.result["stored_to"].items() if k != "version"}
+    assert stored_to == card["stored_to"]
+    assert "fake-secret-id-card" not in json.dumps(card)
+
+
+async def test_the_card_shows_the_defaults_and_no_cidrs_the_call_does_not_set(
+    fake: _FakeClient, _registered: None
+) -> None:
+    request = await _parked_card({"role_name": "ci", "store": {"vault_kv": {"path": _KV_PATH}}})
+
+    assert dict(request.proposed_effect)["preview"] == {
+        "resource": "approle_secret_id",
+        "mount": "approle",
+        "role_name": "ci",
+        "stored_to": {
+            "kind": "vault_kv",
+            "mount": "secret",
+            "path": _KV_PATH,
+            "field": "secret_id",
+        },
+    }
+
+
+async def test_each_tenant_sees_only_its_own_kv_place_on_its_card(
+    fake: _FakeClient, _registered: None
+) -> None:
+    other_tenant = uuid.UUID("00000000-0000-0000-0000-00000000c7ee")
+    other_path = f"tenants/{other_tenant}/ci/approle"
+
+    first = await _parked_card(_SECRET_ID_PARAMS)
+    second = await _parked_card(
+        {"role_name": "ci", "store": {"vault_kv": {"path": other_path}}}, other_tenant
+    )
+
+    assert first.tenant_id == _TENANT_ID
+    assert second.tenant_id == other_tenant
+    assert dict(first.proposed_effect)["preview"]["stored_to"]["path"] == _KV_PATH
+    assert dict(second.proposed_effect)["preview"]["stored_to"]["path"] == other_path
+    assert _KV_PATH not in json.dumps(dict(second.proposed_effect))
+
+
+async def test_the_card_hides_a_secret_looking_metadata_value(
+    fake: _FakeClient, _registered: None
+) -> None:
+    made_up = "made-up-metadata-secret-7f3a"
+    params = {**_SECRET_ID_PARAMS, "metadata": {"team": "build", "api_token": made_up}}
+
+    request = await _parked_card(params)
+
+    card = dict(request.proposed_effect)["preview"]
+    assert card["metadata"]["team"] == "build"
+    assert card["metadata"]["api_token"] != made_up
+    assert made_up not in json.dumps(dict(request.proposed_effect))
+
+
+async def test_the_card_hides_a_bearer_token_under_a_plain_metadata_key(
+    fake: _FakeClient, _registered: None
+) -> None:
+    made_up = "madeupbearertoken7f3a9c2e5d1b"
+    params = {**_SECRET_ID_PARAMS, "metadata": {"team": "build", "note": f"Bearer {made_up}"}}
+
+    request = await _parked_card(params)
+
+    card = dict(request.proposed_effect)["preview"]
+    assert card["metadata"]["team"] == "build"
+    assert made_up not in json.dumps(dict(request.proposed_effect))
+
+
+async def test_the_card_names_the_mount_the_call_uses_when_it_has_slashes(
+    fake: _FakeClient, _registered: None
+) -> None:
+    fake.auth.approle.secret_id = "fake-secret-id-slashes"
+    request = await _park_and_approve(_SECRET_ID_OP, {**_SECRET_ID_PARAMS, "mount": "/approle-ci/"})
+    card = dict(request.proposed_effect)["preview"]
+
+    answer = await resume_dispatch_after_approval(
+        operator=_operator("approver"), request=request, params=None
+    )
+
+    assert answer.status == "ok", answer
+    assert card["mount"] == "approle-ci"
+    assert answer.result["mount"] == card["mount"]
+    assert fake.auth.approle.generate_secret_id_calls[-1]["mount_point"] == card["mount"]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        pytest.param({}, id="empty"),
+        pytest.param({"role_name": "ci", "cidr_list": "10.0.0.0/24"}, id="cidr-not-a-list"),
+        pytest.param({"role_name": "ci", "store": None}, id="store-null"),
+        pytest.param({"role_name": "ci", "store": {"vault_kv": {"path": ""}}}, id="empty-path"),
+        pytest.param({"role_name": "ci", "mount": "   ", "metadata": "team"}, id="blank-mount"),
+        pytest.param({"role_name": "ci", "mount": None, "metadata": None}, id="mount-null"),
+    ],
+)
+async def test_the_card_skips_what_the_call_does_not_set_well(params: dict[str, Any]) -> None:
+    """The params check refuses these calls before they wait; the card still does not crash."""
+    ctx = PreviewContext(
+        descriptor=None,  # type: ignore[arg-type]
+        connector_instance=None,
+        operator=_operator("requester"),
+        target=None,
+        params=params,
+    )
+
+    card = await _generate_secret_id_preview(ctx)
+
+    assert card is not None
+    assert "stored_to" not in card
+    assert "cidr_list" not in card
+    assert "metadata" not in card
+    assert card["mount"] == "approle"
+
+
+async def test_the_card_takes_the_default_kv_mount_and_field_for_blank_values() -> None:
+    ctx = PreviewContext(
+        descriptor=None,  # type: ignore[arg-type]
+        connector_instance=None,
+        operator=_operator("requester"),
+        target=None,
+        params={
+            "role_name": "ci",
+            "store": {"vault_kv": {"mount": "  ", "path": _KV_PATH, "field": " "}},
+        },
+    )
+
+    card = await _generate_secret_id_preview(ctx)
+
+    assert card is not None
+    assert card["stored_to"] == {
+        "kind": "vault_kv",
+        "mount": "secret",
+        "path": _KV_PATH,
+        "field": "secret_id",
+    }

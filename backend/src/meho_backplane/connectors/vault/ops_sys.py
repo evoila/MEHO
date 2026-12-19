@@ -83,8 +83,9 @@ the existing test seam — ``monkeypatch.setattr(vault_module,
 The three authenticated ops (``seal_status`` is unauthenticated on
 Vault's side, but routing it through the operator client keeps the
 audit attribution uniform and costs one extra OIDC login) forward the
-operator's JWT via
-:func:`~meho_backplane.auth.vault.vault_client_for_operator`, exactly
+operator's JWT, under the target's ``vault_role`` / ``vault_mount`` when
+it names them, via
+:func:`~meho_backplane.connectors.vault.target_auth.vault_client_for_target`, exactly
 like ``vault.kv.read``. Their hvac calls are wrapped in
 :func:`asyncio.to_thread` because hvac is synchronous (``requests``-
 based) and FastAPI does not auto-offload blocking I/O inside an
@@ -143,6 +144,7 @@ from meho_backplane.connectors.vault.ops_sys_policy import (
     vault_sys_policy_read,
     vault_sys_policy_write,
 )
+from meho_backplane.connectors.vault.target_auth import vault_client_for_target
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.retrieval.embedding import EmbeddingService
 from meho_backplane.settings import get_settings
@@ -441,7 +443,7 @@ async def vault_sys_seal_status(
 
     Op-id: ``vault.sys.seal_status``.
 
-    Routes through :func:`~meho_backplane.auth.vault.vault_client_for_operator`
+    Routes through :func:`~meho_backplane.connectors.vault.target_auth.vault_client_for_target`
     for uniform per-operator audit attribution even though the Vault
     endpoint itself is unauthenticated. The hvac
     ``sys.read_seal_status()`` call is offloaded with
@@ -459,7 +461,7 @@ async def vault_sys_seal_status(
         Any error hvac raises from the seal-status read.
     """
     _ = params  # schema-validated empty object; no inputs to extract.
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         return await to_thread_checked(client.sys.read_seal_status)
 
 
@@ -471,7 +473,7 @@ async def vault_sys_mounts_list(
     Op-id: ``vault.sys.mounts.list``.
 
     Forwards the operator JWT via
-    :func:`~meho_backplane.auth.vault.vault_client_for_operator` (the
+    :func:`~meho_backplane.connectors.vault.target_auth.vault_client_for_target` (the
     mounts list is authenticated on Vault's side). The blocking hvac
     call runs in a worker thread.
 
@@ -490,7 +492,7 @@ async def vault_sys_mounts_list(
         Any error hvac raises from the mounts read.
     """
     _ = params
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         response = await to_thread_checked(client.sys.list_mounted_secrets_engines)
         # hvac returns the full Vault envelope ({request_id, data, ...}).
         # The mount map lives under ``data``; fall back to the whole
@@ -518,7 +520,7 @@ async def vault_sys_auth_list(
         Any error hvac raises from the auth-methods read.
     """
     _ = params
-    async with _auth_vault.vault_client_for_operator(operator) as client:
+    async with vault_client_for_target(operator, target) as client:
         response = await to_thread_checked(client.sys.list_auth_methods)
         auth_methods = response.get("data", response) if isinstance(response, dict) else response
         return {"auth_methods": auth_methods}

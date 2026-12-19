@@ -47,7 +47,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 from urllib.parse import quote
 
 import httpx
@@ -84,7 +84,7 @@ from meho_backplane.connectors.schemas import (
 )
 from meho_backplane.connectors.target_form import CredentialField, CredentialWay, TargetField
 
-__all__ = ["RabbitMqConnector", "RabbitMqMethodNotAllowedError"]
+__all__ = ["RabbitMqConnector", "RabbitMqMethodNotAllowedError", "RabbitMqVhostRefusedError"]
 
 _log = structlog.get_logger(__name__)
 
@@ -118,6 +118,38 @@ def _assert_read_method(method: str) -> str:
             f"RabbitMqConnector permits only {sorted(_READ_METHODS)}; got {method!r}"
         )
     return normalized
+
+
+class RabbitMqVhostRefusedError(ValueError):
+    """A ``vhost`` that could climb out of the scoped path was given to a vhost-scoped read.
+
+    Refused: a ``/``-separated part that is ``.`` or ``..``, a backslash, a
+    control character, or an encoded dot or slash (``%2e``, ``%2f``). Percent-
+    encoding keeps dots, so ``..`` alone would become a dot segment
+    (``/api/queues/..`` is ``/api``); the rest could turn into one at a proxy
+    that decodes or rewrites the path. Raised before any wire call.
+    """
+
+
+#: Encoded dot and slash, compared in lower case.
+_ENCODED_PATH_TOKENS: Final = ("%2e", "%2f")
+
+
+def _vhost_segment(vhost: object) -> str:
+    """Return *vhost* percent-encoded as one path segment, or refuse a traversal shape."""
+    text = str(vhost)
+    reason: str | None = None
+    if any(part in (".", "..") for part in text.split("/")):
+        reason = "it has a . or .. part"
+    elif "\\" in text:
+        reason = "it has a backslash"
+    elif any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
+        reason = "it has a control character"
+    elif any(token in text.lower() for token in _ENCODED_PATH_TOKENS):
+        reason = "it has an encoded dot or slash"
+    if reason is not None:
+        raise RabbitMqVhostRefusedError(f"vhost {text!r} is refused: {reason}")
+    return quote(text, safe="")
 
 
 def _basic_auth_header(username: str, password: str) -> str:
@@ -314,7 +346,7 @@ class RabbitMqConnector(HttpConnector):
     ) -> Any:
         """GET *base_path*, appending a percent-encoded ``/{vhost}`` when supplied."""
         vhost = params.get("vhost")
-        path = base_path if not vhost else f"{base_path}/{quote(str(vhost), safe='')}"
+        path = base_path if not vhost else f"{base_path}/{_vhost_segment(vhost)}"
         return await self._read(target, path, operator=operator, redact=redact)
 
     async def _head(

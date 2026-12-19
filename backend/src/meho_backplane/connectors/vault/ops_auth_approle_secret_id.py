@@ -25,6 +25,10 @@ Steps, in this order:
 
 Errors name the exception class only. The Vault client message is never
 passed on.
+
+The approval card (:func:`_generate_secret_id_preview`) shows the role, the
+AppRole mount, the CIDR lists the call sets and the KV place, with the same
+defaults the handler uses. It reads no Vault and holds no SecretID.
 """
 
 from __future__ import annotations
@@ -46,6 +50,11 @@ from meho_backplane.connectors.vault.target_auth import vault_client_for_target
 from meho_backplane.connectors.vault.tenant_scope import (
     VaultTenantScopeError,
     enforce_tenant_scope,
+)
+from meho_backplane.operations._preview import (
+    PreviewContext,
+    _redact_echoed_params,
+    register_preview_builder,
 )
 from meho_backplane.operations._secret_values import register_plain_fields
 from meho_backplane.operations._validate import params_problem, register_params_check
@@ -109,11 +118,17 @@ def check_secret_id_store(params: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _destination_parts(kv: Mapping[str, Any]) -> tuple[str, str, str]:
+    """``(mount, path, field)`` of the KV place, with defaults. No check."""
+    mount = str(kv.get("mount") or "").strip() or _DEFAULT_KV_MOUNT
+    path = str(kv["path"]).strip()
+    field_name = str(kv.get("field") or "").strip() or DEFAULT_SECRET_ID_FIELD
+    return mount, path, field_name
+
+
 def _destination(operator: Operator, kv: Mapping[str, Any]) -> tuple[str, str, str]:
     """``(mount, path, field)`` with defaults, after the path shape and tenant checks."""
-    mount = str(kv.get("mount") or _DEFAULT_KV_MOUNT).strip()
-    path = str(kv["path"]).strip()
-    field_name = str(kv.get("field") or DEFAULT_SECRET_ID_FIELD).strip()
+    mount, path, field_name = _destination_parts(kv)
     try:
         _kv_ops._extract_mount_and_path("vault.kv.patch", {"mount": mount, "path": path})
         enforce_tenant_scope(operator, mount=mount, path=path, read_only=False)
@@ -231,7 +246,47 @@ async def vault_auth_approle_generate_secret_id(
     return result
 
 
+async def _generate_secret_id_preview(ctx: PreviewContext) -> dict[str, Any] | None:
+    """Approval card: which role gets a SecretID, from where it may log in, where it goes.
+
+    A CIDR list or ``metadata`` is shown only when the call sets it; without
+    a CIDR list the role's own bindings apply. ``metadata`` goes into the
+    token's metadata and can feed policy templates, so the approver sees it,
+    with values under secret-looking keys and secret-looking values (a
+    bearer token, a JWT) hidden. The mount is cleaned like
+    :func:`path_param` cleans it, so the card names the mount the call uses.
+    """
+    params = ctx.params
+    preview: dict[str, Any] = {
+        "resource": "approle_secret_id",
+        "mount": str(params.get("mount") or "").strip().strip("/") or "approle",
+        "role_name": str(params.get("role_name", "")).strip(),
+    }
+    for name in ("cidr_list", "token_bound_cidrs"):
+        if isinstance(params.get(name), list):
+            preview[name] = [str(cidr) for cidr in params[name]]
+    if isinstance(params.get("metadata"), Mapping):
+        tenant = str(ctx.operator.tenant_id) if ctx.operator.tenant_id is not None else None
+        preview["metadata"] = _redact_echoed_params(
+            dict(params["metadata"]),
+            connector_id=ctx.connector_id,
+            tenant=tenant,
+            op_id=ctx.descriptor.op_id,
+        )
+    kv = _kv_store(params)
+    if kv is not None:
+        mount, path, field_name = _destination_parts(kv)
+        preview["stored_to"] = {
+            "kind": "vault_kv",
+            "mount": mount,
+            "path": path,
+            "field": field_name,
+        }
+    return preview
+
+
 register_params_check(GENERATE_SECRET_ID_OP, check_secret_id_store)
+register_preview_builder(GENERATE_SECRET_ID_OP, _generate_secret_id_preview)
 # The accessor is a handle to destroy the SecretID, the TTL a number of
 # seconds. Neither is the SecretID.
 register_plain_fields(GENERATE_SECRET_ID_OP, ("secret_id_accessor", "secret_id_ttl"))
