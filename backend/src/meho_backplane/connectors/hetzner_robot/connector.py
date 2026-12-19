@@ -90,6 +90,7 @@ from meho_backplane.connectors._shared.cache_key import (
     target_entry_keys,
     target_secret_cache_key,
 )
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.secret_readers import SecretReaders
 from meho_backplane.connectors._shared.system_operator import (
@@ -553,40 +554,11 @@ class HetznerRobotConnector(HttpConnector):
         op_id: str,
         params: dict[str, Any],
     ) -> OperationResult:
-        """Legacy shim — delegates to the G0.6 dispatcher.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        Mirrors :meth:`HarborConnector.execute`'s shape.  Post-G0.6 callers
-        (``/api/v1/operations/call``, MCP ``call_operation``) construct a real
-        :class:`Operator` and call :func:`meho_backplane.operations.dispatch`
-        directly — they don't reach this method.
-
-        The connector's natural key is encoded as the dispatcher's
-        ``connector_id``: ``"hetzner-rest-2026.04"`` →
-        (product=``"hetzner"``, version=``"2026.04"``,
-        impl_id=``"hetzner-rest"``).
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
         """
-        from uuid import UUID
-
-        from meho_backplane.auth.operator import Operator, TenantRole
-        from meho_backplane.operations import dispatch
-
-        operator = Operator(
-            sub="system:hetzner-rest-connector-shim",
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=UUID(int=0),
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
-        connector_id = f"{self.impl_id}-{self.version}"
-        return await dispatch(
-            operator=operator,
-            connector_id=connector_id,
-            op_id=op_id,
-            target=target,
-            params=params,
-        )
+        return await dispatch_as_shim(self, target, op_id, params)
 
     async def invalidate_credentials(self, target: HetznerRobotTargetLike) -> None:
         """Duck-typed credential-eviction hook for the dispatch path (#2396).

@@ -43,6 +43,7 @@ import structlog
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors._shared.cache_key import target_cache_key
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.login_mark import login_request
 from meho_backplane.connectors._shared.secret_readers import SecretReaders
@@ -472,32 +473,11 @@ class PhpipamConnector(HttpConnector):
         op_id: str,
         params: dict[str, Any],
     ) -> OperationResult:
-        """Old entry point. Sends the call through the dispatcher.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        This path runs as MEHO's system identity, which cannot read the
-        target's secret, so a phpIPAM call through it fails on purpose.
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
         """
-        from uuid import UUID
-
-        from meho_backplane.auth.operator import TenantRole
-        from meho_backplane.operations import dispatch
-
-        operator = Operator(
-            sub="system:phpipam-rest-connector-shim",
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=UUID(int=0),
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
-        return await dispatch(
-            operator=operator,
-            connector_id=f"{self.impl_id}-{self.version}",
-            op_id=op_id,
-            target=target,
-            params=params,
-        )
+        return await dispatch_as_shim(self, target, op_id, params)
 
     # ------------------------------------------------------------------
     # Typed operations (bodies in reads.py and writes.py)

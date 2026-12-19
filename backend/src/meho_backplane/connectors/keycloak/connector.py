@@ -97,6 +97,7 @@ from meho_backplane.connectors._shared.cache_key import (
     target_entry_keys,
     target_secret_cache_key,
 )
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.login_mark import login_request
 from meho_backplane.connectors._shared.secret_readers import SecretReaders
@@ -1668,45 +1669,15 @@ class KeycloakConnector(HttpConnector):
         op_id: str,
         params: dict[str, Any],
     ) -> OperationResult:
-        """Dispatcher shim -- delegates to the G0.6 operator-aware dispatch path.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        Mirrors :meth:`VcfLogsConnector.execute`. The connector ships no
-        ops in T1, so any ``op_id`` resolves to ``unknown_op`` at the
-        dispatcher; the shim exists for ABC compatibility and so T2's ops
-        are reachable without touching this method. Synthesises a minimal
-        system :class:`~meho_backplane.auth.operator.Operator`; the
-        connector's natural key is encoded as the dispatcher's
-        ``connector_id`` per ``parse_connector_id``
-        (``"keycloak-admin-26.x"`` -> ("keycloak", "26.x",
-        "keycloak-admin")).
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
         """
-        from uuid import UUID
-
-        from meho_backplane.auth.operator import Operator as _Operator
-        from meho_backplane.auth.operator import TenantRole
-        from meho_backplane.operations import dispatch
-
-        operator = _Operator(
-            sub="system:keycloak-admin-connector-shim",
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=UUID(int=0),
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
-        connector_id = f"{self.impl_id}-{self.version}"
         # The inner call is a run of its own: its approval card and the check
         # before an approved run read the realm, and use no check that an outer
         # run passed.
         with self._realm_checks.run():
-            return await dispatch(
-                operator=operator,
-                connector_id=connector_id,
-                op_id=op_id,
-                target=target,
-                params=params,
-            )
+            return await dispatch_as_shim(self, target, op_id, params)
 
     async def invalidate_credentials(self, target: KeycloakTargetLike) -> None:
         """Drop the kept admin token for *target* (#2396, #3879).
