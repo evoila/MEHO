@@ -72,7 +72,9 @@ _PREVIEW: dict[str, Any] = {
     "query": {},
     "redacted_body": None,
 }
-_PREVIEW["preview_hash"] = preview_module.compute_preview_hash(_PREVIEW)
+_PREVIEW["preview_hash"] = preview_module.compute_preview_hash(
+    _PREVIEW, tenant_id=_TENANT_ID, target=None
+)
 
 
 @pytest.fixture(autouse=True)
@@ -974,7 +976,7 @@ async def test_operator_resume_is_refused_when_the_preview_changed(
 async def test_operator_resume_is_refused_when_the_preview_no_longer_builds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    request = await _park_approved(None, preview_hash=preview_module.compute_preview_hash(_PREVIEW))
+    request = await _park_approved(None, preview_hash=_PREVIEW["preview_hash"])
     _fixed_preview(monkeypatch, {"status": "error", "error": "unknown_op"})
     calls = _spy_dispatch(monkeypatch)
 
@@ -990,9 +992,7 @@ async def test_operator_resume_runs_when_the_preview_matches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target_id = await _persist_target("vc-preview-same")
-    request = await _park_approved(
-        target_id, preview_hash=preview_module.compute_preview_hash(_PREVIEW)
-    )
+    request = await _park_approved(target_id, preview_hash=_PREVIEW["preview_hash"])
     _fixed_preview(monkeypatch, _PREVIEW)
     calls = _spy_dispatch(monkeypatch)
 

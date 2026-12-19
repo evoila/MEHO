@@ -313,19 +313,20 @@ async def test_preview_hash_of_a_credential_write_changes_with_a_hidden_value(
     await _seed_target()
     first_params = _write_arguments(_SECRET)["params"]
     second_params = _write_arguments(_OTHER_SECRET)["params"]
+    target = _FakeTarget(name="gh-prod")
 
     first = await preview_dispatch(
         operator=_make_operator(),
         connector_id="gh-rest-3",
         op_id=_WRITE_OP,
-        target=_FakeTarget(name="gh-prod"),
+        target=target,
         params=first_params,
     )
     second = await preview_dispatch(
         operator=_make_operator(),
         connector_id="gh-rest-3",
         op_id=_WRITE_OP,
-        target=_FakeTarget(name="gh-prod"),
+        target=target,
         params=second_params,
     )
 
@@ -341,7 +342,7 @@ async def test_preview_hash_of_a_credential_write_changes_with_a_hidden_value(
             op_id=_WRITE_OP,
             connector_id="gh-rest-3",
             operator=_make_operator(),
-            target=_FakeTarget(name="gh-prod"),
+            target=target,
             params=params,
             preview_hash=first["preview_hash"],
             proposed_effect=None,
@@ -371,11 +372,12 @@ async def test_preview_of_a_call_that_is_not_a_credential_write_is_unchanged(
         embedding=stub_embedding_service.encode_one.return_value,
     )
 
+    target = _FakeTarget(name="gh-prod")
     envelope = await preview_dispatch(
         operator=_make_operator(),
         connector_id="gh-rest-3",
         op_id=_PLAIN_OP,
-        target=_FakeTarget(name="gh-prod"),
+        target=target,
         params={
             "owner": "evoila",
             "repo": "meho",
@@ -387,7 +389,9 @@ async def test_preview_of_a_call_that_is_not_a_credential_write_is_unchanged(
     assert envelope["query"] is None
     assert envelope["redacted_body"] == {"title": "plain", "password": "plain-field-text"}
     assert PARAMS_DIGEST_KEY not in envelope
-    assert envelope["preview_hash"] == compute_preview_hash(envelope)
+    assert envelope["preview_hash"] == compute_preview_hash(
+        envelope, tenant_id=_make_operator().tenant_id, target=target
+    )
 
 
 @pytest.mark.asyncio
