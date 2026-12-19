@@ -200,7 +200,7 @@ _LLM_INSTRUCTIONS: dict[str, Any] = {
         "The call waits for approval and then runs with the same params. "
         "The new target is not probed yet. Call targets.probe with its name, "
         "so MEHO detects the product and version and picks the right "
-        "connector implementation. The probe runs at once, with no approval."
+        "connector implementation."
     ),
 }
 

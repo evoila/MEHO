@@ -92,7 +92,7 @@ login, a runner or a service login with no pairing.
   - targets: list, show and probe (MEHO asks the policy of `targets.probe`
     first);
   - topology: the seven reads, and the refresh inside its read scope;
-  - connectors: the list;
+  - connectors: the list, and one connector by its id;
   - its own requests: ask for, show and end its own run approval; run its own
     approved request again; read the result of, or withdraw, its own
     approval request.
