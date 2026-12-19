@@ -23,7 +23,7 @@ trust context of an inbound request:
 
 ## Overview
 
-The registry is moulded on the `targets` registry (`db/models.py`,
+The registry is moulded on the `targets` registry (`db/models/`,
 `targets/`, `api/v1/targets.py`): a per-tenant table with a partial unique
 index on `name`, a nullable `secret_ref` Vault path, an `extras` JSONB
 escape hatch, and a `deleted_at` soft-delete. Three things differ from
@@ -42,7 +42,7 @@ soft-deleted tombstone frees the `name`/`slug` for re-use (the `targets`
 
 ## Key types
 
-- **`EventSource`** (`db/models.py`) — the ORM row. Columns: `id`,
+- **`EventSource`** (`db/models/broadcast.py`) — the ORM row. Columns: `id`,
   `tenant_id` (FK), `name`, `slug`, `kind`, `auth_strategy`, `secret_ref`,
   `status`, `extras` (JSONB), `created_by_sub`, `created_at`,
   `updated_at`, `deleted_at`. `kind` / `auth_strategy` / `status` are
@@ -167,4 +167,4 @@ columns, keeping the schema to #2880's explicit column set.
 - Initiative #2877 (inbound event ingestion), Task #2880.
 - `docs/codebase/connectors-secret-broker.md` — the custody discipline.
 - `docs/codebase/migrations.md` — the additive-only migration contract.
-- `db/models.py` `Target` / `EventSource`; `api/v1/targets.py` — the mould.
+- `db/models/` `Target` / `EventSource`; `api/v1/targets.py` — the mould.

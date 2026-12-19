@@ -75,7 +75,7 @@ attribution rides `metadata` as `created_by_sub` /
 below) rather than as dedicated columns — no schema migration, and the
 keys surface on every read surface that already returns `metadata`.
 
-### `KbRevision` (`db/models.py`) and `KbEntryRevision` (`kb/schemas.py`)
+### `KbRevision` (`db/models/knowledge.py`) and `KbEntryRevision` (`kb/schemas.py`)
 
 `KbRevision` is the ORM row in `kb_revision` (migration `0110`; migration
 `0146` adds `entry_metadata`):

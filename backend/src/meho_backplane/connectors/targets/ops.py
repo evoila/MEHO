@@ -107,6 +107,10 @@ from meho_backplane.connectors.targets.schemas import (
     TARGETS_REMOVE_RESPONSE_SCHEMA,
 )
 from meho_backplane.connectors.targets.service_refusal import service_refusal_text
+from meho_backplane.connectors.vault.target_auth import (
+    VAULT_MOUNT_EXTRAS_KEY,
+    check_target_login_mount,
+)
 from meho_backplane.connectors.vault.tenant_paths import tenant_secret_ref
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Target as TargetORM
@@ -117,8 +121,21 @@ from meho_backplane.operations.role_floors import register_role_floor
 from meho_backplane.operations.secondary_target_policy import seen_by_caller
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.targets.keycloak_realm_warnings import keycloak_realm_warnings
+from meho_backplane.targets.required_extras import (
+    KEYCLOAK_PRODUCT,
+    KeycloakRealmError,
+    check_keycloak_managed_realm,
+    has_managed_realm,
+)
 from meho_backplane.targets.resolver import resolve_target_by_id
 from meho_backplane.targets.schemas import NO_DESTINATION_SCREEN, TargetCreate
+from meho_backplane.targets.ssrf_guard import (
+    TARGET_NETWORKS_COMMAND,
+    TARGET_SSRF_ALLOWLIST_ENV,
+    TARGET_SSRF_PROTECTED_RANGES_ENV,
+    TargetDestinationBlockedError,
+    assert_public_destination_without_dns,
+)
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
@@ -239,11 +256,72 @@ def model_params_problem(model: type[BaseModel], fields: dict[str, Any]) -> dict
     return None
 
 
-def _register_model_check(params: dict[str, Any]) -> dict[str, Any] | None:
-    return model_params_problem(TargetCreate, params)
+_RESEND = "send the call again. Nothing was stored."
 
 
-register_params_check(TARGETS_REGISTER_OP_ID, _register_model_check)
+def _register_params_check(params: dict[str, Any]) -> dict[str, Any] | None:
+    """Refuse a registration that would fail after approval, before it waits.
+
+    Runs the model check, then the address screen without a DNS lookup
+    (an IP address that is not public and not on the allowlist), then the
+    ``extras`` a product needs (a Keycloak target's realms, a Vault
+    target's login mount). The handler runs the same checks again, and
+    the full address screen, when the approved call starts. No text names
+    a sent value.
+    """
+    problem = model_params_problem(TargetCreate, params)
+    if problem is not None:
+        return problem
+    body = TargetCreate.model_validate(params, context={NO_DESTINATION_SCREEN: True})
+    return _address_problem(body) or _extras_problem(body)
+
+
+def _address_problem(body: TargetCreate) -> dict[str, Any] | None:
+    for field, value in (("host", body.host), ("fqdn", body.fqdn)):
+        if value is None:
+            continue
+        try:
+            assert_public_destination_without_dns(value, body.port)
+        except TargetDestinationBlockedError:
+            return params_problem(
+                field,
+                f"a public address, or one on {TARGET_SSRF_ALLOWLIST_ENV}: this "
+                "address is private, loopback, link-local or not public in another way",
+                "Use a public address, or ask an admin to add the address or its "
+                f"range to {TARGET_SSRF_ALLOWLIST_ENV} (on a Linux server install: "
+                f"{TARGET_NETWORKS_COMMAND}), then {_RESEND}",
+            )
+        except ValueError:
+            return params_problem(
+                field,
+                f"MEHO cannot check the address: its {TARGET_SSRF_ALLOWLIST_ENV} or "
+                f"{TARGET_SSRF_PROTECTED_RANGES_ENV} setting is not valid",
+                f"Ask an admin to fix the setting, then {_RESEND}",
+            )
+    return None
+
+
+def _extras_problem(body: TargetCreate) -> dict[str, Any] | None:
+    if body.product.strip().lower() == KEYCLOAK_PRODUCT and not has_managed_realm(body.extras):
+        return params_problem(
+            "extras.managed_realm",
+            "the realm this Keycloak target manages; a Keycloak target must name one",
+            f"Add extras.managed_realm with the realm name, then {_RESEND}",
+        )
+    try:
+        check_keycloak_managed_realm(body.product, body.extras, quote_value=False)
+    except KeycloakRealmError as exc:
+        return params_problem("extras", exc.fixed_text, f"Fix the realm name, then {_RESEND}")
+    try:
+        check_target_login_mount(body.product, body.extras)
+    except ValueError as exc:
+        return params_problem(
+            f"extras.{VAULT_MOUNT_EXTRAS_KEY}", str(exc), f"Fix the mount path, then {_RESEND}"
+        )
+    return None
+
+
+register_params_check(TARGETS_REGISTER_OP_ID, _register_params_check)
 
 
 async def targets_register(

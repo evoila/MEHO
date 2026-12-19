@@ -56,6 +56,7 @@ from meho_backplane.connectors._shared.cache_key import (
     target_entry_keys,
     target_secret_cache_key,
 )
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.log_host import (
     followed_redirect_status_text,
@@ -68,7 +69,12 @@ from meho_backplane.connectors._shared.system_operator import (
     synthesise_system_operator,
 )
 from meho_backplane.connectors._shared.vault_creds import CredentialsReadError
-from meho_backplane.connectors.adapters.http import HttpConnector, follow_no_redirect
+from meho_backplane.connectors.adapters.http import (
+    HttpConnector,
+    ResponseTooLargeError,
+    _read_capped_json_response,
+    follow_no_redirect,
+)
 from meho_backplane.connectors.proxmox.ops import (
     PROXMOX_READ_OPS,
     READ_METHODS,
@@ -136,6 +142,7 @@ _IDENTITY_ERRORS: tuple[type[BaseException], ...] = (
     OSError,
     VaultClientError,
     CredentialsReadError,
+    ResponseTooLargeError,
 )
 
 
@@ -293,7 +300,9 @@ class ProxmoxConnector(HttpConnector):
                 return cached
             client = await self._http_client(target)
             with login_request():
-                resp = await client.post(
+                resp = await _read_capped_json_response(
+                    client,
+                    "POST",
                     _TICKET_PATH,
                     data={"username": creds.username, "password": creds.password},
                     extensions=self._request_extensions(target),
@@ -636,35 +645,11 @@ class ProxmoxConnector(HttpConnector):
         op_id: str,
         params: dict[str, Any],
     ) -> OperationResult:
-        """Legacy shim — delegates to the G0.6 dispatcher.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        Mirrors :meth:`ArgoCdConnector.execute`. Post-G0.6 callers construct a
-        real :class:`Operator` and call
-        :func:`meho_backplane.operations.dispatch` directly. The connector's
-        natural key encodes as ``"proxmox-api-8.x"`` per ``parse_connector_id``.
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
         """
-        from uuid import UUID
-
-        from meho_backplane.auth.operator import TenantRole
-        from meho_backplane.operations import dispatch
-
-        operator = Operator(
-            sub="system:proxmox-api-connector-shim",
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=UUID(int=0),
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
-        connector_id = f"{self.impl_id}-{self.version}"
-        return await dispatch(
-            operator=operator,
-            connector_id=connector_id,
-            op_id=op_id,
-            target=target,
-            params=params,
-        )
+        return await dispatch_as_shim(self, target, op_id, params)
 
     async def invalidate_credentials(self, target: ProxmoxTargetLike) -> None:
         """Duck-typed credential-eviction hook for the dispatch path (#2396, #3879).

@@ -13,6 +13,9 @@ Exports:
   synthesised system :class:`~meho_backplane.auth.operator.Operator` the
   operator-less connector probe/fingerprint paths thread to the HTTP auth
   surface (G3.9-T1).
+* :mod:`meho_backplane.connectors._shared.execute_shim` — the shared body
+  of the old ``Connector.execute`` shim: it runs an operation through the
+  dispatcher as a system operator named after the connector.
 * :mod:`meho_backplane.connectors._shared.vault_creds` — the single
   reusable operator-context Vault KV-v2 basic-credentials reader
   (G3.9-T2 #941). Every REST connector loader resolves a target's

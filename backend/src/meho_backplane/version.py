@@ -65,6 +65,10 @@ _UNKNOWN: str = "unknown"
 #: scale; the full 40-char value remains available via ``GET /version``.
 _SHA_LABEL_LEN: int = 12
 
+#: Shortest hash a chart calver may carry: ``git rev-parse --short`` gives
+#: at least seven chars.
+_MIN_SHORT_SHA_LEN: int = 7
+
 router = APIRouter(tags=["version"])
 
 
@@ -105,6 +109,21 @@ def build_git_sha() -> str:
     return os.environ.get("GIT_SHA") or _UNKNOWN
 
 
+def _chart_names_this_build(chart_version: str, git_sha: str) -> bool:
+    """Return whether *chart_version* was published for the commit *git_sha*.
+
+    A main push publishes the chart as ``0.1.<YYYYMMDD>-<short-sha>``
+    (``chart.yml``). That value names this build only when its short hash
+    is the start of the image's ``GIT_SHA``. A chart from a git checkout
+    keeps the ``Chart.yaml`` placeholder (``0.2.0``), which names no
+    commit, so it is never shown as the running release (#8359).
+    """
+    _, sep, short_sha = chart_version.rpartition("-")
+    return (
+        bool(sep) and len(short_sha) >= _MIN_SHORT_SHA_LEN and git_sha.startswith(short_sha.lower())
+    )
+
+
 def deployed_version_label() -> str:
     """Return the operator-facing label for the running build.
 
@@ -115,25 +134,39 @@ def deployed_version_label() -> str:
     package ``__version__``, which is pinned to ``0.1.0-dev`` by
     design and never tracks the deployed release).
 
-    Precedence mirrors how meaningful each value is to an operator:
+    Precedence: the running image first, then the chart only when it
+    names the image's commit, because a chart installed from a git
+    checkout or a GitOps repo carries the ``Chart.yaml`` placeholder
+    version, not the release (#8359):
 
-    * ``CHART_VERSION`` — the helm release identity (``0.14.0`` on a
-      tag deploy, ``0.1.<date>-<sha>`` calver on main deploys),
-      rendered with a ``v`` prefix when not already carrying one.
-    * ``GIT_SHA`` — bare-image runs (``docker run`` without the
-      chart): the first 12 hash chars. The Dockerfile defaults the
-      build arg to the literal ``unknown``, which intentionally falls
-      through to the fallback below.
-    * ``"unknown"`` — local ``uvicorn`` runs with no build metadata;
-      the same never-pretend posture ``GET /version`` takes.
+    * ``MEHO_VERSION`` — the release the image was built for (``v0.52.0``),
+      stamped by ``image.yml`` on a ``v*`` tag build, so it is right
+      however the chart was installed.
+    * ``CHART_VERSION`` — the ``0.1.<date>-<sha>`` calver of a main
+      deploy, when its short hash matches ``GIT_SHA``; rendered with a
+      ``v`` prefix when not already carrying one.
+    * ``GIT_SHA`` — any other run: the first 12 hash chars. The
+      Dockerfile defaults the build arg to the literal ``unknown``,
+      which intentionally falls through to the fallback below.
+    * ``"unknown"`` — no build metadata (local ``uvicorn`` runs, a
+      locally built image); the same never-pretend posture
+      ``GET /version`` takes.
     """
+    image_version = (os.environ.get("MEHO_VERSION") or "").strip()
+    if image_version and image_version.lower() != _UNKNOWN:
+        return _with_v(image_version)
+    git_sha = (os.environ.get("GIT_SHA") or "").strip().lower()
+    if not git_sha or git_sha == _UNKNOWN:
+        return _UNKNOWN
     chart_version = os.environ.get("CHART_VERSION")
-    if chart_version:
-        return chart_version if chart_version.startswith("v") else f"v{chart_version}"
-    git_sha = os.environ.get("GIT_SHA")
-    if git_sha and git_sha != _UNKNOWN:
-        return git_sha[:_SHA_LABEL_LEN]
-    return _UNKNOWN
+    if chart_version and _chart_names_this_build(chart_version, git_sha):
+        return _with_v(chart_version)
+    return git_sha[:_SHA_LABEL_LEN]
+
+
+def _with_v(version: str) -> str:
+    """Return *version* with one leading ``v``."""
+    return version if version.startswith("v") else f"v{version}"
 
 
 def _connector_packages_digest(packages: tuple[ConnectorPackage, ...]) -> str:

@@ -382,8 +382,9 @@ write without this content type with HTTP 415.
 
 ### execute() shim
 
-`execute()` synthesises a system `Operator` with
-`sub="system:argocd-api-connector-shim"` and delegates to
+`execute()` calls the shared `dispatch_as_shim` in
+`connectors/_shared/execute_shim.py`. It runs as a system `Operator` with
+`sub="system:argocd-api-connector-shim"` through
 `meho_backplane.operations.dispatch(connector_id="argocd-api-3.x", ...)`.
 Post-G0.6 callers (CLI verbs, MCP `call_operation`, `/api/v1/operations/call`)
 construct a real `Operator` and call `dispatch` directly — they do not use

@@ -12013,7 +12013,7 @@
           "checks"
         ],
         "summary": "Put Assignment",
-        "description": "Replace runner *runner*'s assignment document (a person with tenant_admin).\n\nA service, agent or runner login gets 403 ``human_principal_required``\nand nothing is stored.\n\nValidates every authored item before storing; a failing item is a\nstructured 422 (``assignment_target_unknown`` / ``assignment_op_unknown``\n/ ``assignment_op_not_safe``) and nothing is written.",
+        "description": "Replace runner *runner*'s assignment document (a person with ``tenant_admin``).\n\nValidates every authored item before storing; a failing item is a\nstructured 422 (``assignment_target_unknown`` / ``assignment_op_unknown``\n/ ``assignment_op_not_safe``) and nothing is written.",
         "operationId": "put_assignment_api_v1_checks_assignment__runner__put",
         "parameters": [
           {
@@ -12880,7 +12880,7 @@
           "sensors"
         ],
         "summary": "Run Sensor Now",
-        "description": "Run one sensor once now.\n\n``tenant_admin`` only. The call makes the sensor due at once. The\nrunner runs it at its next tick, with its normal login and rules, and\nthe result shows in the sensor's results. The call never runs the\noperation itself. A paused sensor is 409 ``sensor_paused``: resume it\nfirst. A cross-tenant / absent id is 404 ``sensor_not_found``. A sensor\nthat is already due is fine: the call answers 202 and changes nothing.",
+        "description": "Run one sensor once now.\n\nA person with ``tenant_admin`` only. The call makes the sensor due at once. The\nrunner runs it at its next tick, with its normal login and rules, and\nthe result shows in the sensor's results. The call never runs the\noperation itself. A paused sensor is 409 ``sensor_paused``: resume it\nfirst. A cross-tenant / absent id is 404 ``sensor_not_found``. A sensor\nthat is already due is fine: the call answers 202 and changes nothing.",
         "operationId": "run_sensor_now_api_v1_sensors__sensor_id__run_post",
         "parameters": [
           {

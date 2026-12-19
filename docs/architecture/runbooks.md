@@ -37,7 +37,7 @@ Migration [`0034_runbook_tables_and_audit_correlation`](../../backend/alembic/ve
 
 ### `runbook_templates`
 
-One row per `(tenant_id, slug, version)`. Source: [`db/models.py::RunbookTemplate`](../../backend/src/meho_backplane/db/models.py).
+One row per `(tenant_id, slug, version)`. Source: [`db/models/scheduler.py::RunbookTemplate`](../../backend/src/meho_backplane/db/models/scheduler.py).
 
 | Column                   | Type        | Notes                                                                                                                              |
 |--------------------------|-------------|------------------------------------------------------------------------------------------------------------------------------------|
@@ -53,11 +53,11 @@ One row per `(tenant_id, slug, version)`. Source: [`db/models.py::RunbookTemplat
 | `created_by`, `edited_by`| Text        | Operator subjects. Authoring audit lives on the row alongside the body.                                                            |
 | `created_at`, `edited_at`| timestamptz |                                                                                                                                    |
 
-`(tenant_id, slug, version)` is the canonical natural key (enforced by the only unique index on the table, `runbook_templates_tenant_slug_version_idx`). The **one-draft-per-slug** invariant is **not** DB-enforced — the model's own docstring at [`db/models.py`](../../backend/src/meho_backplane/db/models.py) (the indexes section on `RunbookTemplate`) calls out "no partial-index split". Instead the invariant is enforced at the service layer in [`RunbookTemplateService.create_draft()`](../../backend/src/meho_backplane/runbooks/service.py): the method calls `_resolve_latest_version` for the slug and raises `DuplicateDraftError` if any row exists. The check is read-then-write inside a single async session that does not lock the slug, so two concurrent `create_draft` calls racing on the same fresh slug can both pass the existence check and both insert — the unique index on `(tenant_id, slug, version)` is the backstop that turns the second insert into an integrity error (both inserts land with `version=1`). The TOCTOU window is narrow and authoring is a low-frequency human action; the discipline accepts it rather than pay the cost of an advisory lock or a partial unique index.
+`(tenant_id, slug, version)` is the canonical natural key (enforced by the only unique index on the table, `runbook_templates_tenant_slug_version_idx`). The **one-draft-per-slug** invariant is **not** DB-enforced — the model's own docstring at [`db/models/scheduler.py`](../../backend/src/meho_backplane/db/models/scheduler.py) (the indexes section on `RunbookTemplate`) calls out "no partial-index split". Instead the invariant is enforced at the service layer in [`RunbookTemplateService.create_draft()`](../../backend/src/meho_backplane/runbooks/service.py): the method calls `_resolve_latest_version` for the slug and raises `DuplicateDraftError` if any row exists. The check is read-then-write inside a single async session that does not lock the slug, so two concurrent `create_draft` calls racing on the same fresh slug can both pass the existence check and both insert — the unique index on `(tenant_id, slug, version)` is the backstop that turns the second insert into an integrity error (both inserts land with `version=1`). The TOCTOU window is narrow and authoring is a low-frequency human action; the discipline accepts it rather than pay the cost of an advisory lock or a partial unique index.
 
 ### `runbook_runs`
 
-One row per started run, pinned to the `(template_slug, template_version)` that was the latest published at start time. Source: [`db/models.py::RunbookRun`](../../backend/src/meho_backplane/db/models.py).
+One row per started run, pinned to the `(template_slug, template_version)` that was the latest published at start time. Source: [`db/models/scheduler.py::RunbookRun`](../../backend/src/meho_backplane/db/models/scheduler.py).
 
 | Column            | Type        | Notes                                                                                                                       |
 |-------------------|-------------|-----------------------------------------------------------------------------------------------------------------------------|
@@ -73,7 +73,7 @@ One row per started run, pinned to the `(template_slug, template_version)` that 
 
 ### `runbook_run_step_states`
 
-One row per `(run_id, step_id)` — there are `len(template.steps)` of these for every run, all created at start time. Source: [`db/models.py::RunbookRunStepState`](../../backend/src/meho_backplane/db/models.py).
+One row per `(run_id, step_id)` — there are `len(template.steps)` of these for every run, all created at start time. Source: [`db/models/scheduler.py::RunbookRunStepState`](../../backend/src/meho_backplane/db/models/scheduler.py).
 
 | Column            | Type        | Notes                                                                                                                       |
 |-------------------|-------------|-----------------------------------------------------------------------------------------------------------------------------|

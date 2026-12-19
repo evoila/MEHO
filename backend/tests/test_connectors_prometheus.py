@@ -56,6 +56,7 @@ from meho_backplane.connectors.prometheus import (
     PrometheusConnector,
 )
 from meho_backplane.connectors.prometheus.connector import (
+    PrometheusAnswerError,
     PrometheusReadOnlyError,
     _enforce_read_only,
 )
@@ -153,6 +154,36 @@ def test_ops_shape_is_read_only() -> None:
         ("GET", "/metrics"),
         ("GET", "/api/v1/admin/tsdb/delete_series"),
         ("GET", "/api/v1/../-/reload"),
+        # Encoded dot segments: Prometheus decodes the path, then cleans it.
+        ("GET", "/api/v1/%2e%2e/-/reload"),
+        ("GET", "/api/v1/%2E%2e/-/reload"),
+        ("GET", "/api/v1/.%2e/-/reload"),
+        ("GET", "/api/v1/%252e%252e/-/reload"),
+        ("GET", "/api/v1/query%2f..%2f..%2f-/reload"),
+        ("GET", "/api/v1/..%5c-/reload"),
+        ("GET", "/api/v1/..;/-/reload"),
+        ("GET", "/api/v1/./query"),
+        # Encoded seven times: still changing after the decode limit.
+        ("GET", "/api/v1/%" + "25" * 6 + "2e%" + "25" * 6 + "2e/-/reload"),
+        # The admin blocklist checks the decoded path.
+        ("GET", "/api/v1/%61dmin/tsdb/snapshot"),
+        ("GET", "/api/v1/%2561dmin/tsdb/snapshot"),
+        # The client drops a fragment, so ``..#x`` reaches the server as ``..``.
+        ("GET", "/api/v1/..#x"),
+        ("GET", "/api/v1/%2e%2e#"),
+        ("GET", "/api/v1/query#x"),
+        ("GET", "/api/v1/query?query=up#x"),
+        # A decoded ``?`` or ``#`` ends the segment.
+        ("GET", "/api/v1/..%23/-/reload"),
+        ("GET", "/api/v1/..%3f/-/reload"),
+        # The server collapses ``//`` and ignores ``;`` parameters before routing.
+        ("GET", "/api/v1/admin"),
+        ("GET", "/api/v1/admin/"),
+        ("GET", "/api/v1//admin/tsdb/snapshot"),
+        ("GET", "/api/v1/%2fadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/%252fadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/%5cadmin/tsdb/snapshot"),
+        ("GET", "/api/v1/admin;x/tsdb/snapshot"),
     ],
 )
 def test_gate_rejects(method: str, path: str) -> None:
@@ -160,8 +191,39 @@ def test_gate_rejects(method: str, path: str) -> None:
         _enforce_read_only(method, path)
 
 
-def test_gate_allows_read_path() -> None:
-    _enforce_read_only("GET", "/api/v1/query")  # must not raise
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/query",
+        "/api/v1/label/job.name/values",
+        "/api/v1/query?query=up%2e%2e",
+        "/api/v1/series?match[]=a/../b",
+        "/api/v1/query?query=a%23b",
+        "/api/v1/label/administrator/values",
+        "/api/v1/status/config",
+    ],
+)
+def test_gate_allows_read_path(path: str) -> None:
+    _enforce_read_only("GET", path)  # must not raise
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/%2e%2e/-/reload",
+        "/api/v1/..#x",
+        "/api/v1/%2e%2e#",
+        "/api/v1//admin/tsdb/snapshot",
+        "/api/v1/admin",
+    ],
+)
+async def test_passthrough_rejects_encoded_traversal_with_no_upstream_call(path: str) -> None:
+    connector = PrometheusConnector()
+    with pytest.raises(PrometheusReadOnlyError):
+        await connector.raw_get(_operator(), _target(), {"path": path})
+    assert respx.calls.call_count == 0
+    await connector.aclose()
 
 
 @respx.mock
@@ -920,3 +982,189 @@ async def test_get_reads_no_body_of_any_redirect_answer(
     assert result.extras["error_code"] == "connector_error"
     assert result.extras["http_status"] == 302
     assert result.extras["exception_message"] == text
+
+
+# ---------------------------------------------------------------------------
+# Bad 200 answers fail closed
+# ---------------------------------------------------------------------------
+
+_CANARY = "zq" + secrets.token_hex(12)
+
+#: 200 answers that are not a Prometheus success envelope. The canary sits in
+#: the bodies that can carry text, so a check can prove it is never echoed.
+_BAD_ANSWERS: dict[str, httpx.Response] = {
+    "empty": httpx.Response(200, content=b""),
+    "not-json": httpx.Response(200, content=f"<html>{_CANARY}</html>".encode()),
+    "list": httpx.Response(200, json=[_CANARY]),
+    "string": httpx.Response(200, json=_CANARY),
+    "no-status": httpx.Response(200, json={"data": {"activeTargets": []}}),
+    "error-status": httpx.Response(200, json={"status": "error", "error": _CANARY}),
+}
+
+
+def _copy(answer: httpx.Response) -> httpx.Response:
+    return httpx.Response(answer.status_code, content=answer.content, headers=answer.headers)
+
+
+@pytest.mark.parametrize("kind", list(_BAD_ANSWERS))
+@pytest.mark.parametrize(
+    ("op", "path", "params"),
+    [
+        ("query", "/api/v1/query", {"query": "up"}),
+        ("targets", "/api/v1/targets", {}),
+        ("alerts", "/api/v1/alerts", {}),
+        ("raw_get", "/api/v1/labels", {"path": "/api/v1/labels"}),
+    ],
+)
+@respx.mock
+async def test_bad_200_answer_raises_without_echo(
+    kind: str, op: str, path: str, params: dict[str, Any]
+) -> None:
+    """A 200 body that is not a success envelope raises; the error holds no body text."""
+    respx.get(f"{_BASE}{path}").mock(return_value=_copy(_BAD_ANSWERS[kind]))
+    connector = PrometheusConnector()
+    with pytest.raises(PrometheusAnswerError) as caught:
+        await getattr(connector, op)(_operator(), _target(), params)
+    assert _CANARY not in str(caught.value)
+    await connector.aclose()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [{}, None, {"activeTargets": None}, {"activeTargets": "x"}, [], {"droppedTargets": []}],
+    ids=["no-list", "data-null", "list-null", "list-string", "data-list", "dropped-only"],
+)
+def test_targets_without_active_list_is_not_zero_down(data: Any) -> None:
+    """No activeTargets list means unknown health, never totals of zero."""
+    with pytest.raises(PrometheusAnswerError):
+        _augment_target_health({"status": "success", "data": data})
+    with pytest.raises(PrometheusAnswerError):
+        _augment_target_health({"status": "success", "data": data}, "active")
+
+
+def test_targets_dropped_read_may_leave_out_active_list() -> None:
+    payload = {"status": "success", "data": {"droppedTargets": [{"scrapePool": "node"}]}}
+    out = _augment_target_health(payload, "dropped")
+    assert out["target_health_totals"] == {"up": 0, "down": 0, "unknown": 0}
+    assert "target_health" not in out
+    with pytest.raises(PrometheusAnswerError):
+        _augment_target_health({"status": "success", "data": None}, "dropped")
+
+
+@respx.mock
+async def test_targets_empty_active_list_still_counts_zero() -> None:
+    """A real empty list is a real answer: zero targets, nothing unknown."""
+    respx.get(f"{_BASE}/api/v1/targets").mock(
+        return_value=httpx.Response(
+            200, json={"status": "success", "data": {"activeTargets": [], "droppedTargets": []}}
+        )
+    )
+    connector = PrometheusConnector()
+    out = await connector.targets(_operator(), _target(), {})
+    assert out["target_health_totals"] == {"up": 0, "down": 0, "unknown": 0}
+    await connector.aclose()
+
+
+@pytest.mark.parametrize("kind", list(_BAD_ANSWERS))
+@respx.mock
+async def test_fingerprint_and_probe_refuse_bad_buildinfo(kind: str) -> None:
+    respx.get(f"{_BASE}/api/v1/status/buildinfo").mock(
+        side_effect=lambda _request: _copy(_BAD_ANSWERS[kind])
+    )
+    connector = PrometheusConnector()
+    fp = await connector.fingerprint(_target())
+    probe = await connector.probe(_target())
+    await connector.aclose()
+    assert fp.reachable is False
+    assert fp.extras["error"] == "PrometheusAnswerError: other"
+    assert probe.ok is False
+    for text in (str(fp.model_dump(mode="json")), str(probe.model_dump(mode="json"))):
+        assert _CANARY not in text
+
+
+@respx.mock
+async def test_fingerprint_bad_count_answers_stay_unknown() -> None:
+    """A bad answer on a best-effort count leaves that count None, not 0."""
+    respx.get(f"{_BASE}/api/v1/status/buildinfo").mock(
+        return_value=httpx.Response(200, json=_BUILDINFO_FIXTURE)
+    )
+    respx.get(f"{_BASE}/-/ready").mock(return_value=httpx.Response(200, text="Ready"))
+    respx.get(f"{_BASE}/api/v1/targets").mock(return_value=httpx.Response(200, content=b"oops"))
+    respx.get(f"{_BASE}/api/v1/alerts").mock(return_value=httpx.Response(200, content=b""))
+    respx.get(f"{_BASE}/api/v1/rules").mock(
+        return_value=httpx.Response(200, json={"status": "error"})
+    )
+    connector = PrometheusConnector()
+    fp = await connector.fingerprint(_target())
+    await connector.aclose()
+    assert fp.reachable is True
+    assert fp.extras["active_targets"] is None
+    assert fp.extras["firing_alerts"] is None
+    assert fp.extras["rule_groups"] is None
+
+
+@pytest.mark.asyncio
+async def test_dispatch_bad_answer_hides_token_and_body(
+    _prometheus_dispatch: None, meho_logs: MehoLogs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the dispatcher: an error result, and no token or body text anywhere."""
+    token = "zq" + secrets.token_hex(12)
+
+    async def _loader(target: Any, operator: Any) -> dict[str, object]:
+        return {"token": token}
+
+    monkeypatch.setattr(
+        "meho_backplane.connectors.prometheus.connector._default_secret_loader", _loader
+    )
+    target = _dispatch_target()
+    target.secret_ref = "kv/prom"
+    await PrometheusConnector.register_operations()
+    with respx.mock(base_url=_BASE) as mock:
+        route = mock.get("/api/v1/targets").respond(200, json={"status": "error", "error": _CANARY})
+        result = await dispatch(
+            operator=_operator(),
+            connector_id=_PROM_CONNECTOR_ID,
+            op_id="prometheus.targets",
+            target=target,
+            params={},
+        )
+    assert route.calls.last.request.headers["Authorization"] == f"Bearer {token}"
+    assert result.status == "error"
+    assert result.extras["error_code"] == "connector_error"
+    places = {"answer": str(result.model_dump(mode="json")), "log": meho_logs.text()}
+    for place, text in places.items():
+        for mark in (token, _CANARY):
+            assert mark not in text, f"a secret or body mark is in the {place}"
+
+
+@respx.mock
+async def test_second_tenant_bad_answer_does_not_touch_first() -> None:
+    """Two tenants on one connector: each reads with its own login, a bad answer stays its own."""
+    host_b = "prometheus-b.test.invalid"
+    tenant_b = uuid.UUID(int=2)
+    operator_b = _operator().model_copy(update={"tenant_id": tenant_b, "sub": "operator@b"})
+    target_b = _target(secret_ref="kv/b")
+    target_b.host, target_b.tenant_id, target_b.id = host_b, tenant_b, uuid.UUID(int=8)
+    target_a = _target(secret_ref="kv/a")
+    seen: list[tuple[uuid.UUID, uuid.UUID]] = []
+
+    async def _loader(target: Any, operator: Operator) -> dict[str, object]:
+        seen.append((target.tenant_id, operator.tenant_id))
+        return {"token": f"token-{target.tenant_id.int}"}
+
+    route_a = respx.get(f"{_BASE}/api/v1/targets").mock(
+        return_value=httpx.Response(200, json=_TARGETS_FIXTURE)
+    )
+    route_b = respx.get(f"https://{host_b}/api/v1/targets").mock(
+        return_value=httpx.Response(200, json={"status": "success", "data": {}})
+    )
+    connector = PrometheusConnector(secret_loader=_loader)
+    with pytest.raises(PrometheusAnswerError):
+        await connector.targets(operator_b, target_b, {})
+    out_a = await connector.targets(_operator(), target_a, {})
+    await connector.aclose()
+
+    assert out_a["target_health_totals"]["up"] >= 1
+    assert seen == [(tenant_b, tenant_b), (uuid.UUID(int=1), uuid.UUID(int=1))]
+    assert route_b.calls.last.request.headers["Authorization"] == "Bearer token-2"
+    assert route_a.calls.last.request.headers["Authorization"] == "Bearer token-1"

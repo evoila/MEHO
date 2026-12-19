@@ -9,7 +9,7 @@ hosts the OAuth-client plumbing the ``/ui/auth/*`` route handlers in
 
 * :func:`build_authorization_request` -- mints a per-login
   ``(state, code_verifier)`` pair, registers the verifier in the
-  module-level :class:`PKCEVerifierStore` (see
+  database-backed :class:`PKCEVerifierStore` (see
   :mod:`meho_backplane.ui.auth.verifier_store`) keyed on ``state``,
   and asks authlib's :class:`AsyncOAuth2Client` to build the Keycloak
   authorization URL (carries ``code_challenge`` +

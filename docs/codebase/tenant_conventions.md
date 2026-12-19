@@ -87,7 +87,7 @@ btree on `(convention_id, ts)`.
 ### `TenantConvention` (SQLAlchemy 2.x ORM)
 
 Defined in
-[`backend/src/meho_backplane/db/models.py`](../../backend/src/meho_backplane/db/models.py).
+[`backend/src/meho_backplane/db/models/policy.py`](../../backend/src/meho_backplane/db/models/policy.py).
 Standard `Mapped[...]` annotations; no helper methods.
 At run time `ConventionsService` is the only writer (the seed
 migrations insert their rows with SQL). The REST routes, the operator
@@ -904,7 +904,7 @@ by 0001-0014:
   X" goes through the application layer, not via a SQLAlchemy
   relationship. Same discipline as the audit-log <-> tenant link;
   see the `Tenant` docstring in
-  [`models.py`](../../backend/src/meho_backplane/db/models.py) for
+  [`tenancy.py`](../../backend/src/meho_backplane/db/models/tenancy.py) for
   the rationale.
 
 ## References

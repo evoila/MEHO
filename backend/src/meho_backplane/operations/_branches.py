@@ -44,6 +44,7 @@ from typing import Any
 from urllib.parse import quote
 
 from meho_backplane.auth.operator import Operator
+from meho_backplane.connectors._shared.call_headers import CallHeaders
 from meho_backplane.connectors.base import Connector
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.flight_recorder import typed as flight_recorder_typed
@@ -262,7 +263,8 @@ class IngestedRequest:
         headers: The header-located params bucket (``loc=="header"``), or
             ``None`` when the op declares no header param -- added to the
             connector's :meth:`~meho_backplane.connectors.adapters.http.HttpConnector.auth_headers`
-            as the transport's ``extra_headers=``, which refuses a reserved
+            as the transport's ``extra_headers=``. It is
+            :class:`CallHeaders`, so the transport refuses a reserved
             header or a clash with an auth header.
     """
 
@@ -270,7 +272,7 @@ class IngestedRequest:
     path: str
     query: dict[str, Any] | None
     body: Any
-    headers: dict[str, Any] | None
+    headers: CallHeaders | None
 
 
 async def resolve_ingested_request(
@@ -322,7 +324,7 @@ async def resolve_ingested_request(
         path=substituted,
         query=query_params or None,
         body=_unwrap_body(body_params),
-        headers=header_params or None,
+        headers=CallHeaders(header_params) if header_params else None,
     )
 
 

@@ -59,6 +59,7 @@ from meho_backplane.checks.service import (
     SensorTargetNeverAnsweredError,
 )
 from meho_backplane.input_refusal import refusal_text
+from meho_backplane.mcp.human_only import ensure_human_mcp_caller, person_only_check
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
 from meho_backplane.settings import get_settings
@@ -66,6 +67,14 @@ from meho_backplane.settings import get_settings
 #: Canonical operation identifiers bound into ``audit_op_id`` per tool.
 #: The same identifiers the REST routes use so a row's op_id is
 #: transport-independent.
+#: Where a person changes a sensor, named in the refusal a machine login
+#: gets from the sensor write tools.
+SENSOR_HUMAN_PATH: Final[str] = (
+    "A person changes a sensor in the operator console, or with the CLI: "
+    "`meho sensor create`, `meho sensor delete <sensor_id>`, "
+    "`meho sensor pause <sensor_id>` or `meho sensor resume <sensor_id>`."
+)
+
 _SENSOR_OP_IDS: Final[dict[str, str]] = {
     "list": "sensor.list",
     "create": "sensor.create",
@@ -185,6 +194,7 @@ async def _create_handler(
     operator: Operator,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
+    ensure_human_mcp_caller(operator, "meho_sensor_create", SENSOR_HUMAN_PATH)
     # Re-validate through Pydantic so the cadence-union check, the cron
     # syntax check, the assertion spec parse, and the size cap all run for
     # MCP as for REST. The inputSchema does first-pass shape checks.
@@ -302,7 +312,7 @@ register_mcp_tool(
         surface=ToolSurface.OPERATOR,
         description=(
             "Create one sensor under the operator's tenant. "
-            "Tenant_admin only. A sensor pins an (op + args + "
+            "A person with tenant_admin only. A sensor pins an (op + args + "
             "assertion + cadence + severity) tuple the check runner "
             "evaluates on a schedule. Args: name (unique per tenant), "
             "connector_id + op_id (the operation; MUST resolve to a "
@@ -445,6 +455,7 @@ register_mcp_tool(
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
+        caller_check=person_only_check("meho_sensor_create", SENSOR_HUMAN_PATH),
         op_class="write",
         for_settings=_create_for_settings,
     ),
@@ -461,6 +472,7 @@ async def _delete_handler(
     operator: Operator,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
+    ensure_human_mcp_caller(operator, "meho_sensor_delete", SENSOR_HUMAN_PATH)
     sensor_id = _require_sensor_id(arguments)
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SENSOR_OP_IDS["delete"],
@@ -480,8 +492,8 @@ register_mcp_tool(
         name="meho_sensor_delete",
         surface=ToolSurface.OPERATOR,
         description=(
-            "Hard-delete one sensor by id. Tenant_admin "
-            "only. Removes the row (no tombstone). Cross-tenant / absent id "
+            "Hard-delete one sensor by id. A person with "
+            "tenant_admin only. Removes the row (no tombstone). Cross-tenant / absent id "
             "-> 'sensor_not_found' (existence not leaked across tenants). "
             "Response: {sensor_id, deleted: true}."
         ),
@@ -498,6 +510,7 @@ register_mcp_tool(
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
+        caller_check=person_only_check("meho_sensor_delete", SENSOR_HUMAN_PATH),
         op_class="write",
     ),
     handler=_delete_handler,

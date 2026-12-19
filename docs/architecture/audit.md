@@ -164,7 +164,7 @@ The convention is closed-set on the *channel* axis (HTTP / MCP / AGENT / INTERNA
 - Companion docs: [`docs/cross-repo/audit-query.md`](../cross-repo/audit-query.md) (operator runbook), [`docs/codebase/audit_query.md`](../codebase/audit_query.md) (engineering-facing internal).
 - Substrate primitives: [`broadcast.events.classify_op`](../../backend/src/meho_backplane/broadcast/events.py) (op_id → op_class lookup, shared with the broadcast publish path), [`broadcast.events.redact_payload`](../../backend/src/meho_backplane/broadcast/events.py) (aggregate-only redaction for `op_class="audit_query"`).
 - Write paths: [`audit.py`](../../backend/src/meho_backplane/audit.py) (chassis HTTP `AuditMiddleware`), [`mcp/audit.py`](../../backend/src/meho_backplane/mcp/audit.py) (MCP `write_mcp_audit_row`).
-- Schema: [`db/models.py`](../../backend/src/meho_backplane/db/models.py) (`AuditLog`, `Target`).
+- Schema: [`db/models/`](../../backend/src/meho_backplane/db/models/) (`AuditLog`, `Target`).
 - Migrations: [`alembic/versions/0001_create_audit_log.py`](../../backend/alembic/versions/0001_create_audit_log.py), [`0002_create_tenant_and_audit_tenant_id.py`](../../backend/alembic/versions/0002_create_tenant_and_audit_tenant_id.py), [`0004_create_targets_and_audit_target_id.py`](../../backend/alembic/versions/0004_create_targets_and_audit_target_id.py), [`0006_add_audit_log_parent_audit_id.py`](../../backend/alembic/versions/0006_add_audit_log_parent_audit_id.py).
 - Sibling Initiative: [G8.2 #377](https://github.com/evoila/meho/issues/377) (audit replay).
 - Decision: [`locked-decisions.md` decision #3](../decisions/locked-decisions.md) (PII defaults / aggregate-only audit broadcasts).

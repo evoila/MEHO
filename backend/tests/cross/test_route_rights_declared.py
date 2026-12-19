@@ -62,6 +62,7 @@ SIGN_IN_CHECKS: Final[frozenset[str]] = frozenset(
 #: either: a person with the read-only role passes it.
 RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
     {
+        "meho_backplane.api.v1._person_writes:require_admin_person.<locals>._require_admin_person",
         "meho_backplane.api.v1.broadcast_overrides:_require_admin_person",
         "meho_backplane.api.v1.conventions:_require_admin_person",
         "meho_backplane.api.v1.event_source:_require_admin_person",
@@ -86,6 +87,7 @@ RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
         "meho_backplane.first_start:_require_admin_person",
         "meho_backplane.metrics_access:verify_metrics_access",
         "meho_backplane.ui.auth.middleware:require_ui_admin",
+        "meho_backplane.ui.auth.middleware:require_ui_admin_person",
         "meho_backplane.ui.auth.middleware:require_ui_any_role",
         "meho_backplane.ui.auth.middleware:require_ui_call_role",
         "meho_backplane.ui.auth.middleware:require_ui_operator",
@@ -119,8 +121,8 @@ RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
 HUMAN_CHECKS: Final[frozenset[str]] = frozenset(
     {
         "meho_backplane.api.v1.agent_principals:_require_person_to_revoke",
+        "meho_backplane.api.v1._person_writes:require_admin_person.<locals>._require_admin_person",
         "meho_backplane.api.v1.approvals:_require_human_approver",
-        "meho_backplane.api.v1.checks:_require_person",
         "meho_backplane.api.v1.runner_principals:_require_person",
         "meho_backplane.api.v1.runner_principals:_require_person_for_change",
         "meho_backplane.auth.rbac:require_human_principal",
