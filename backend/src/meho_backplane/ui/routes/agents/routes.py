@@ -381,7 +381,7 @@ async def _principals_revoke_modal_handler(
     request: Request,
     name: str,
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``GET /ui/agents/principals/{name}/revoke`` -- kill-switch confirm modal."""
     del operator  # gate only.
@@ -394,7 +394,7 @@ async def _principals_revoke_submit_handler(
     name: str,
     confirm_name: str = Form(default="", max_length=PRINCIPAL_NAME_MAX),
     session_ctx: UISessionContext = _require_operator_dep,
-    operator: Operator = _require_admin_dep,
+    operator: Operator = _require_human_admin_dep,
 ) -> HTMLResponse:
     """``POST /ui/agents/principals/{name}/revoke`` -- revoke (kill switch)."""
     validate_principal_name(name)

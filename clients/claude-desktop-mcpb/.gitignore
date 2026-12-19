@@ -6,3 +6,4 @@
 # dir by build.sh, or here by a developer testing locally. Only the pinned
 # package.json + package-lock.json are committed; node_modules is rebuilt.
 /node_modules/
+/tools/node_modules/

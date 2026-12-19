@@ -1351,7 +1351,7 @@
           "targets"
         ],
         "summary": "Discover Targets",
-        "description": "Discover potentially-reachable targets for a *product*.\n\nIterates every connector implementation registered for *product*\nand calls\n:meth:`~meho_backplane.connectors.base.Connector.list_candidates`\non each, merging the results. ``seed_target`` (optional) scopes the\ndiscovery to one already-registered target's reach (e.g. peer\nKubernetes clusters in the same kubeconfig context tree); it is\nresolved tenant-scoped via\n:func:`~meho_backplane.targets.resolver.resolve_target` so a\nprincipal can only seed from a target in their own tenant\n(cross-tenant seeding is impossible). 404 with near-misses when the\nseed name does not resolve.\n\nThe verb is **read-only** \u2014 it returns candidates, never creates\n``targets`` rows (Initiative #363: one-shot auto-registration is not\nyet available; the operator runs ``meho targets import`` after\nreview). One\nconnector raising does not fail the sweep: it is recorded in\n``skipped`` with the exception summary and the rest still run.\n\nRegistered **before** ``GET /{name}`` on the same router so the\nliteral ``/discover`` segment is matched as this route rather than\ncaptured as a target name by the parametrised describe route\n(FastAPI resolves routes in declaration order).",
+        "description": "Discover potentially-reachable targets for a *product*.\n\nIterates every connector implementation registered for *product*\nand calls\n:meth:`~meho_backplane.connectors.base.Connector.list_candidates`\non each, merging the results. ``seed_target`` (optional) scopes the\ndiscovery to one already-registered target's reach (e.g. peer\nKubernetes clusters in the same kubeconfig context tree); it is\nresolved tenant-scoped via\n:func:`~meho_backplane.targets.resolver.resolve_target` so a\nprincipal can only seed from a target in their own tenant\n(cross-tenant seeding is impossible). 404 with near-misses when the\nseed name does not resolve.\n\nThe verb is **read-only** \u2014 it returns candidates, never creates\n``targets`` rows (Initiative #363: one-shot auto-registration is not\nyet available; the operator runs ``meho targets import`` after\nreview). One\nconnector raising does not fail the sweep: it is recorded in\n``skipped`` with the exception summary and the rest still run.\n\nRegistered **before** ``GET /{name}`` on the same router so the\nliteral ``/discover`` segment is matched as this route rather than\ncaptured as a target name by the parametrised describe route\n(FastAPI resolves routes in declaration order).\n\nBefore any connector runs, an agent needs a grant that lets it run\n``targets.discover`` at once (on the seed target when one is given);\nelse it gets 403 ``agent_no_grant`` or ``agent_grant_denied``. In a\nhosted agent run, the run's agent needs that grant. A revoked agent\nlogin gets 403 ``policy_denied``. A service login with a read scope\ngets 403 ``read_scope_denied`` when the scope does not cover the seed\ntarget, or, with no seed, when the scope has no \"no target\" entry.",
         "operationId": "discover_targets_api_v1_targets_discover_get",
         "parameters": [
           {
@@ -3387,7 +3387,7 @@
           "topology"
         ],
         "summary": "Refresh",
-        "description": "Rediscover *target_name*'s topology and reconcile it into the graph.\n\nWraps :func:`~meho_backplane.topology.refresh.refresh_target_topology`.\n*target_name* is resolved tenant-scoped via\n:func:`~meho_backplane.targets.resolver.resolve_target` (alias-\naware, 404 with near-misses when nothing matches) \u2014 so a principal\ncan only ever refresh a target in their own tenant and the\nreconcile writes every row under ``operator.tenant_id``.\nCross-tenant refresh is impossible: there is no path by which a\ntarget id from another tenant reaches the service.\n\nThe refresh service writes its own domain-level ``audit_log`` row\n(``op_id=\"topology.refresh\"``, ``op_class=\"read\"``, the per-target\nnode/edge counts in ``payload``) and publishes one fail-open\nbroadcast event inside its own transaction; this route binds the\nsame op identity for the chassis HTTP-level audit row so both rows\nclassify consistently.\n\nConnector-resolution failures inside the service surface as\nstructured JSON rather than a bare 500 (#2092): a ``product`` no\nregistered connector supports returns 422 ``no_matching_connector``;\na resolution tie returns 409 ``ambiguous_connector`` with the\ncandidate ``(product, version, impl_id)`` triples.\n\nA target whose connector resolves but ships **no topology\npopulator** (the base ``discover_topology`` no-op) still returns\n200 with all-zero counts, but the body carries an explicit\n``no_populator_for_product`` slug plus the ``populated_products``\nthat do refresh meaningfully (#2093) \u2014 distinguishing the\ncoverage-gap no-op from a populator run that reconciled zero\nchanges (both fields null).\n\nA service login with a read scope refreshes only targets inside that\nscope. For any other target it gets 403 ``read_scope_denied``, and\nMEHO does not call the connector.",
+        "description": "Rediscover *target_name*'s topology and reconcile it into the graph.\n\nWraps :func:`~meho_backplane.topology.refresh.refresh_target_topology`.\n*target_name* is resolved tenant-scoped via\n:func:`~meho_backplane.targets.resolver.resolve_target` (alias-\naware, 404 with near-misses when nothing matches) \u2014 so a principal\ncan only ever refresh a target in their own tenant and the\nreconcile writes every row under ``operator.tenant_id``.\nCross-tenant refresh is impossible: there is no path by which a\ntarget id from another tenant reaches the service.\n\nThe refresh service writes its own domain-level ``audit_log`` row\n(``op_id=\"topology.refresh\"``, ``op_class=\"read\"``, the per-target\nnode/edge counts in ``payload``) and publishes one fail-open\nbroadcast event inside its own transaction; this route binds the\nsame op identity for the chassis HTTP-level audit row so both rows\nclassify consistently.\n\nConnector-resolution failures inside the service surface as\nstructured JSON rather than a bare 500 (#2092): a ``product`` no\nregistered connector supports returns 422 ``no_matching_connector``;\na resolution tie returns 409 ``ambiguous_connector`` with the\ncandidate ``(product, version, impl_id)`` triples.\n\nA target whose connector resolves but ships **no topology\npopulator** (the base ``discover_topology`` no-op) still returns\n200 with all-zero counts, but the body carries an explicit\n``no_populator_for_product`` slug plus the ``populated_products``\nthat do refresh meaningfully (#2093) \u2014 distinguishing the\ncoverage-gap no-op from a populator run that reconciled zero\nchanges (both fields null).\n\nA service login with a read scope refreshes only targets inside that\nscope. For any other target it gets 403 ``read_scope_denied``. An agent\nneeds a grant that lets it run ``topology.refresh`` on the target at\nonce; else it gets 403 ``agent_no_grant`` or ``agent_grant_denied``.\nIn a hosted agent run, the run's agent needs that grant. A revoked\nagent login gets 403 ``policy_denied``. In each case MEHO does not\ncall the connector.",
         "operationId": "refresh_api_v1_topology_refresh__target_name__post",
         "parameters": [
           {
@@ -9268,7 +9268,7 @@
           "audit"
         ],
         "summary": "Reflex Endpoint",
-        "description": "Return reflex-adoption KPIs for *operator* over the requested window.\n\nReads request usage events (``request_usage``), not ``audit_log``. MEHO\ncollects them only when ``REQUEST_USAGE_RETENTION_DAYS`` is set, so the\nreport is empty when that setting is off and covers only the time\nsince collection started.\n\nTenant scoping: callers are scoped to ``operator.tenant_id``; a\n``tenant_filter`` naming a different tenant returns 403\n``cross_tenant_requires_platform_admin`` unless the caller holds the\n``platform_admin`` capability (#1638). *since* / *until* accept\n``<N>d`` / ``<N>h`` (relative) or an ISO-8601 date; malformed \u2192 400.\n*until* defaults to now. An empty window is a structured zero report\n(both surfaces present, ``None`` ratios), not 404.",
+        "description": "Return reflex-adoption KPIs for *operator* over the requested window.\n\nReads request usage events (``request_usage``), not ``audit_log``. MEHO\ncollects them only when ``REQUEST_USAGE_RETENTION_DAYS`` is set, so the\nreport is empty when that setting is off and covers only the time\nsince collection started.\n\nTenant scoping: callers are scoped to ``operator.tenant_id``; a\n``tenant_filter`` naming a different tenant returns 403\n``cross_tenant_requires_platform_admin`` unless the caller holds the\n``platform_admin`` capability (#1638). *since* / *until* accept\n``<N>d`` / ``<N>h`` (relative) or an ISO-8601 date; malformed \u2192 400.\n*until* defaults to now. A window that is empty, reversed or wider\nthan :data:`~meho_backplane.reflex.adoption.MAX_WINDOW` (90 days) \u2192 400,\nso one call never reads an unbounded slice of the table. A window with\nno rows is a structured zero report (both surfaces present, ``None``\nratios), not 404.",
         "operationId": "reflex_endpoint_api_v1_audit_reflex_get",
         "parameters": [
           {
@@ -10795,7 +10795,7 @@
           "agent-principals"
         ],
         "summary": "Revoke Agent Principal",
-        "description": "Revoke an agent principal (kill switch).\n\nDisables the Keycloak client (blocks new token grants) and marks\nthe DB row ``revoked=true``. Returns the updated row.\n``tenant_admin`` only. Returns 404 when absent or already revoked.",
+        "description": "Revoke an agent principal (kill switch).\n\nDisables the Keycloak client (blocks new token grants) and marks\nthe DB row ``revoked=true``. Returns the updated row.\nOnly a person with ``tenant_admin``: a service, agent or runner login\ngets 403 ``human_principal_required``. Returns 404 when absent or\nalready revoked.",
         "operationId": "revoke_agent_principal_api_v1_agent_principals__name__revoke_delete",
         "parameters": [
           {
@@ -11083,7 +11083,7 @@
           "runner-principals"
         ],
         "summary": "Revoke Runner Principal",
-        "description": "Revoke a runner principal (kill switch).\n\nTurns the runner's Keycloak client off (blocks new token grants) and\ndeletes it, and marks the DB row ``revoked=true``. Returns the updated row.\n``tenant_admin`` only. Returns 404 when absent or already revoked.",
+        "description": "Revoke a runner principal (kill switch).\n\nTurns the runner's Keycloak client off (blocks new token grants) and\ndeletes it, and marks the DB row ``revoked=true``. Returns the updated row.\nOnly a person with ``tenant_admin``: a service or agent login gets 403\n``human_principal_required``. Returns 404 when absent or already revoked.",
         "operationId": "revoke_runner_principal_api_v1_runner_principals__name__revoke_delete",
         "parameters": [
           {
@@ -11189,7 +11189,7 @@
           "runner-principals"
         ],
         "summary": "Grant Runner Write Capability",
-        "description": "Grant one ``remote-write`` capability to a runner (#3190).\n\nThe **separate human step** a write capability requires after enrollment:\na person with ``tenant_admin`` only (a service or agent login gets 403\n``human_principal_required``), and never reachable by a runner's own read-only,\nroute-caged token \u2014 so a runner cannot widen its own allowlist (threat T7,\ndecision recommendation 2). Programmatic enrollment grants no write\ncapability at birth; this route is the only path that adds one. The grant\nis bound at issuance (``created_by_sub`` records the operator) and\nidempotent on ``(op_pattern, target_scope)``. 404 when the runner is\nunknown or revoked.",
+        "description": "Grant one ``remote-write`` capability to a runner (#3190).\n\nThe **separate human step** a write capability requires after enrollment:\n``tenant_admin`` only, and never reachable by a runner's own read-only,\nroute-caged token \u2014 so a runner cannot widen its own allowlist (threat T7,\ndecision recommendation 2). Programmatic enrollment grants no write\ncapability at birth; this route is the only path that adds one. The grant\nis bound at issuance (``created_by_sub`` records the operator) and\nidempotent on ``(op_pattern, target_scope)``. 404 when the runner is\nunknown or revoked.\n\nOnly a person: a service or agent login gets 403\n``human_principal_required``. With ``APPROVAL_PRESENCE_TOUCH=required``\nthe answer is 401 ``touch_required``, the same as a standing grant: a\nREST call carries no passkey touch, and nothing is granted.",
         "operationId": "grant_runner_write_capability_api_v1_runner_principals__name__write_allowlist_post",
         "parameters": [
           {
@@ -12013,7 +12013,7 @@
           "checks"
         ],
         "summary": "Put Assignment",
-        "description": "Replace runner *runner*'s assignment document (tenant-admin-authenticated).\n\nValidates every authored item before storing; a failing item is a\nstructured 422 (``assignment_target_unknown`` / ``assignment_op_unknown``\n/ ``assignment_op_not_safe``) and nothing is written.",
+        "description": "Replace runner *runner*'s assignment document (a person with tenant_admin).\n\nA service, agent or runner login gets 403 ``human_principal_required``\nand nothing is stored.\n\nValidates every authored item before storing; a failing item is a\nstructured 422 (``assignment_target_unknown`` / ``assignment_op_unknown``\n/ ``assignment_op_not_safe``) and nothing is written.",
         "operationId": "put_assignment_api_v1_checks_assignment__runner__put",
         "parameters": [
           {
@@ -13453,7 +13453,7 @@
           "approvals"
         ],
         "summary": "List Approvals",
-        "description": "List approval requests for the operator's tenant.\n\nDefaults to listing only ``pending`` requests. Supports filtering\nby status via ``?status=approved`` / ``?status=rejected`` /\n``?status=expired`` / ``?status=withdrawn``, ``?status=all`` for every\nstate (the same sentinel ``meho_approvals_list`` accepts), and by\nchange ticket via\n``?work_ref=gh:evoila/meho#1`` (whole id, see the work_ref parameter). Returns newest-first\n(``created_at DESC``) by default; ``?order=oldest`` returns\noldest-first (``created_at ASC``, ties broken on ``id``) so a chain of\nrequests under one change ticket reads in the order it was sent\n(#3596). ``limit`` / ``offset`` page through the result; no ``limit``\nreturns every match. ``?outcome_unknown=true`` lists the approved\nrequests whose outcome MEHO does not know (#5026), the same list the\nconsole, the CLI and MCP show; ``status`` is then ignored.",
+        "description": "List approval requests for the operator's tenant.\n\nDefaults to listing only ``pending`` requests. Supports filtering\nby status via ``?status=approved`` / ``?status=rejected`` /\n``?status=expired`` / ``?status=withdrawn``, ``?status=all`` for every\nstate (the same sentinel ``meho_approvals_list`` accepts), and by\nchange ticket via\n``?work_ref=gh:evoila/meho#1`` (whole id, see the work_ref parameter). Returns newest-first\n(``created_at DESC``) by default; ``?order=oldest`` returns\noldest-first (``created_at ASC``, ties broken on ``id``) so a chain of\nrequests under one change ticket reads in the order it was sent\n(#3596). ``limit`` / ``offset`` page through the result; no ``limit``\nreturns the first 500 matches (the cap), and the\n``X-Meho-More-Results: true`` header says more requests match than the\npage holds. ``?outcome_unknown=true`` lists the approved\nrequests whose outcome MEHO does not know (#5026), the same list the\nconsole, the CLI and MCP show; ``status`` is then ignored.",
         "operationId": "list_approvals_api_v1_approvals_get",
         "parameters": [
           {
@@ -13489,10 +13489,10 @@
               "maximum": 500,
               "minimum": 1,
               "nullable": true,
-              "description": "Return at most this many requests (1..500). Omit for no limit.",
+              "description": "Return at most this many requests (1..500). Omitted means 500. When more match, the X-Meho-More-Results header is 'true'.",
               "title": "Limit"
             },
-            "description": "Return at most this many requests (1..500). Omit for no limit."
+            "description": "Return at most this many requests (1..500). Omitted means 500. When more match, the X-Meho-More-Results header is 'true'."
           },
           {
             "name": "offset",
@@ -13557,6 +13557,14 @@
                     "$ref": "#/components/schemas/ApprovalRequestView"
                   },
                   "title": "Response List Approvals Api V1 Approvals Get"
+                }
+              }
+            },
+            "headers": {
+              "X-Meho-More-Results": {
+                "description": "'true' when more requests match than this page holds; read the next page with offset. Absent on the last page.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }

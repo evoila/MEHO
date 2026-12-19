@@ -390,6 +390,15 @@ when the tool is called, so a client that guesses a hidden name is still
 refused. Built-in-scope writes (ingest, edit, enable, disable, delete
 with no `tenant_id`) also need `platform_admin`.
 
+`meho_connector_ingest`, `meho_connector_edit_group`, `meho_connector_edit_op`,
+`meho_connector_enable`, `meho_connector_disable` and `meho_connector_delete`
+are for people only.
+Their `caller_check` refuses a service or runner login with `tenant_admin`
+and `mcp:admin` before the input check: `human_principal_required:` and the
+`CONNECTOR_SETUP_PERSON_ONLY` text (`operations/ingest/person_only.py`).
+These writes decide what every agent of the tenant can call (a group's
+`when_to_use` text is shown to every agent in `list_operation_groups`).
+
 Each tool's handler is a thin shim that wraps the canonical service
 layer the REST routes (T6) and CLI verbs (T5) also consume:
 `IngestionPipelineService` for `ingest`, `list_ingested_connectors`
@@ -1114,6 +1123,22 @@ it flattens to one property, and the **path** location wins regardless of
 declaration order so the path template var stays substitutable (a query/header
 twin can't shadow the op into being undispatchable).
 
+#### Header parameters never replace the sign-in headers
+
+An `in: header` parameter whose name is reserved (any case:
+`Authorization`, `Proxy-Authorization`, `Cookie`, `Host`, `Content-Length`,
+`Transfer-Encoding`, and the one-hop connection headers `Connection`,
+`Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade` —
+`connectors/_shared/call_headers.RESERVED_CALL_HEADERS`) gets no property in
+the stored parameter schema, so `additionalProperties: false` refuses a call
+that names it. MEHO sets these headers itself; OpenAPI also says an
+`Authorization` header parameter is ignored. At dispatch,
+`HttpConnector._request_json` / `_post_json` add the call's header parameters
+with `merge_call_headers`, which raises `ValueError` before any request when a
+call header is reserved or has the name of a header `auth_headers` set for this
+request (an `X-API-Key` sign-in, for example). This also covers operations
+stored before the ingest rule. The error names the headers, never their values.
+
 ### `GroupProposal` / `GroupingResult` / `GroupingConfig` (`ingest/llm_groups.py`)
 
 Pydantic `frozen=True` model + two frozen-slotted dataclasses, one
@@ -1640,7 +1665,17 @@ effect is recorded too, for example approval when a raise to
 `approval_ended_for_tenants` (the tenants whose own copy of a built-in
 operation lost its approval requirement through an install-wide change)
 and `reason`, next to the existing `fields_updated` and
-`is_enabled_set_to`.
+`is_enabled_set_to`. An edit of `is_enabled` also records
+`row_tenant_id`: the tenant of the edited row, or `null` for a built-in
+row. When a group or connector is switched on, the operations a person
+switched off stay off, and MEHO reads those choices only from the audit
+rows of the same copy: the same tenant, or the built-in copy. One
+tenant's switch-on or switch-off of an `op_id` never changes another
+tenant's copy or the built-in copy. Older rows without `row_tenant_id`
+are matched by the tenant that wrote them and by `scope`. A row that
+names neither may come from another tenant, so it can keep an operation
+off but never turn it back on. When two edits have the same time, the
+switch-off wins.
 
 **Report.** `GET /api/v1/connectors/operation-overrides`
 (`?reduced_approval=true` for the operations running with reduced
@@ -2240,7 +2275,10 @@ itself only. Other tenants keep the install default.
   `PUT /api/v1/connectors/{id}/tenant-settings/operations/{op_id}` and
   `PUT /api/v1/connectors/{id}/tenant-settings/groups/{group_key}` with
   body `{"enabled": true | false | null}` (`null` = back to the install
-  default). Role `tenant_admin` for the caller's own tenant. The
+  default). Role `tenant_admin` for the caller's own tenant, and the
+  caller must be a person: a service login gets 403
+  `human_principal_required` (the same `require_admin_person` gate as
+  enable and disable). The
   optional `?tenant_id=` names another tenant and needs
   `platform_admin` (403 `cross_tenant_requires_platform_admin`). The
   install default stays the `edit-op` / `enable` / `disable` paths,
@@ -3286,6 +3324,14 @@ below). The platform admin fact counts for a person only, so an agent,
 service or runner login gets 403 for the built-in scope and for
 another tenant.
 
+`POST /ingest`, `PATCH /groups`, `PATCH /operations`, `POST /enable`,
+`POST /disable` and `DELETE /{id}` are for people only (`require_admin_person`): after the
+role check, a service login with `tenant_admin` gets 403
+`human_principal_required` with the `CONNECTOR_SETUP_PERSON_ONLY` text,
+also when its body is bad. A runner login gets `runner_scope_violation`
+before that; an agent login gets `insufficient_role` (MEHO caps its role
+at `operator`). The reads stay open to a service login.
+
 Mutating an *existing* built-in (global, `tenant_id IS NULL`) row is
 a stricter case: `PATCH /groups`, `PATCH /operations`, `POST
 /enable`, `POST /disable` and `POST /groups/{group_key}/confirm-attributes` resolve the
@@ -3838,7 +3884,39 @@ activity:
    a node it sits inside (a recursive alias) is refused at once, since
    such a document never finishes expanding. A document without
    aliases has at most one node per byte, so a real spec never hits
-   this cap.
+   this cap. The same walk also counts the text of every scalar it
+   visits and refuses more than two characters per byte of input
+   (`_MAX_SPEC_TEXT_CHARS_PER_BYTE`): one long anchored text that many
+   aliases repeat is only a few nodes, but each use copies the whole text.
+
+   The 20 MiB cap holds on both sides of decompression. A
+   `_WireCappedSpecStream` counts the raw bytes on the wire before httpx
+   decodes them, also bytes that decode to nothing, and the decoded total
+   is capped as it streams in. An answer that names more than one
+   `Content-Encoding` coding (`gzip, gzip`, or two headers) is refused
+   before its body is read (`_reject_stacked_spec_codings`): httpx decodes
+   all layers of a wire chunk in one step, so two layers would expand one
+   64 KiB chunk far past the cap before the check runs. The connector
+   answers follow the same rule (`connectors/adapters/http.py`).
+
+   The schemas stored for all operations of one spec are capped too
+   (`_StoredSchemaBudget`): at most 100 characters per byte of the spec
+   (`_MAX_STORED_SCHEMA_CHARS_PER_BYTE`) and at most 1 GiB
+   (`_MAX_STORED_SCHEMA_CHARS`). Each operation stores its own copy of
+   every shared schema its `$ref` pointers reach, so many small
+   operations that name one large shared schema store it many times. The
+   largest public spec measured, Stripe's (612 operations, 8.3 MB), stores
+   about 50 times its size; GitHub's stores 0.6 times and Kubernetes
+   `apps/v1` about 13 times. The budget is spent as each operation is
+   built, so the refusal comes at the first operation past the limit.
+   Inside one operation, each parameter is checked as it is added, so
+   many parameters that name one large shared schema are refused before
+   the operation is walked or encoded whole. The text is measured in
+   parts (`_json_chars`: one parameter or one shared schema at a time),
+   so no JSON text longer than one part is built just to measure it.
+
+   An answer whose `Content-Length` is over 20 MiB is refused before its
+   body is read (`_reject_oversize_content_length`).
 
 6. **Oracle-free error messages that name the inline remedy.** Error
    messages never echo the operator-supplied URI, the resolved IP /

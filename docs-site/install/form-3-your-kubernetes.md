@@ -688,21 +688,14 @@ It sets:
   `traefik.ingress.kubernetes.io/router.entrypoints: websecure`. MEHO
   then answers on HTTPS only.
 - `networkPolicy.ingressControllerNamespace: kube-system`. Only pods in
-  `kube-system`, where Traefik runs, may reach MEHO. This rule names the
-  namespace, not the Traefik pods, so every pod in `kube-system` can reach
-  MEHO.
+  `kube-system`, where Traefik runs, may reach MEHO and the Keycloak login
+  page. This rule names the namespace, not the Traefik pods, so every pod
+  in `kube-system` can reach them.
 - `networkPolicy.ingressControllerEgress.podLabels` with the label
   `app.kubernetes.io/name: traefik`. MEHO can then reach its own address
   through Traefik, on the pod port 8443.
 - `uiConsole.enabled: true` and `config.uiKeycloakClientId: meho-web`:
   the web console.
-- `coreKeycloak.networkPolicy` and `coreVault.networkPolicy`, on. Only
-  MEHO and the setup Jobs reach them. Keycloak also lets in every pod in
-  `kube-system`, where Traefik runs, for browser and CLI logins. If you
-  copy this file for a Traefik in another namespace, put the namespace
-  of your Traefik in `coreKeycloak.networkPolicy.extraFrom` (and in
-  `networkPolicy.ingressControllerNamespace`). Otherwise the login page
-  answers 504, while the health page of MEHO stays green.
 - `corePostgres.persistence.storageClass` and
   `coreVault.persistence.storageClass`, empty. The disks use the default
   class of k3s, `local-path`.

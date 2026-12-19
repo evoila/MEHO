@@ -403,9 +403,10 @@ This file:
 - names the Secret `meho-core-tls` for the certificate, the one the
   install makes when you bring none. Your `values.yaml` below sets the
   same name with your release name, `$REL-core-tls`;
-- turns the network rules off (#4050). In a data center the router runs
-  on the host network, so the rules would block it. MEHO can then reach
-  every network the cluster can reach.
+- turns the network rules of MEHO and Keycloak off (#4050). In a data
+  center the router runs on the host network, so the rules would block
+  it. MEHO can then reach every network the cluster can reach. The rule
+  of the built-in OpenBao stays on: only MEHO's own pods reach it.
 
 `values.yaml` holds your install's own values. The command fills in the
 host and makes a new tenant id, a UUID you keep for the life of the

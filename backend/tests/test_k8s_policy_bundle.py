@@ -322,10 +322,12 @@ def test_falco_rules_only_alert_on_meho_containers() -> None:
             assert "meho_container" in entry["condition"], entry["rule"]
 
 
-def test_tetragon_finds_meho_by_the_chart_name_label() -> None:
+def test_tetragon_finds_meho_by_the_label_of_every_meho_image_pod() -> None:
+    # The chart puts this label on the backplane and on every Job that runs
+    # the MEHO image (test_chart_meho_image_pod_label.py checks that side).
     selector = _load(_TETRAGON)["spec"]["podSelector"]
     assert selector == {
-        "matchLabels": {"app.kubernetes.io/name": _load(_CHART_VALUES)["nameOverride"]}
+        "matchLabels": {"app.kubernetes.io/part-of": _load(_CHART_VALUES)["nameOverride"]}
     }
 
 

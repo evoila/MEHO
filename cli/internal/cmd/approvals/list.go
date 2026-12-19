@@ -51,7 +51,9 @@ func newListCmd() *cobra.Command {
 			"sort; the default is newest first, or oldest first when " +
 			"--filter-work-ref is set, so the steps of one change ticket read " +
 			"in the order they were sent. --limit caps how many requests " +
-			"come back (1..500; no limit when omitted). --offset " +
+			"come back (1..500; 500 when omitted). When more requests " +
+			"match than came back, a note on stderr gives the --offset " +
+			"of the next page. --offset " +
 			"skips that many requests first. --json emits the raw " +
 			"JSON array for jq pipelines.\n\n" +
 			"--outcome-unknown lists the approved changes whose outcome " +
@@ -105,9 +107,9 @@ func newListCmd() *cobra.Command {
 	cmd.Flags().StringVar(&order, "order", "",
 		"sort order: oldest or newest (default: newest; oldest when --filter-work-ref is set)")
 	// 0 means "not set": the flag is then left off the request and the
-	// server applies no limit / no offset.
+	// server applies its default (500 requests, no offset).
 	cmd.Flags().IntVar(&limit, "limit", 0,
-		"max requests to return (1..500; no limit when omitted)")
+		"max requests to return (1..500; 500 when omitted)")
 	cmd.Flags().IntVar(&offset, "offset", 0,
 		"skip this many requests first (default 0)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false,
@@ -179,7 +181,7 @@ func runList(cmd *cobra.Command, opts listOpts) error {
 	if cerr != nil {
 		return cerr
 	}
-	items, err := fetchList(cmd.Context(), client, opts)
+	items, more, err := fetchList(cmd.Context(), client, opts)
 	if err != nil {
 		return routeRequestError(cmd, backplaneURL, err, opts.JSONOut)
 	}
@@ -193,6 +195,11 @@ func runList(cmd *cobra.Command, opts listOpts) error {
 			output.Unexpected("backplane returned 200 OK but no JSON body decoded against ApprovalRequestView"),
 			opts.JSONOut,
 		)
+	}
+	if more {
+		fmt.Fprintf(cmd.ErrOrStderr(),
+			"note: more requests match; see the next page with --offset %d\n",
+			opts.Offset+len(items))
 	}
 	if opts.JSONOut {
 		return output.PrintJSON(cmd.OutOrStdout(), items)
@@ -210,12 +217,14 @@ func runList(cmd *cobra.Command, opts listOpts) error {
 // AuthedClient's refresh path (mirrors `AuthedClient.GetHealth`'s
 // pattern in client.go). Non-2xx responses are returned as
 // `*httpResponseError` so the caller can route them through
-// `renderHTTPStatus`; transport-layer errors return verbatim.
+// `renderHTTPStatus`; transport-layer errors return verbatim. more is
+// true when the server says more requests match than the page holds
+// (the moreResultsHeader header).
 func fetchList(
 	ctx context.Context,
 	client *api.AuthedClient,
 	opts listOpts,
-) ([]api.ApprovalRequestView, error) {
+) ([]api.ApprovalRequestView, bool, error) {
 	params := &api.ListApprovalsApiV1ApprovalsGetParams{}
 	if opts.StatusFilter != "" {
 		s := opts.StatusFilter
@@ -243,25 +252,30 @@ func fetchList(
 	}
 	resp, err := client.ListApprovalsApiV1ApprovalsGetWithResponse(ctx, params)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if resp.StatusCode() == 401 {
 		if rerr := client.Refresh(ctx); rerr != nil {
-			return nil, rerr
+			return nil, false, rerr
 		}
 		resp, err = client.ListApprovalsApiV1ApprovalsGetWithResponse(ctx, params)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
-		return nil, &httpResponseError{statusCode: resp.StatusCode(), body: resp.Body}
+		return nil, false, &httpResponseError{statusCode: resp.StatusCode(), body: resp.Body}
 	}
+	more := resp.HTTPResponse != nil && resp.HTTPResponse.Header.Get(moreResultsHeader) == "true"
 	if resp.JSON200 == nil {
-		return nil, nil
+		return nil, more, nil
 	}
-	return *resp.JSON200, nil
+	return *resp.JSON200, more, nil
 }
+
+// moreResultsHeader is the response header the server sets to "true" when
+// more requests match than the page holds.
+const moreResultsHeader = "X-Meho-More-Results"
 
 // listOrder returns the order to send: --order when set, else "oldest"
 // when --filter-work-ref is set (the steps of one change ticket in the order

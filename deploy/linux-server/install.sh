@@ -89,6 +89,10 @@ ADMIN_NETWORK=""
 # checks it and sets TARGET_NETWORKS, the list that goes to the record and
 # the values.
 TARGET_NETWORKS_GIVEN=""
+# Whether the MEHO address routes the Keycloak admin console: true or false.
+# Only meho-host keycloak-console changes it. A first install keeps it
+# closed, and the update takes it from the install record.
+KEYCLOAK_CONSOLE=false
 FROM_DISK=0
 CONFIRM_BACKUP=0
 CONFIRM_CONNECTOR_REMOVAL=0
@@ -360,7 +364,9 @@ prepare_machine() {
 # own file, so a value that breaks the rules of its option means that the
 # file was changed by hand. A record of an older install.sh has no
 # join_address; the install then had no join options. Nor has it
-# target_networks: the list is then empty, as it was.
+# target_networks: the list is then empty, as it was. Nor has it
+# keycloak_console: the console is then closed, as it was, unless meho-host
+# keycloak-console added the key.
 use_install_answers() {
     local key bad=() target_networks
     for key in meho_version rke2_version installed_at hostname first_tenant_id \
@@ -378,6 +384,8 @@ use_install_answers() {
     SERVICE_CIDR=$(record_value service_cidr)
     JOIN_ADDRESS=$(record_value join_address)
     target_networks=$(record_value target_networks)
+    KEYCLOAK_CONSOLE=$(record_value keycloak_console)
+    KEYCLOAK_CONSOLE=${KEYCLOAK_CONSOLE:-false}
     if [[ $(record_value from_disk) == true ]]; then
         RECORD_FROM_DISK=1
     fi
@@ -388,6 +396,7 @@ use_install_answers() {
     is_ipv4_cidr "$CLUSTER_CIDR" || bad+=(cluster_cidr)
     is_ipv4_cidr "$SERVICE_CIDR" || bad+=(service_cidr)
     [[ -z $JOIN_ADDRESS || $JOIN_ADDRESS =~ $JOIN_ADDRESS_RE ]] || bad+=(join_address)
+    [[ $KEYCLOAK_CONSOLE == true || $KEYCLOAK_CONSOLE == false ]] || bad+=(keycloak_console)
     # The list comes only from the record. Its check needs the two ranges,
     # so it runs only with good ones.
     TARGET_NETWORKS=""
@@ -453,7 +462,7 @@ update_meho() {
 
     update_step "update the MEHO core"
     write_place_values "$HOSTNAME_FQDN" "$FIRST_TENANT_ID" "$ADMIN_USER" \
-        "$CLUSTER_CIDR" "$SERVICE_CIDR" "$TARGET_NETWORKS"
+        "$CLUSTER_CIDR" "$SERVICE_CIDR" "$TARGET_NETWORKS" "$KEYCLOAK_CONSOLE"
     install_core "$DOWNLOAD_DIR"
 
     update_step "install the meho command and meho-host, and write the install record"
@@ -462,7 +471,8 @@ update_meho() {
     write_console_ca
     write_install_record "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         "$HOSTNAME_FQDN" "$PUBLIC_ADDRESS" "$FIRST_TENANT_ID" "$ADMIN_USER" \
-        "$CLUSTER_CIDR" "$SERVICE_CIDR" "$JOIN_ADDRESS" "$TARGET_NETWORKS" "$RECORD_FROM_DISK"
+        "$CLUSTER_CIDR" "$SERVICE_CIDR" "$JOIN_ADDRESS" "$TARGET_NETWORKS" "$KEYCLOAK_CONSOLE" \
+        "$RECORD_FROM_DISK"
     refresh_console_banner "$DOWNLOAD_DIR"
     print_update_result "$HOSTNAME_FQDN" "$installed_version"
 }
@@ -509,7 +519,7 @@ main() {
         FIRST_TENANT_ID=$(tenant_id)
     fi
     write_place_values "$HOSTNAME_FQDN" "$FIRST_TENANT_ID" "$ADMIN_USER" \
-        "$CLUSTER_CIDR" "$SERVICE_CIDR" "$TARGET_NETWORKS"
+        "$CLUSTER_CIDR" "$SERVICE_CIDR" "$TARGET_NETWORKS" "$KEYCLOAK_CONSOLE"
     install_core "$DOWNLOAD_DIR"
 
     step "Step 5: write the two one-time files"
@@ -522,7 +532,8 @@ main() {
     write_console_ca
     write_install_record "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         "$HOSTNAME_FQDN" "$PUBLIC_ADDRESS" "$FIRST_TENANT_ID" "$ADMIN_USER" \
-        "$CLUSTER_CIDR" "$SERVICE_CIDR" "$JOIN_ADDRESS" "$TARGET_NETWORKS" "$FROM_DISK"
+        "$CLUSTER_CIDR" "$SERVICE_CIDR" "$JOIN_ADDRESS" "$TARGET_NETWORKS" "$KEYCLOAK_CONSOLE" \
+        "$FROM_DISK"
     print_result "$HOSTNAME_FQDN" "$unseal_key_written"
 }
 

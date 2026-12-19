@@ -584,6 +584,12 @@ async def test_every_operation_refuses_while_spaces_are_off(
 _NOW = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 
 
+async def _overview(operator: Operator, target: Any, params: dict[str, Any]) -> dict[str, Any]:
+    """``spaces.overview`` with the view of a signed-in REST call: the whole tenant."""
+    with bound_target_view(WHOLE_TENANT):
+        return await spaces_overview(operator, target, params)
+
+
 def _sensor(**over: Any) -> Sensor:
     fields: dict[str, Any] = {
         "id": uuid.uuid4(),
@@ -681,7 +687,7 @@ async def test_overview_shows_owner_members_version_and_health(world: _World) ->
     await _member(world, "owner-1", "owner")
     await _assigned(world)
 
-    result = await spaces_overview(_operator(world.tenant_a), None, {})
+    result = await _overview(_operator(world.tenant_a), None, {})
 
     assert result["count"] == 2
     lab = next(s for s in result["spaces"] if s["name"] == "lab-a")
@@ -712,9 +718,7 @@ async def test_overview_health_is_unknown_when_the_newest_run_is_old(world: _Wor
         )
     await _assigned(world)
 
-    result = await spaces_overview(
-        _operator(world.tenant_a), None, {"space_id": str(world.space_a)}
-    )
+    result = await _overview(_operator(world.tenant_a), None, {"space_id": str(world.space_a)})
 
     assert result["count"] == 1
     assert result["spaces"][0]["assignments"][0]["health"]["state"] == "unknown"
@@ -727,7 +731,7 @@ async def test_overview_flags_assignments_of_a_space_whose_owner_left(world: _Wo
     operator = _operator(world.tenant_a)
     await spaces_member_disable(operator, None, _disable_params(world, "owner-1"))
 
-    result = await spaces_overview(operator, None, {"space_id": str(world.space_a)})
+    result = await _overview(operator, None, {"space_id": str(world.space_a)})
 
     (space,) = result["spaces"]
     assert space["owner_left"] is True
@@ -744,9 +748,7 @@ async def test_overview_without_detected_data_and_for_unknown_kinds(world: _Worl
         {"space_id": str(world.space_a), "kind": "fact", "name": "a fact", "reason": "r"},
     )
 
-    result = await spaces_overview(
-        _operator(world.tenant_a), None, {"space_id": str(world.space_a)}
-    )
+    result = await _overview(_operator(world.tenant_a), None, {"space_id": str(world.space_a)})
 
     (entry,) = result["spaces"][0]["assignments"]
     assert (entry["product"], entry["version"], entry["detected_at"], entry["health"]) == (
@@ -759,9 +761,9 @@ async def test_overview_without_detected_data_and_for_unknown_kinds(world: _Worl
 
 @pytest.mark.asyncio
 async def test_overview_never_shows_another_tenants_spaces(world: _World) -> None:
-    result = await spaces_overview(_operator(world.tenant_b), None, {})
+    result = await _overview(_operator(world.tenant_b), None, {})
     assert [s["name"] for s in result["spaces"]] == ["lab-b"]
-    other = await spaces_overview(_operator(world.tenant_b), None, {"space_id": str(world.space_a)})
+    other = await _overview(_operator(world.tenant_b), None, {"space_id": str(world.space_a)})
     assert other == {"spaces": [], "count": 0}
 
 
@@ -774,7 +776,7 @@ async def test_overview_writes_nothing_and_makes_no_vendor_call(
     http = AsyncMock(side_effect=AssertionError("no network call is allowed"))
     monkeypatch.setattr(httpx.AsyncClient, "send", http)
 
-    await spaces_overview(_operator(world.tenant_a), None, {})
+    await _overview(_operator(world.tenant_a), None, {})
 
     assert (await _count(ResourceAssignment), await _count(SpaceMember)) == before
     http.assert_not_called()

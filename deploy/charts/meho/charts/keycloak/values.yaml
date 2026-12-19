@@ -11,7 +11,7 @@
 #   when it imports the realm at the first start;
 # - a Service `<release>-keycloak` on port 8080 (plain HTTP inside the
 #   namespace; TLS ends at the ingress);
-# - a NetworkPolicy, off by default.
+# - a NetworkPolicy, on by default.
 #
 # Keycloak imports the realm only when it does not exist yet. A changed
 # realm file does not change a running realm; the realm stage of the
@@ -250,12 +250,15 @@ service:
   # `http://<release>-keycloak:<port>/auth`.
   port: 8080
 
-# -- The subchart's own ingress NetworkPolicy. Off by default. It selects the
-# Keycloak pod and admits port 8080 only from the backplane pods and from the
-# peers in `extraFrom`. When you turn it on, add your ingress controller to
-# `extraFrom`, or browser and CLI logins stop.
+# -- The subchart's own ingress NetworkPolicy. On by default. It selects the
+# Keycloak pod and admits port 8080 only from the backplane pods, the setup
+# Jobs, the built-in OpenBao and the peers in `extraFrom`. The management
+# port 9000 is admitted from no pod. The parent chart adds a second rule,
+# `<release>-keycloak-ingress`, that lets the ingress controller in (the
+# namespace in the parent's `networkPolicy.ingressControllerNamespace`) for
+# browser and CLI logins.
 networkPolicy:
-  enabled: false
+  enabled: true
   # -- Labels of the backplane pods (the parent chart's selector labels).
   # The release's `app.kubernetes.io/instance` label is added.
   backplanePodLabels:

@@ -44,7 +44,10 @@ What is true after the Job ran:
   `https://<host>/auth/admin/master/console/#/meho` (with
   `coreKeycloak.ingress.exposeAdmin: true`), pick realm `meho` and manage
   people and user directories (LDAP user federation). MEHO
-  refuses its token: it does not come from realm `meho`.
+  refuses its token: it does not come from realm `meho`. On install form
+  2, `sudo meho-host keycloak-console on` sets `exposeAdmin` and copies
+  this Secret to a file for root only
+  ([linux-server-meho-host.md](linux-server-meho-host.md#keycloak-console-on-and-keycloak-console-off)).
 - A second run with the same values changes nothing.
 - The Job's output names objects and says `created`, `kept` or `removed`. It
   never holds a password or a secret.

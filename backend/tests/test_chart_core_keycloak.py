@@ -112,8 +112,22 @@ def _is_keycloak(doc: dict[str, Any]) -> bool:
     return bool(labels.get("app.kubernetes.io/name") == "keycloak")
 
 
+def _is_login_rule(doc: dict[str, Any]) -> bool:
+    labels = doc.get("metadata", {}).get("labels", {})
+    return bool(labels.get("app.kubernetes.io/component") == "login-ingress")
+
+
 def _keycloak_docs(*extra: str, release: str = "test") -> dict[str, dict[str, Any]]:
-    return {d["kind"]: d for d in _render(*_ON, *extra, release=release) if _is_keycloak(d)}
+    return {
+        d["kind"]: d
+        for d in _render(*_ON, *extra, release=release)
+        if _is_keycloak(d) and not _is_login_rule(d)
+    }
+
+
+def _login_rules(*extra: str, release: str = "test") -> list[dict[str, Any]]:
+    """The parent chart's policies that let the ingress controller into Keycloak."""
+    return [d for d in _render(*_ON, *extra, release=release) if _is_login_rule(d)]
 
 
 def _ingress_paths(*extra: str, release: str = "test") -> list[dict[str, Any]]:
@@ -139,7 +153,7 @@ def test_off_renders_nothing() -> None:
 
 def test_on_renders_statefulset_service_and_realm() -> None:
     docs = _keycloak_docs()
-    assert set(docs) == {"StatefulSet", "Service", "ConfigMap"}
+    assert set(docs) == {"StatefulSet", "Service", "ConfigMap", "NetworkPolicy"}
     sts = docs["StatefulSet"]
     assert sts["metadata"]["name"] == "test-keycloak"
     assert sts["spec"]["replicas"] == 1
@@ -327,11 +341,8 @@ def test_no_ingress_when_ingress_is_off() -> None:
     assert [d for d in docs if d["kind"] == "StatefulSet" and _is_keycloak(d)]
 
 
-def test_networkpolicy_off_by_default_and_admits_backplane_when_on() -> None:
-    assert "NetworkPolicy" not in _keycloak_docs()
+def test_networkpolicy_on_by_default_and_admits_only_this_release() -> None:
     np = _keycloak_docs(
-        "--set",
-        "coreKeycloak.networkPolicy.enabled=true",
         "--set-json",
         'coreKeycloak.networkPolicy.extraFrom=[{"namespaceSelector":{"matchLabels":'
         '{"kubernetes.io/metadata.name":"kube-system"}}}]',
@@ -368,6 +379,87 @@ def test_networkpolicy_off_by_default_and_admits_backplane_when_on() -> None:
         },
     ]
     assert rule["ports"] == [{"port": "http", "protocol": "TCP"}]
+
+
+def test_login_rule_lets_only_the_ingress_controller_in() -> None:
+    (policy,) = _login_rules()
+    assert policy["metadata"]["name"] == "test-keycloak-ingress"
+    assert policy["spec"]["podSelector"]["matchLabels"] == {
+        "app.kubernetes.io/name": "keycloak",
+        "app.kubernetes.io/instance": "test",
+    }
+    assert policy["spec"]["policyTypes"] == ["Ingress"]
+    (rule,) = policy["spec"]["ingress"]
+    assert rule["from"] == [
+        {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ingress-nginx"}}}
+    ]
+    assert rule["ports"] == [{"port": "http", "protocol": "TCP"}]
+
+
+def test_login_rule_follows_the_ingress_controller_namespace() -> None:
+    (policy,) = _login_rules("--set", "networkPolicy.ingressControllerNamespace=traefik")
+    (rule,) = policy["spec"]["ingress"]
+    assert rule["from"] == [
+        {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "traefik"}}}
+    ]
+
+
+def test_management_port_is_open_to_no_pod() -> None:
+    # Keycloak serves its health and metrics pages on 9000. Only the login
+    # port may be admitted, by both policies.
+    docs = _keycloak_docs()
+    ports = docs["StatefulSet"]["spec"]["template"]["spec"]["containers"][0]["ports"]
+    assert {"name": "management", "containerPort": 9000, "protocol": "TCP"} in ports
+    admitted = [
+        port
+        for policy in [docs["NetworkPolicy"], *_login_rules()]
+        for rule in policy["spec"]["ingress"]
+        for port in rule["ports"]
+    ]
+    assert admitted
+    assert all(port == {"port": "http", "protocol": "TCP"} for port in admitted)
+
+
+def test_networkpolicy_off_removes_both_rules() -> None:
+    off = ("--set", "coreKeycloak.networkPolicy.enabled=false")
+    assert "NetworkPolicy" not in _keycloak_docs(*off)
+    assert not _login_rules(*off)
+
+
+def test_networkpolicy_set_to_null_keeps_both_rules_on(tmp_path: Path) -> None:
+    # Helm fills a null block back in from the subchart default, so an empty
+    # setting must not open Keycloak to every pod.
+    values = tmp_path / "null.yaml"
+    values.write_text("coreKeycloak:\n  networkPolicy: null\n")
+    assert "NetworkPolicy" in _keycloak_docs("-f", str(values))
+    assert len(_login_rules("-f", str(values))) == 1
+
+
+def test_no_login_rule_without_the_built_in_keycloak() -> None:
+    assert not [d for d in _render() if _is_login_rule(d)]
+
+
+def test_a_second_release_admits_only_its_own_pods() -> None:
+    docs = _keycloak_docs(release="other")
+    (login,) = _login_rules(release="other")
+    assert login["metadata"]["name"] == "other-keycloak-ingress"
+    for policy in (docs["NetworkPolicy"], login):
+        assert policy["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/instance"] == (
+            "other"
+        )
+        for rule in policy["spec"]["ingress"]:
+            for peer in rule["from"]:
+                if "podSelector" in peer:
+                    labels = peer["podSelector"]["matchLabels"]
+                    assert labels["app.kubernetes.io/instance"] == "other"
+    assert '"test"' not in json.dumps([docs["NetworkPolicy"], login])
+
+
+@pytest.mark.parametrize("value", ["yes", "1", "null-ish"])
+def test_networkpolicy_switch_must_be_true_or_false(value: str) -> None:
+    result = _run(*_ON, "--set-string", f"coreKeycloak.networkPolicy.enabled={value}")
+    assert result.returncode != 0
+    assert "networkPolicy" in result.stderr
 
 
 def test_long_release_name_keeps_statefulset_and_ingress_in_step() -> None:

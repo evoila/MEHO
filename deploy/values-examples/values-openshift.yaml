@@ -29,3 +29,8 @@ networkPolicy:
   # the router runs on the host network, so its traffic does not come from
   # the `openshift-ingress` namespace that the rule names.
   enabled: false
+coreKeycloak:
+  networkPolicy:
+    # Off for the same reason: the router could not reach the login page.
+    # The OpenBao rule stays on; only MEHO's own pods talk to OpenBao.
+    enabled: false

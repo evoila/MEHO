@@ -31,6 +31,18 @@ RANGE_ADDRESS_LINES = (
     "6: kube-ipvs0    inet 172.31.0.10/32 scope global kube-ipvs0\\"
     "       valid_lft forever preferred_lft forever\n"
 )
+# ip marks an address with a DHCP lease "dynamic", and its lease runs out.
+DHCP_ADDRESS_LINE = (
+    "2: ens18    inet 10.0.0.5/24 metric 100 brd 10.0.0.255 scope global dynamic ens18\\"
+    "       valid_lft 86123sec preferred_lft 86123sec\n"
+)
+DHCP_WARNING = (
+    "[WARN] This machine has {addresses} from DHCP. The network rule of MEHO keeps the ports "
+    "of this machine closed only on its addresses of now, so a new address from DHCP would be "
+    "open to MEHO. Give this machine a fixed address or a DHCP reservation. After an address "
+    "change, run install.sh again from the download folder: it writes the rule with the new "
+    "address."
+)
 NO_ADDRESS_WARNING = (
     "[WARN] No IPv4 address of this machine was found, so the network rule of MEHO cannot "
     "keep the ports of this machine closed to MEHO. MEHO still reaches the systems it manages."
@@ -70,6 +82,37 @@ class EgressValuesTests(InstallTestCase):
 
         expected = egress_values(addresses=("10.0.0.5", "192.168.40.7")) + target_values()
         self.assertTrue(self.place_values().endswith(expected), self.place_values())
+
+    def test_the_link_local_range_of_the_metadata_service_stays_closed(self) -> None:
+        self.assert_succeeds(self.machine.run())
+
+        self.assertIn('              - "169.254.0.0/16"\n', self.place_values())
+
+    def test_a_fixed_address_gets_no_dhcp_warning(self) -> None:
+        result = self.machine.run()
+
+        self.assert_succeeds(result)
+        self.assertNotIn("from DHCP", result.stderr)
+
+    def test_an_address_from_dhcp_gets_a_warning_and_stays_closed(self) -> None:
+        self.machine.answer("ip_addr_global", DHCP_ADDRESS_LINE + SECOND_ADDRESS_LINE)
+
+        result = self.machine.run()
+
+        self.assert_succeeds(result)
+        self.assertIn(DHCP_WARNING.format(addresses="10.0.0.5"), result.stderr)
+        expected = egress_values(addresses=("10.0.0.5", "192.168.40.7")) + target_values()
+        self.assertTrue(self.place_values().endswith(expected), self.place_values())
+
+    def test_every_address_from_dhcp_is_named_once(self) -> None:
+        second_dhcp = SECOND_ADDRESS_LINE.replace("scope global ens19", "scope global dynamic ens19")
+        self.machine.answer("ip_addr_global", DHCP_ADDRESS_LINE + second_dhcp + DHCP_ADDRESS_LINE)
+
+        result = self.machine.run()
+
+        self.assert_succeeds(result)
+        self.assertIn(DHCP_WARNING.format(addresses="10.0.0.5, 192.168.40.7"), result.stderr)
+        self.assertEqual(1, result.stderr.count("[WARN] This machine has"))
 
 
 class FromDiskEgressTests(InstallTestCase):
@@ -135,6 +178,25 @@ class UpdateEgressTests(InstallTestCase):
         expected = OWN_RANGES_END
         self.assertTrue(place_values.endswith(expected), place_values)
 
+    def test_the_update_closes_the_new_address_from_dhcp_and_drops_the_old_one(self) -> None:
+        # DHCP gave the machine a new address after the install.
+        new_address = DHCP_ADDRESS_LINE.replace("10.0.0.5/24", "10.0.0.77/24")
+        self.machine.answer("ip_addr_global", new_address)
+        self.machine.answer(
+            "resolvectl_out", "meho.example.com: 10.0.0.77                     -- link: ens18\n"
+        )
+
+        result = self.machine.run("--confirm-backup")
+
+        self.assert_succeeds(result)
+        self.assertIn(DHCP_WARNING.format(addresses="10.0.0.77"), result.stderr)
+        place_values = self.machine.host_path(PLACE_VALUES).read_text()
+        expected = egress_values(
+            "172.30.0.0/16", "172.31.0.0/20", addresses=("10.0.0.77",)
+        ) + target_values(pod_range="172.30.0.0/16", service_range="172.31.0.0/20")
+        self.assertTrue(place_values.endswith(expected), place_values)
+        self.assertNotIn('"10.0.0.5/32"', place_values)
+
 
 @unittest.skipUnless(
     shutil.which("helm") or os.environ.get("MEHO_REQUIRE_HELM") == "1",
@@ -184,6 +246,7 @@ class EgressChartRenderTests(InstallTestCase):
             "          except:\n"
             "          - 172.30.0.0/16\n"
             "          - 172.31.0.0/20\n"
+            "          - 169.254.0.0/16\n"
             "          - 10.0.0.5/32",
             egress,
         )
