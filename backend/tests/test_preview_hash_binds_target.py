@@ -14,8 +14,9 @@ header values. These tests check that both now change the hash:
   hash, and the park is refused;
 * a call without a target still names the caller's tenant;
 * another header value gives another hash, and the park is refused;
-* a made-up secret in a header shows up in neither the preview nor the
-  hash input as plain text;
+* a made-up secret in a header or in ``extras`` shows up in neither the
+  preview nor the hash input as plain text, so the hash cannot test a
+  guess;
 * the same target and the same headers still give the same hash.
 """
 
@@ -38,7 +39,12 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._preview import _PREVIEW_BUILDERS, register_preview_builder
-from meho_backplane.operations._request_preview import compute_preview_hash, preview_dispatch
+from meho_backplane.operations._request_preview import (
+    _PREVIEW_HASH_KEYS,
+    compute_preview_hash,
+    preview_dispatch,
+)
+from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_resume_checks import TARGET_HASH_FIELDS
 from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.redaction import clear_overrides
@@ -266,24 +272,51 @@ def test_headers_change_the_hash_and_no_headers_equals_empty_headers() -> None:
     assert first == _hash(target, headers={_HEADER: "a"})
 
 
+def _plain_digest(value: dict[str, Any]) -> str:
+    """The plain SHA-256 a guesser can compute without the server key."""
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _rebuilt_hash(*, target_digest: str | None, headers_digest: str | None) -> str:
+    """Rebuild the preview hash from the envelope and the two given digests."""
+    source = {key: _ENVELOPE.get(key) for key in _PREVIEW_HASH_KEYS}
+    source.update(tenant_id=_TENANT_A, target_digest=target_digest, headers_digest=headers_digest)
+    return _plain_digest(source)
+
+
+def test_the_rebuilt_hash_matches_with_the_keyed_digests() -> None:
+    """The rebuild below is right: with the keyed digests it gives the real hash."""
+    target = _target()
+    identity = {field: getattr(target, field, None) for field in _TARGET_FIELDS}
+    headers = {_HEADER: _MADE_UP_SECRET}
+
+    assert _hash(target, headers=headers) == _rebuilt_hash(
+        target_digest=compute_params_hash(identity),
+        headers_digest=compute_params_hash(headers),
+    )
+
+
+def test_the_target_digest_is_keyed_not_a_plain_hash() -> None:
+    """A secret in ``extras`` cannot be checked against the preview hash by a plain hash."""
+    target = _target()
+    target.extras = {"api_key": _MADE_UP_SECRET}
+    identity = {field: getattr(target, field, None) for field in _TARGET_FIELDS}
+
+    assert _hash(target) != _rebuilt_hash(target_digest=_plain_digest(identity), headers_digest=None)
+
+
 def test_the_header_digest_is_keyed_not_a_plain_hash() -> None:
     """A plain hash of the header could be guessed from the preview hash; the keyed one cannot."""
     target = _target()
+    identity = {field: getattr(target, field, None) for field in _TARGET_FIELDS}
     headers = {_HEADER: _MADE_UP_SECRET}
-    plain_digest = hashlib.sha256(
-        json.dumps(headers, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    source = {key: _ENVELOPE.get(key) for key in _ENVELOPE if key != "status"}
-    source.update(
-        tenant_id=_TENANT_A,
-        target={field: getattr(target, field, None) for field in _TARGET_FIELDS},
-        headers_digest=plain_digest,
-    )
-    guessed = hashlib.sha256(
-        json.dumps(source, sort_keys=True, default=str, separators=(",", ":")).encode()
-    ).hexdigest()
 
-    assert _hash(target, headers=headers) != guessed
+    assert _hash(target, headers=headers) != _rebuilt_hash(
+        target_digest=compute_params_hash(identity),
+        headers_digest=_plain_digest(headers),
+    )
 
 
 # ---------------------------------------------------------------------------

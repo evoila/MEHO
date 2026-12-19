@@ -217,8 +217,10 @@ def compute_preview_hash(
     The hash also binds the caller's tenant (*tenant_id*), the target (its
     id, tenant and connection settings, :data:`_PREVIEW_TARGET_FIELDS`), so a
     preview made on one target or in one tenant does not match a call on
-    another, and the request headers the call sends, as a keyed digest (a
-    header may carry a token). None of them goes into the answer. A call
+    another, and the request headers the call sends. The target and the
+    headers join as keyed digests: ``extras`` or a header may carry a
+    secret, and a plain hash would let anyone who sees ``preview_hash`` test
+    a guess. None of them goes into the answer. A call
     without a target or headers binds ``None``.
 
     Canonicalisation matches the params hashes in
@@ -232,7 +234,8 @@ def compute_preview_hash(
     elif params_digest is not None:
         source[PARAMS_DIGEST_KEY] = params_digest
     source["tenant_id"] = tenant_id
-    source["target"] = _target_identity(target)
+    identity = _target_identity(target)
+    source["target_digest"] = compute_params_hash(identity) if identity is not None else None
     source["headers_digest"] = compute_params_hash(dict(headers)) if headers else None
     canonical = json.dumps(source, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
