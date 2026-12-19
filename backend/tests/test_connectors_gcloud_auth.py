@@ -39,6 +39,14 @@ from meho_backplane.connectors.adapters.http import HttpConnector
 from meho_backplane.connectors.gcloud import GcloudConnector, GcloudTargetLike
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.connectors.schemas import AuthModel
+from tests._gcloud_impersonation import allow_every_service_account
+
+
+@pytest.fixture(autouse=True)
+def _allow_every_service_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are not about the tenant check; see the helper."""
+    allow_every_service_account(monkeypatch)
+
 
 # System operator used to drive ``auth_headers`` in unit tests. The mock
 # credentials loaders ignore it; it satisfies the operator-context signature

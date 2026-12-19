@@ -1805,6 +1805,13 @@ class Settings(BaseModel):
     # reusing the GcloudConnector impersonation chain. No effect on Vault
     # installs. Chart wiring lands with the GSM Helm surface in #2231.
     gsm_impersonate_sa: str = Field(default="")
+    # The Google service accounts each tenant's gcloud targets may act as.
+    # Comma-separated ``<tenant-uuid>=<sa-email>`` pairs; a tenant may have
+    # several pairs. All tenants share the pod's own Google identity, so
+    # without this list one tenant could name another tenant's service
+    # account in ``extras.gcp_impersonate_sa``. Empty (the default) refuses
+    # every gcloud call. Set via ``GCLOUD_IMPERSONATION_BY_TENANT``.
+    gcloud_impersonation_by_tenant: str = Field(default="")
     # #2231 (Initiative #2227) — the GCP project the GSM credential backend
     # reads under when a ``secret_ref`` (or the ``/api/v1/health`` federation
     # probe) names no explicit project. Empty (the default) is correct for
@@ -2901,6 +2908,15 @@ class Settings(BaseModel):
             UUID(entry.strip()) for entry in self.kb_shared_tenant_ids.split(",") if entry.strip()
         )
 
+    def gcloud_impersonation_sas(self, tenant_id: object) -> frozenset[str]:
+        """The service accounts *tenant_id*'s gcloud targets may act as, in lower case."""
+        sas: set[str] = set()
+        for chunk in (part.strip() for part in self.gcloud_impersonation_by_tenant.split(",")):
+            key, _, sa = chunk.partition("=")
+            if chunk and UUID(key.strip()) == UUID(str(tenant_id)):
+                sas.add(sa.strip().lower())
+        return frozenset(sas)
+
     @property
     def gsm_param_allowed_project_set(self) -> frozenset[str]:
         """The project ids in :attr:`gsm_param_allowed_projects`, as a set."""
@@ -3219,6 +3235,41 @@ class Settings(BaseModel):
                 ) from exc
         return value
 
+    @field_validator("gcloud_impersonation_by_tenant")
+    @classmethod
+    def _gcloud_impersonation_by_tenant_must_be_uuid_sa_csv(cls, value: str) -> str:
+        """Stop the start when ``GCLOUD_IMPERSONATION_BY_TENANT`` has a bad entry.
+
+        Each non-empty entry must be ``<tenant-uuid>=<sa-email>``. A typo must
+        stop the start, not leave a tenant with the wrong service account.
+        """
+        for chunk in (part.strip() for part in value.split(",")):
+            if not chunk:
+                continue
+            key, sep, sa = chunk.partition("=")
+            sa = sa.strip()
+            local, _at, domain = sa.partition("@")
+            if (
+                not sep
+                or not local
+                or "." not in domain.strip(".")
+                or sa.count("@") != 1
+                or "=" in sa
+                or any(ch.isspace() for ch in sa)
+            ):
+                raise ValueError(
+                    "GCLOUD_IMPERSONATION_BY_TENANT entries must be "
+                    f"'<tenant-uuid>=<service-account-email>'; got {chunk!r}"
+                )
+            try:
+                UUID(key.strip())
+            except ValueError as exc:
+                raise ValueError(
+                    "GCLOUD_IMPERSONATION_BY_TENANT keys must be tenant UUIDs; "
+                    f"got {key.strip()!r} in {chunk!r}"
+                ) from exc
+        return value
+
     @field_validator("vault_oidc_role_tenants")
     @classmethod
     def _vault_oidc_role_tenants_must_be_uuid_csv(cls, value: str) -> str:
@@ -3407,6 +3458,7 @@ def get_settings() -> Settings:
         # Optional impersonation SA for the GSM credential backend (#2230).
         # Empty/whitespace-only ⇒ direct-ADC read (no impersonation).
         gsm_impersonate_sa=os.environ.get("GSM_IMPERSONATE_SA", "").strip(),
+        gcloud_impersonation_by_tenant=os.environ.get("GCLOUD_IMPERSONATION_BY_TENANT", "").strip(),
         # GCP project the GSM backend + health federation probe read under
         # (#2231). Empty is correct for Vault installs; a gsm-backend install
         # sets it via ``config.gsmProject``. Whitespace is stripped so a

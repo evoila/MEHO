@@ -46,6 +46,16 @@ carries them in ``extras``; a test stub may carry them as attributes:
 :func:`gcp_project` and :func:`gcp_impersonate_sa` read them from either
 place, so the same handler code runs for a database target (the normal
 CLI / MCP path) and for a stub.
+
+Tenant binding
+--------------
+
+Every tenant's gcloud target uses the same ADC source: the pod's own Google
+identity. A tenant sets ``gcp_impersonate_sa`` on its own target, so without
+a check one tenant could act as another tenant's service account.
+:func:`allowed_impersonate_sa` lets a target act only as a service account
+that the person who runs MEHO listed for the target's tenant in
+``GCLOUD_IMPERSONATION_BY_TENANT``. No entry for the tenant means no token.
 """
 
 from __future__ import annotations
@@ -55,10 +65,13 @@ from typing import Any, Protocol, runtime_checkable
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors._shared.vault_creds import load_vault_secret_data
+from meho_backplane.settings import get_settings
 
 __all__ = [
     "GcloudCredentialsLoader",
+    "GcloudImpersonationNotAllowedError",
     "GcloudTargetLike",
+    "allowed_impersonate_sa",
     "gcp_impersonate_sa",
     "gcp_project",
     "load_credentials_from_vault",
@@ -134,6 +147,34 @@ def gcp_impersonate_sa(target: GcloudTargetLike) -> str:
     return _target_setting(
         target, "gcp_impersonate_sa", "service account to impersonate (gcp_impersonate_sa)"
     )
+
+
+class GcloudImpersonationNotAllowedError(ValueError):
+    """The target names a service account its tenant may not act as."""
+
+
+def allowed_impersonate_sa(target: GcloudTargetLike) -> str:
+    """The service account *target* impersonates, if its tenant may use it.
+
+    The account must be listed for ``target.tenant_id`` in
+    ``GCLOUD_IMPERSONATION_BY_TENANT`` (compared in lower case, as Google
+    does). Anything else raises :exc:`GcloudImpersonationNotAllowedError`
+    before any token is built.
+    """
+    sa = gcp_impersonate_sa(target)
+    tenant_id = getattr(target, "tenant_id", None)
+    try:
+        allowed = get_settings().gcloud_impersonation_sas(tenant_id)
+    except (TypeError, ValueError):
+        allowed = frozenset()
+    if sa.lower() not in allowed:
+        raise GcloudImpersonationNotAllowedError(
+            f"Target {target.name!r} may not act as service account {sa!r}: it is not "
+            f"listed for tenant {tenant_id} in GCLOUD_IMPERSONATION_BY_TENANT. "
+            "A MEHO admin must add the entry '<tenant-id>=<service-account>' "
+            "and restart MEHO."
+        )
+    return sa
 
 
 GcloudCredentialsLoader = Callable[[GcloudTargetLike, Operator], Awaitable[dict[str, Any]]]

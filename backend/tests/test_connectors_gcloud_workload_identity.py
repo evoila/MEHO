@@ -51,6 +51,14 @@ from meho_backplane.operations._preview import (
     build_permission_preflight,
 )
 from meho_backplane.operations.dispatcher import _preflight_denied_refusal
+from tests._gcloud_impersonation import allow_every_service_account
+
+
+@pytest.fixture(autouse=True)
+def _allow_every_service_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are not about the tenant check; see the helper."""
+    allow_every_service_account(monkeypatch)
+
 
 _OPERATOR: Operator = synthesise_system_operator()
 

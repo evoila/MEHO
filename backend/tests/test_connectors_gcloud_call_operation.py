@@ -48,6 +48,14 @@ from meho_backplane.operations.approval_queue import (
 )
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.settings import get_settings
+from tests._gcloud_impersonation import allow_every_service_account
+
+
+@pytest.fixture(autouse=True)
+def _allow_every_service_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are not about the tenant check; see the helper."""
+    allow_every_service_account(monkeypatch)
+
 
 _CONNECTOR_ID = "gcloud-rest-1.0"
 _TENANT_ID = UUID("00000000-0000-0000-0000-000000005438")
