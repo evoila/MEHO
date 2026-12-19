@@ -296,8 +296,8 @@ async def collect_window(
     thrown away as they arrive; a line after ``window.until`` ends the
     read. Lines inside the window are kept, oldest first, until the
     next one would push the page past ``cap_bytes`` (counted as the
-    lines joined by newlines, the same way the newest-lines read
-    counts). Every kept line counts, so a page is never larger than
+    decoded lines joined by newlines, the same way the newest-lines
+    read counts). Every kept line counts, so a page is never larger than
     ``cap_bytes``.
 
     A page ends only at a time boundary. When the line that does not
@@ -392,7 +392,9 @@ class _WindowScanner:
         if place > 0:
             self._done = True
             return
-        size = len(raw) + (1 if self.page.lines else 0)
+        # The size of the text the page returns: a byte that is not UTF-8
+        # became the 3-byte replacement letter.
+        size = len(line.encode("utf-8")) + (1 if self.page.lines else 0)
         if self._kept_bytes + size > self._cap_bytes:
             self._cut()
             return

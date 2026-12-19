@@ -48,13 +48,18 @@ shape) so the sudo password never lands in argv / history / log.
   re-checked in the handler; the proxmox method-allowlist mold -- schema
   advisory, frozenset authoritative), health-gated on ``systemctl is-active``.
   No arbitrary unit / ``systemctl`` action.
-* ``rke2.node.config.update`` -- a **backplane-owned key merge** of a bounded
-  ``/etc/rancher/rke2/*.yaml`` file (:func:`ensure_config_path_under_root`,
-  the bind9 ``ensure_path_under_root`` mold). The handler reads + parses the
-  current YAML in-process, applies the operator's key-level patch, validates
-  it re-parses, and writes it back atomically (temp under
-  ``/etc/rancher/rke2``, ``chmod 0600`` + ``chown root:root``, ``mv``) -- no
-  host-side ``sed`` / ``yq`` clobber, no arbitrary-file-write primitive. It
+* ``rke2.node.config.update`` -- a **backplane-owned key merge** of the RKE2
+  server config: ``/etc/rancher/rke2/config.yaml`` or a
+  ``config.yaml.d/*.yaml`` drop-in, the same files ``rke2.node.config.get``
+  reads (:func:`bound_update_config_path`). The admin kubeconfig
+  ``rke2.yaml`` and ``registries.yaml`` are refused. The handler reads the
+  current file the way ``config.get`` does (links are resolved and checked),
+  applies the operator's key-level patch, validates it re-parses, and writes
+  it back atomically (temp under the same folder, ``chmod 0600`` +
+  ``chown root:root``, ``mv``). The new file body goes to the script on
+  stdin, never on the command line, so the join token does not show in the
+  node's process list -- no host-side ``sed`` / ``yq`` clobber, no
+  arbitrary-file-write primitive. It
   does **not** restart (config is inert until one); it returns
   ``restart_required: true`` and changed key **names** only. An RKE2
   ``config.yaml`` body carries ``token:`` / ``agent-token:`` join credentials,
@@ -75,7 +80,6 @@ References: Tasks #2429/#2430; Initiative #2172; molds proxmox/bind9/holodeck
 
 from __future__ import annotations
 
-import base64
 import posixpath
 import re
 import shlex
@@ -86,6 +90,7 @@ import yaml
 from meho_backplane.auth.principal_block_run import finish_without_block_check
 from meho_backplane.auth.send_check import to_thread_checked
 from meho_backplane.connectors._shared.vault_creds import strip_credential_value
+from meho_backplane.connectors._shared.yaml_text import YamlTextError, load_yaml_text
 from meho_backplane.connectors.base import ConnectorOwnMessage
 from meho_backplane.connectors.rke2._rke2_bin import (
     RKE2_BIN_NOT_FOUND_EXIT,
@@ -95,6 +100,7 @@ from meho_backplane.connectors.rke2._rke2_bin import (
 )
 from meho_backplane.connectors.rke2._sudo import run_remote_bash_with_sudo
 from meho_backplane.connectors.rke2.ops import SSH_TRANSPORT_NOTE, Rke2Op
+from meho_backplane.operations._preview import approved_preview
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
@@ -110,7 +116,9 @@ __all__ = [
     "Rke2WriteSafetyError",
     "apply_config_patch",
     "bound_config_path",
+    "bound_update_config_path",
     "changed_config_keys",
+    "config_key_diff",
     "ensure_config_path_under_root",
     "rke2_config_update",
     "rke2_service_restart",
@@ -122,6 +130,10 @@ __all__ = [
 # ===========================================================================
 # Shared errors
 # ===========================================================================
+
+
+#: The op id of the config update; its approved run reads its approval card.
+_CONFIG_UPDATE_OP_ID = "rke2.node.config.update"
 
 
 class Rke2WriteError(ValueError):
@@ -641,7 +653,7 @@ _CONFIG_SEMANTICS: tuple[str, ...] = ("merge", "replace")
 
 #: Success sentinel the atomic-write script emits on its last line. The
 #: leading marker comment lets the recorded fake-shell harness prefix-match
-#: the write command without decoding the base64 body.
+#: the write command (the file body rides on stdin).
 _CONFIG_WRITE_MARKER: str = "# meho-rke2-config-update"
 _CONFIG_WRITE_SENTINEL: str = "===RKE2_CONFIG_WRITTEN==="
 
@@ -699,6 +711,20 @@ def bound_config_path(raw_path: Any) -> str:
     return ensure_config_path_under_root(raw_path, _RKE2_CONFIG_ROOT)
 
 
+def bound_update_config_path(raw_path: Any) -> str:
+    """Return the path ``rke2.node.config.update`` may write, or raise.
+
+    The same files ``rke2.node.config.get`` reads: ``config.yaml`` or a
+    ``config.yaml.d/*.yaml`` drop-in. Every other ``*.yaml`` under the root is
+    refused -- RKE2 writes the admin kubeconfig ``rke2.yaml`` itself, and
+    ``registries.yaml`` keeps its secrets in nested keys a top-level merge
+    would rewrite blind.
+    """
+    from meho_backplane.connectors.rke2.ops_read import bound_read_config_path
+
+    return bound_read_config_path(raw_path)
+
+
 def bound_semantics(raw: Any) -> str:
     """Return the validated merge semantics (default ``"merge"``)."""
     if raw is None:
@@ -732,34 +758,76 @@ def apply_config_patch(
     return {**current, **patch}
 
 
+def config_key_diff(before: dict[str, Any], after: dict[str, Any]) -> dict[str, list[str]]:
+    """Return the top-level key names *after* adds, removes and changes.
+
+    The ``added_keys`` / ``removed_keys`` / ``changed_keys`` of the approval
+    preview; the approved run computes it again and compares. Names only, as
+    sorted texts: a YAML key may be a number, and numbers and texts do not
+    sort together.
+    """
+    return {
+        "added_keys": sorted(str(key) for key in set(after) - set(before)),
+        "removed_keys": sorted(str(key) for key in set(before) - set(after)),
+        "changed_keys": sorted(
+            str(key) for key in set(before) & set(after) if before[key] != after[key]
+        ),
+    }
+
+
 def changed_config_keys(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     """Return the sorted top-level key names whose value changed (names only).
 
     A key is "changed" when added, removed, or its value differs. Names only --
     no value leaks into the result envelope, audit ``raw_payload``, or feed.
     """
-    keys = set(before) | set(after)
-    return sorted(k for k in keys if before.get(k) != after.get(k))
+    return sorted(name for names in config_key_diff(before, after).values() for name in names)
 
 
-def _build_atomic_write_script(path: str, content: str) -> str:
-    """Render the root-owned atomic config-write bash script.
+def _check_approved_key_diff(diff: dict[str, list[str]]) -> None:
+    """Refuse an approved run whose key changes are not the ones the approver saw.
 
-    The content is base64-encoded (safe to splice into the command line) and
-    decoded into a temp file in the same directory as *path* (so the final
-    ``mv`` is an atomic same-filesystem rename), ``chmod 0600`` +
-    ``chown root:root`` before the rename. Every path is ``shlex.quote``-quoted.
+    Does nothing outside an approved run. In one, the approval card must name
+    the added, removed and changed keys (a park whose preview failed has
+    none), and they must equal *diff*, the changes this run would write now.
+    A file that changed after the approval fails here, before any write.
     """
-    b64 = base64.b64encode(content.encode("utf-8")).decode("ascii")
+    card = approved_preview(_CONFIG_UPDATE_OP_ID)
+    if card is None:
+        return
+    shown = {name: card.get(name) for name in diff}
+    if not all(isinstance(names, list) for names in shown.values()):
+        raise Rke2WriteOwnMessageError(
+            f"{_CONFIG_UPDATE_OP_ID}: the approval card does not show which keys the "
+            "update adds, changes and removes. Nothing was written. Send a new request."
+        )
+    if shown != diff:
+        raise Rke2WriteOwnMessageError(
+            f"{_CONFIG_UPDATE_OP_ID}: the config file changed after the approval, so the "
+            "keys this run would add, change or remove are not the ones on the approval "
+            "card. Nothing was written. Send a new request."
+        )
+
+
+def _build_atomic_write_script(path: str) -> str:
+    """Render the root-owned atomic config-write script.
+
+    The script reads the new file body from stdin into a temp file in the same
+    directory as *path* (so the final ``mv`` is an atomic same-filesystem
+    rename), ``chmod 0600`` + ``chown root:root`` before the rename. The body
+    is never part of the script: the script is the argument of ``sh -c``, and
+    any login on the node can read a process's arguments. A failed step
+    removes the temp file. Every path is ``shlex.quote``-quoted.
+    """
     quoted_path = shlex.quote(path)
     quoted_dir = shlex.quote(posixpath.dirname(path))
-    quoted_b64 = shlex.quote(b64)
     return (
         f"{_CONFIG_WRITE_MARKER}\n"
         "set -eu\n"
         "umask 077\n"
         f'tmp="$(mktemp {quoted_dir}/.meho-config.XXXXXX)"\n'
-        f'printf %s {quoted_b64} | base64 -d > "$tmp"\n'
+        """trap 'rm -f "$tmp"' EXIT\n"""
+        'cat > "$tmp"\n'
         'chmod 0600 "$tmp"\n'
         'chown root:root "$tmp"\n'
         f'mv -f "$tmp" {quoted_path}\n'
@@ -832,58 +900,59 @@ async def rke2_config_update(
 ) -> dict[str, Any]:
     """Handler for ``rke2.node.config.update`` (resume path only).
 
-    Backplane-owned key merge of a bounded ``/etc/rancher/rke2/*.yaml`` file:
-    read + parse the current YAML, apply the key-level patch, validate it
-    re-parses, write it back atomically (``0600 root:root``). Does **not**
-    restart -- returns ``restart_required: true`` + changed key **names** only.
+    Backplane-owned key merge of the RKE2 server config
+    (:func:`bound_update_config_path`): read + parse the current YAML, apply
+    the key-level patch, validate it re-parses, write it back atomically
+    (``0600 root:root``, body on stdin). Does **not** restart -- returns
+    ``restart_required: true`` + changed key **names** only.
+
+    In an approved run the keys it would add, change and remove must be the
+    ones on the approval card (:func:`_check_approved_key_diff`). Every
+    failure raises before or instead of the write: a refused input
+    (:class:`Rke2WriteSafetyError`), a failed read (``Rke2ConfigReadError``),
+    a changed file or a card with no key lists, a merge that is not valid
+    YAML, or a failed write (:class:`Rke2WriteError`).
     """
-    try:
-        path = bound_config_path(params.get("path"))
-        patch = bound_patch(params.get("patch"))
-        semantics = bound_semantics(params.get("semantics"))
-    except Rke2WriteSafetyError as exc:
-        return {"updated": False, "error": f"config.update safety check: {exc}"}
+    from meho_backplane.connectors.rke2.ops_read import read_server_config
 
-    quoted_path = shlex.quote(path)
-    read_cmd = f"if [ -e {quoted_path} ]; then cat -- {quoted_path}; fi"
-    read_proc = await connector._run_command(target, read_cmd, operator=operator)
-    if getattr(read_proc, "exit_status", None) not in (0, None):
-        return {"updated": False, "path": path, "error": "failed to read the current config file"}
-
-    try:
-        current_raw = yaml.safe_load(_stdout(read_proc))
-    except yaml.YAMLError as exc:
-        return {"updated": False, "path": path, "error": f"current config is not valid YAML: {exc}"}
-    current: dict[str, Any] = current_raw if current_raw is not None else {}
-    if not isinstance(current, dict):
-        return {"updated": False, "path": path, "error": "current config is not a YAML mapping"}
-
+    # Each failure raises, so the dispatcher ends the call as an error and
+    # its audit row says so. Rke2ConfigReadError of a failed read names the
+    # path and at most a line number, never a value.
+    path = bound_update_config_path(params.get("path"))
+    patch = bound_patch(params.get("patch"))
+    semantics = bound_semantics(params.get("semantics"))
+    current = await read_server_config(connector, target, path, operator)
     merged = apply_config_patch(current, patch, semantics)
+    _check_approved_key_diff(config_key_diff(current, merged))
     try:
         new_text = yaml.safe_dump(merged, default_flow_style=False, sort_keys=False)
-        reparsed = yaml.safe_load(new_text)
-    except yaml.YAMLError as exc:
-        return {
-            "updated": False,
-            "path": path,
-            "error": f"merged config failed to serialise: {exc}",
-        }
+    except (yaml.YAMLError, ValueError, TypeError):
+        # The YAML message can quote a value of the config, so it is not used.
+        raise Rke2WriteOwnMessageError(
+            f"the merged config for {path} could not be written as YAML. Nothing was written."
+        ) from None
+    # Read the new text back with the reader config.get and config.update use,
+    # so the op never writes a file (too large, or with an alias) it cannot
+    # read again. YamlTextError names at most a line number.
+    try:
+        _, reparsed = load_yaml_text(new_text)
+    except YamlTextError as exc:
+        raise Rke2WriteOwnMessageError(
+            f"the merged config for {path} {exc}. Nothing was written."
+        ) from None
     if reparsed != merged:
-        return {
-            "updated": False,
-            "path": path,
-            "error": "merged config did not round-trip as YAML",
-        }
+        raise Rke2WriteOwnMessageError(
+            f"the merged config for {path} did not read back the same as YAML. Nothing was written."
+        )
 
     write_proc = await connector._run_command(
-        target, _build_atomic_write_script(path, new_text), operator=operator, timeout=60.0
+        target, _build_atomic_write_script(path), operator=operator, timeout=60.0, stdin=new_text
     )
     if getattr(write_proc, "exit_status", None) != 0:
-        return {
-            "updated": False,
-            "path": path,
-            "error": _stderr(write_proc) or "atomic config write returned a non-zero status",
-        }
+        raise Rke2WriteError(
+            f"the config write to {path} failed: "
+            f"{_stderr(write_proc) or 'the write script returned a non-zero status'}"
+        )
 
     return {
         "updated": True,
@@ -917,18 +986,37 @@ async def _rke2_config_update_preview(ctx: PreviewContext) -> dict[str, Any] | N
     """Preview builder for ``rke2.node.config.update`` -- the config-file
     blast-radius shape (path, semantics, patch **key names**), never values or
     the body. Runs even for the ``credential_write`` class: a bespoke builder
-    owns its field discipline (#1857) and this one only surfaces key names."""
-    patch = ctx.params.get("patch")
-    if not isinstance(patch, dict):
+    owns its field discipline (#1857) and this one only surfaces key names.
+
+    Declines (``None``) a call the run would refuse (bad path, semantics or
+    patch), so a preview never shows a file the op may not write. With the
+    target's connector (the approval request), it reads the current file the
+    way the run does and names the keys the run adds, changes and removes --
+    a ``replace`` that drops the join token shows ``token`` under
+    ``removed_keys``. A failed read raises: the approver then sees that the
+    preview is not there, not a partial one."""
+    try:
+        path = bound_update_config_path(ctx.params.get("path"))
+        patch = bound_patch(ctx.params.get("patch"))
+        semantics = bound_semantics(ctx.params.get("semantics"))
+    except Rke2WriteSafetyError:
         return None
-    path = ctx.params.get("path") or _DEFAULT_CONFIG_PATH
-    semantics = ctx.params.get("semantics") or "merge"
-    return {
+    preview: dict[str, Any] = {
         "resource": "config_file",
         "path": path,
         "semantics": semantics,
-        "key_names": sorted(str(k) for k in patch),
+        "key_names": sorted(patch),
     }
+    from meho_backplane.connectors.rke2.connector import Rke2SshConnector
+    from meho_backplane.connectors.rke2.ops_read import read_server_config
+
+    connector = ctx.connector_instance
+    if not isinstance(connector, Rke2SshConnector) or ctx.target is None:
+        return preview
+    current = await read_server_config(connector, ctx.target, path, ctx.operator)
+    merged = apply_config_patch(current, patch, semantics)
+    preview.update(config_key_diff(current, merged))
+    return preview
 
 
 def register_rke2_write_previews() -> None:
@@ -942,7 +1030,7 @@ def register_rke2_write_previews() -> None:
     from meho_backplane.operations._preview import register_preview_builder
 
     register_preview_builder("rke2.node.service.restart", _rke2_service_restart_preview)
-    register_preview_builder("rke2.node.config.update", _rke2_config_update_preview)
+    register_preview_builder(_CONFIG_UPDATE_OP_ID, _rke2_config_update_preview)
 
 
 # ===========================================================================
@@ -970,7 +1058,8 @@ _WHEN_TO_USE_NODE_WRITE = (
     "``rke2.node.service.restart`` restarts EXACTLY one of ``rke2-server`` / "
     "``rke2-agent`` (no other unit, no arbitrary systemctl action) and "
     "health-gates on ``systemctl is-active``; ``rke2.node.config.update`` "
-    "edits a ``/etc/rancher/rke2/*.yaml`` file via a backplane-owned key "
+    "edits the RKE2 server config (``config.yaml`` or a "
+    "``config.yaml.d/*.yaml`` drop-in) via a backplane-owned key "
     "merge (read + parse + patch + write back 0600 root:root atomically -- "
     "no host-side sed/yq) and returns restart_required=true WITHOUT "
     "restarting, so batch multiple config edits behind a single restart "
@@ -1147,19 +1236,20 @@ _RKE2_SERVICE_RESTART_OP = Rke2Op(
 
 
 _RKE2_CONFIG_UPDATE_OP = Rke2Op(
-    op_id="rke2.node.config.update",
+    op_id=_CONFIG_UPDATE_OP_ID,
     handler_attr="config_update",
     summary="Backplane-owned key merge of a bounded RKE2 config file (approval-gated).",
     description=(
-        "Edits a ``/etc/rancher/rke2/*.yaml`` file (default ``config.yaml``; "
-        "drop-ins ``config.yaml.d/*.yaml``) via a backplane-owned merge: the "
+        "Edits the RKE2 server config ``/etc/rancher/rke2/config.yaml`` (the "
+        "default) or a ``config.yaml.d/*.yaml`` drop-in via a backplane-owned merge: the "
         "connector reads + parses the current YAML in-process, applies the "
         "operator's key-level ``patch`` ('merge' overlays keys; 'replace' swaps "
         "the whole config), validates it re-parses, and writes it back "
         "atomically (temp under /etc/rancher/rke2, chmod 0600, chown root:root, "
-        "mv). NO host-side sed/yq, NO arbitrary-file-write; the path is confined "
-        "to /etc/rancher/rke2/*.yaml (traversal / escape rejected, no body "
-        "leaked). Config is inert until a restart, so this op does NOT restart "
+        "mv; the new body goes on stdin, never on the command line). NO host-side "
+        "sed/yq, NO arbitrary-file-write; the path is confined to those files "
+        "(rke2.yaml and registries.yaml are rejected, so are traversal and escape; "
+        "no body leaked). Config is inert until a restart, so this op does NOT restart "
         "-- it returns restart_required=true (batch edits, then one restart) and "
         "changed key NAMES only, never values. safety_level=dangerous, "
         "requires_approval=True."
@@ -1169,11 +1259,13 @@ _RKE2_CONFIG_UPDATE_OP = Rke2Op(
         "properties": {
             "path": {
                 "type": "string",
-                "pattern": r"^/etc/rancher/rke2/[^\x00\n\r]*\.yaml$",
+                "pattern": r"^/etc/rancher/rke2/config\.yaml(\.d/[^/\x00\n\r]+\.yaml)?$",
                 "description": (
-                    "Absolute path to the RKE2 config file. Must be a .yaml "
-                    "file under /etc/rancher/rke2/ (default "
-                    "/etc/rancher/rke2/config.yaml). Omit for the default."
+                    "Absolute path to the RKE2 server config file: "
+                    "/etc/rancher/rke2/config.yaml (the default) or a "
+                    "/etc/rancher/rke2/config.yaml.d/<name>.yaml drop-in. "
+                    "Other files, such as rke2.yaml, are refused. Omit for "
+                    "the default."
                 ),
             },
             "patch": {
