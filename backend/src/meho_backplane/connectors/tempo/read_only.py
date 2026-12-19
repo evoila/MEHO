@@ -24,6 +24,7 @@ gate over that passthrough:
   RFC 3986 dot-segments before the request leaves the process, collapsing the
   wire path to ``/flush`` -- outside the read surface. Rejecting ``..`` keeps
   the passthrough inside ``/api`` on the wire, not just in the literal string.
+  The check decodes the path first, so ``%2e%2e`` is rejected too.
 
 Unlike the loki gate, this one carries **no** ``push``/``delete`` segment
 blocklist, and deliberately so: Tempo exposes no state-changing endpoint that
@@ -42,6 +43,8 @@ can prove rejection without a mock server.
 """
 
 from __future__ import annotations
+
+from meho_backplane.connectors._shared.path_segments import has_dot_segment
 
 __all__ = [
     "TEMPO_API_PREFIX",
@@ -86,6 +89,11 @@ def assert_tempo_read_only(method: str, path: str) -> None:
             "(only GET reaches the Tempo API)"
         )
 
+    if "#" in path:
+        # httpx drops a fragment before the request leaves, so
+        # ``/api/..#x`` reaches Tempo as ``/api/..`` -> ``/``.
+        raise TempoReadOnlyError(f"tempo connector rejects a '#' in the request path {path!r}")
+
     normalized = _normalize_path(path)
     if normalized != TEMPO_API_PREFIX and not normalized.startswith(f"{TEMPO_API_PREFIX}/"):
         raise TempoReadOnlyError(
@@ -96,8 +104,9 @@ def assert_tempo_read_only(method: str, path: str) -> None:
     # passes the prefix check (``/api/../flush`` starts with ``/api/``) but
     # httpx resolves RFC 3986 dot-segments before the request leaves the
     # process, so the wire path would collapse to ``/flush`` — outside the read
-    # surface. Reject any ``..`` segment so the passthrough cannot escape /api.
-    if ".." in normalized.split("/"):
+    # surface. Tempo decodes ``%2e%2e`` and then cleans the path, so an encoded
+    # dot segment is rejected too.
+    if has_dot_segment(normalized):
         raise TempoReadOnlyError(
             f"tempo connector rejects path traversal in {path!r} (a '..' segment could "
             "escape the /api read surface once the client normalises the path)"

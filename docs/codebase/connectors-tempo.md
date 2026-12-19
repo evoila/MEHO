@@ -39,7 +39,10 @@ Source: `backend/src/meho_backplane/connectors/tempo/`.
   `tempo-metrics`).
 - **`assert_tempo_read_only` / `TempoReadOnlyError`** (`read_only.py`) — the
   pure read-only gate (no I/O) and its violation type. Raised for a non-GET
-  method, a path outside `/api`, or a path with a `..` segment.
+  method, a path outside `/api`, or a path with a `.` or `..` segment, also
+  a percent-encoded one (`%2e%2e`, checked after decoding the path), or a
+  path with a `#` (the client drops a fragment, so `/api/..#x` would reach
+  Tempo as `/api/..`).
 - **`TempoTenantRequiredError`** (`connector.py`) — raised when a query returns
   `401` and no `tenant` was supplied (Tempo's multi-tenant "no org id" case),
   so the operator gets an actionable "pass a tenant" message rather than a bare
@@ -113,7 +116,9 @@ origin.
 ### Read-only gate (no push/delete blocklist, unlike loki)
 
 `assert_tempo_read_only` permits only `GET` and only paths under `/api`, and
-it refuses a `..` segment, so a passthrough path cannot climb out of `/api`.
+it refuses a `.` or `..` segment, also a percent-encoded one
+(`connectors/_shared/path_segments.py` decodes the path until it stops
+changing), so a passthrough path cannot climb out of `/api`.
 It carries **no** segment blocklist, and deliberately so: Tempo exposes no
 state-changing endpoint that is both a `GET` and under `/api`. Its lifecycle
 mutators (`/flush`, `/shutdown`) are `POST` and live outside `/api` entirely, so

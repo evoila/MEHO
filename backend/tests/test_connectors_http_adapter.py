@@ -417,8 +417,9 @@ async def test_post_json_form_encoded_body() -> None:
 async def test_post_json_extra_headers_merged() -> None:
     """_post_json adds extra_headers to auth_headers; the sign-in header stays.
 
-    A call header that clashes with a sign-in header is refused (see
-    ``test_call_header_with_a_reserved_name_is_refused_before_any_request``).
+    A caller's header that clashes with a sign-in header is refused (see
+    ``test_call_header_with_a_reserved_name_is_refused_before_any_request``);
+    connector code's own headers may replace one (``test_connectors_call_headers.py``).
     """
     conn = _ConcreteHttpConnector()
     target = _make_target()
@@ -2916,7 +2917,9 @@ async def test_call_header_with_a_reserved_name_is_refused_before_any_request(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["X-API-Key", "x-api-key"])
 async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name: str) -> None:
-    """A header the connector sets for sign-in cannot be replaced, in any case."""
+    """A caller's header cannot replace one the connector sets for sign-in, in any case."""
+    from meho_backplane.connectors._shared.call_headers import CallHeaders
+
     conn = _ApiKeyHttpConnector()
     async with respx.mock(base_url="https://vcenter.example.com", assert_all_called=False) as mock:
         route = mock.get("/api/items").respond(200, json={})
@@ -2926,14 +2929,14 @@ async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name
                 "GET",
                 "/api/items",
                 operator=_make_operator("tok"),
-                extra_headers={name: _FORGED_SECRET},
+                extra_headers=CallHeaders({name: _FORGED_SECRET}),
             )
         with pytest.raises(ValueError, match="may not be set by a call") as post_error:
             await conn._post_json(
                 _make_target(),
                 "/api/items",
                 operator=_make_operator("tok"),
-                extra_headers={name: _FORGED_SECRET},
+                extra_headers=CallHeaders({name: _FORGED_SECRET}),
             )
     assert not route.called
     for error in (get_error, post_error):

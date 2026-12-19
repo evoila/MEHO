@@ -76,7 +76,8 @@ import structlog
 from packaging.version import InvalidVersion, Version
 
 import meho_backplane.auth.vault as _auth_vault
-from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.operator import Operator
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
 from meho_backplane.connectors.target_form import TargetField
@@ -88,18 +89,11 @@ __all__ = ["OpenBaoConnector", "VaultConnector"]
 _log = structlog.get_logger(__name__)
 
 
-# Fixed UUID used as the synthetic operator's tenant_id when
-# :meth:`VaultConnector.execute` is called without an
-# :class:`Operator` in scope. Typed registrations are always
-# ``tenant_id IS NULL`` in ``endpoint_descriptor`` so the dispatcher's
-# lookup falls through to the global row regardless of which tenant_id
-# we pass; the value matters only for the audit row's ``tenant_id``
-# column. Nil-UUID is the unambiguous "this row came from a system
-# call, not a real tenant" sentinel. The constant lives at module
-# scope so the audit-log grep for nil-tenant calls is stable across
-# deploys.
+# Nil UUID: the tenant of the system operator the old ``execute`` shim runs
+# as (see :mod:`meho_backplane.connectors._shared.execute_shim`). Typed
+# operations are global rows, so the value lands only on the audit row.
+# ``tenant_scope`` keeps its own copy, and a test pins the two equal.
 _SYSTEM_TENANT_ID: UUID = UUID(int=0)
-_SYSTEM_OPERATOR_SUB: str = "system:vault-connector-shim"
 
 # OpenBao is the open-source fork of Vault and starts at 2.0. Its health
 # answer never has the ``enterprise`` key that every HashiCorp Vault
@@ -267,127 +261,13 @@ class VaultConnector(Connector):
         op_id: str,
         params: dict[str, Any],
     ) -> OperationResult:
-        """Delegate to the G0.6 dispatcher.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        Thin shim that turns the ABC-defined
-        ``(target, op_id, params)`` surface into a
-        :func:`~meho_backplane.operations.dispatch` call so operator-less
-        callers (:mod:`meho_backplane.auth.vault.vault_readiness_probe`,
-        and the dispatcher's own ``source_kind == "typed"`` branch)
-        get the new substrate's behaviour — parameter validation against
-        the registered ``endpoint_descriptor.parameter_schema``,
-        policy gate, audit-log write, broadcast publish, JSONFlux
-        wrapping — without changing their call sites. The pre-G0.6
-        chassis route at ``/api/v1/connectors/{product}/{op_id}`` that
-        used to depend on this shim was deprecated and removed by
-        G0.6-T11 (#412).
-
-        Operator identity is synthesised from a fixed system-tenant
-        sentinel because :class:`Connector.execute`'s ABC signature
-        carries no operator. The synthesised operator's ``raw_jwt`` is
-        the empty string — the shim's only callers are operator-less
-        (``vault_readiness_probe`` exercises ``vault.sys.health``, an
-        *unauthenticated* Vault endpoint that forwards no token),
-        mirroring the
-        :func:`~meho_backplane.topology.scheduler._system_operator`
-        precedent. Callers that need a real operator JWT forwarded to
-        Vault construct a real :class:`Operator` and call
-        :func:`dispatch` directly (they never route through this shim).
-        The synthesised ``sub`` and ``tenant_id`` only surface on the
-        dispatcher's own audit row; routed call sites already write a
-        richer audit row via
-        :class:`~meho_backplane.audit.AuditMiddleware`, which carries
-        the real operator identity from the JWT — the dispatcher's
-        synthesised row is a strict subset.
-
-        Newer callers
-        (:func:`~meho_backplane.api.v1.health._probe_vault_federation`,
-        the ``/api/v1/operations/call_operation`` meta-tool, the
-        MCP ``call_operation`` handler) construct a real
-        :class:`Operator` and invoke :func:`dispatch` directly; they
-        do **not** route through this shim. The shim exists so
-        callers that predate the G0.6 substrate keep working without
-        edits — once every caller migrates, the shim can be deleted
-        and :class:`Connector.execute` becomes abstract-only.
-
-        The dispatcher's ``connector_id`` is ``"vault-1.x"`` — the
-        canonical encoding of this connector's ``(product, version,
-        impl_id)`` per the
-        :func:`~meho_backplane.operations._lookup.parse_connector_id`
-        contract.
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
+        The audit name stays ``system:vault-connector-shim`` for the OpenBao
+        subclass too.
         """
-        # Lazy import: meho_backplane.operations.dispatch transitively
-        # imports the connector registry which imports this module at
-        # package import time; deferring the import until call time
-        # keeps that initialisation order stable.
-        from meho_backplane.operations import dispatch
-
-        operator = self._synthesise_legacy_operator()
-        return await dispatch(
-            operator=operator,
-            connector_id=self._dispatcher_connector_id(),
-            op_id=op_id,
-            target=target,
-            params=params,
-        )
-
-    @classmethod
-    def _dispatcher_connector_id(cls) -> str:
-        """Encode this connector's natural key as the dispatcher's
-        ``connector_id`` string.
-
-        ``parse_connector_id`` splits ``"vault-1.x"`` into
-        ``(product="vault", version="1.x", impl_id="vault")``; we
-        encode the same shape on the call side so the dispatcher's
-        natural-key lookup hits the row this connector's
-        :func:`~meho_backplane.connectors.vault.ops.register_vault_typed_operations`
-        registered.
-        """
-        if cls.version:
-            return f"{cls.impl_id}-{cls.version}"
-        # v1-style fallback. The connector ships with version="1.x"
-        # so this branch is unreachable today; kept for the case
-        # where a future subclass overrides version to "" to opt
-        # back into v1 semantics.
-        return cls.product
-
-    @staticmethod
-    def _synthesise_legacy_operator() -> Operator:
-        """Build a minimal :class:`Operator` for the shim's dispatch call.
-
-        The shim has no access to a real operator's identity claims —
-        :class:`Connector.execute`'s ABC signature carries no operator.
-        We synthesise:
-
-        * ``sub`` — a fixed system sentinel
-          (:data:`_SYSTEM_OPERATOR_SUB`) so the dispatcher's audit row
-          for shimmed calls is greppable.
-        * ``tenant_id`` — Nil UUID
-          (:data:`_SYSTEM_TENANT_ID`). Typed registrations are always
-          ``tenant_id IS NULL`` so the dispatcher's tenant-scoped
-          descriptor lookup falls through to the global row regardless;
-          the synthesised tenant_id only lands on the audit row.
-        * ``raw_jwt`` — the empty string. The shim's only callers are
-          operator-less and exercise the unauthenticated
-          ``vault.sys.health`` op, which forwards no token to Vault
-          (same contract as
-          :func:`~meho_backplane.topology.scheduler._system_operator`).
-          Authenticated ops require a real operator and call
-          :func:`dispatch` directly, never through this shim.
-        * ``tenant_role`` — :attr:`TenantRole.OPERATOR`. The v0.2
-          policy gate doesn't read the role for ``safety_level='safe'``
-          ops; the value is a placeholder that satisfies the model's
-          required field.
-        """
-        return Operator(
-            sub=_SYSTEM_OPERATOR_SUB,
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=_SYSTEM_TENANT_ID,
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
+        return await dispatch_as_shim(self, target, op_id, params, shim_name="vault")
 
 
 class OpenBaoConnector(VaultConnector):

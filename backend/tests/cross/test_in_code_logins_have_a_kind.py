@@ -138,8 +138,8 @@ def test_every_in_code_login_names_its_kind() -> None:
         "A login that MEHO's own code builds must pass in_code_kind "
         "(see meho_backplane.auth.caller_kind):\n" + "\n".join(missing)
     )
-    # The scan really reads the source: there are more than thirty such logins.
-    assert len(found) >= 30, [login.place for login in found]
+    # The scan really reads the source: there are more than fifteen such logins.
+    assert len(found) >= 15, [login.place for login in found]
 
 
 _BAD_FILES: Final[dict[str, str]] = {

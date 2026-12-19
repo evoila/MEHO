@@ -156,7 +156,7 @@ The LLM client is injected as a `Protocol` with one async method, `generate_json
 
 ### State machine
 
-`OperationGroup.review_status` is a bounded enum enforced via a DB-layer CHECK constraint (migration in [`db/models.py::OperationGroup`](../../backend/src/meho_backplane/db/models.py)). The state transitions:
+`OperationGroup.review_status` is a bounded enum enforced via a DB-layer CHECK constraint (migration in [`db/models/operations.py::OperationGroup`](../../backend/src/meho_backplane/db/models/operations.py)). The state transitions:
 
 ```text
    ┌──────────┐  enable_connector  ┌──────────┐

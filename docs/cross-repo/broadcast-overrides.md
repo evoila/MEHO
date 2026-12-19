@@ -486,7 +486,7 @@ $ meho audit query --since 1h --json | \
 
 * Initiative: [#376](https://github.com/evoila/meho/issues/376).
 * T1 schema:
-  [`backend/src/meho_backplane/db/models.py`](../../backend/src/meho_backplane/db/models.py)
+  [`backend/src/meho_backplane/db/models/broadcast.py`](../../backend/src/meho_backplane/db/models/broadcast.py)
   (`BroadcastOverride`); migration
   [`0008_create_broadcast_override.py`](../../backend/alembic/versions/0008_create_broadcast_override.py).
 * T2 resolver:

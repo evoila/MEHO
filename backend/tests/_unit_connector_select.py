@@ -190,6 +190,8 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_redaction_exceptions_reviewed.py",
     # Cache keys of every connector class name the tenant.
     "tests/cross/test_connector_cache_keys_tenant_scoped.py",
+    # The db/models package: names, sibling imports and the one metadata.
+    "tests/cross/test_db_models_package.py",
 )
 
 _DOTTED = re.compile(r"\bmeho_backplane(?:\.[A-Za-z0-9_]+)+")

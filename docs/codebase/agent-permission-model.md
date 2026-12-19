@@ -95,7 +95,7 @@ unless the scope has the "no target" entry. Changes keep the rules above
 
 ## Key types
 
-### `PermissionVerdict` (db/models.py)
+### `PermissionVerdict` (db/models/grants.py)
 
 `StrEnum` with three closed values:
 
@@ -108,7 +108,7 @@ unless the scope has the "no target" entry. Changes keep the rules above
 The vocabulary is closed at the DB layer via a `CHECK` constraint on
 `agent_permission.verdict`.
 
-### `AgentPermission` (db/models.py, migration 0022)
+### `AgentPermission` (db/models/grants.py, migration 0022)
 
 One row = one permission grant for a principal.
 
@@ -701,7 +701,7 @@ The audit row has a column for the kind: `audit_log.caller_kind`
 empty. Only the code below writes it, with no switch (since release 0.50). The
 five kinds are listed once in the code, as `CALLER_KINDS` in
 `meho_backplane/caller_kinds.py`. That module imports nothing from MEHO,
-so `db/models.py` builds its CHECK from it, and `auth/caller_kind.py`
+so `db/models/` builds its CHECK from it, and `auth/caller_kind.py`
 gives the same tuple. Migration `0191` writes the five kinds out, because
 a migration never imports the code.
 `tests/migrations/test_migration_0191_add_audit_log_caller_kind.py` fails
@@ -813,7 +813,7 @@ knows nobody behind the agent, only an admin may approve. See
 - `meho_backplane/auth/caller_record.py` — the kind of caller on the audit row
 - `meho_backplane/caller_kinds.py` — `CALLER_KINDS`, the one list of kinds
 - `meho_backplane/db/engine.py` — `get_sessionmaker`
-- `meho_backplane/db/models.py` — `AgentPermission`, `PermissionVerdict`
+- `meho_backplane/db/models/grants.py` — `AgentPermission`, `PermissionVerdict`
 - `meho_backplane/operations/_errors.py` — `result_denied`,
   `result_awaiting_approval`, `status_code_for_result` (202 for
   `awaiting_approval`, 403 for denied)
@@ -850,7 +850,7 @@ knows nobody behind the agent, only an admin may approve. See
   create-time principal check (#2489)
 - `backend/src/meho_backplane/agents/identity_ref.py` — the sibling
   write-boundary validator this check mirrors
-- `backend/src/meho_backplane/db/models.py` — `AgentPermission`, `PermissionVerdict`
+- `backend/src/meho_backplane/db/models/grants.py` — `AgentPermission`, `PermissionVerdict`
 - `backend/alembic/versions/0022_create_agent_permission.py`
 - `backend/tests/test_permission_resolver.py`,
   `backend/tests/test_operations_dispatcher.py`

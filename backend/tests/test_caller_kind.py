@@ -308,7 +308,7 @@ _IN_CODE: dict[str, tuple[str, _Build, CallerKind]] = {
     ),
     **{
         f"connector shim: {module}": (
-            f"connectors/{module}/connector.py",
+            "connectors/_shared/execute_shim.py",
             _shim(module, cls),
             "system",
         )

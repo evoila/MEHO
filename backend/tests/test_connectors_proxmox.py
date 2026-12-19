@@ -23,6 +23,7 @@ scanner has nothing to flag.
 
 from __future__ import annotations
 
+import gzip
 import json
 import secrets
 import uuid
@@ -42,6 +43,8 @@ import meho_backplane.operations.result_query as result_query_core
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors._shared.gsm_creds import GcpSecretManagerReadError
 from meho_backplane.connectors._shared.vault_creds import VaultCredentialsReadError
+from meho_backplane.connectors.adapters import http as http_adapter
+from meho_backplane.connectors.adapters.http import ResponseTooLargeError
 from meho_backplane.connectors.proxmox import ProxmoxConnector
 from meho_backplane.connectors.proxmox.ops import (
     PROXMOX_READ_OPS,
@@ -267,6 +270,85 @@ async def test_ticket_auth_mints_cookie_and_writes_carry_csrf() -> None:
     sent = write_route.calls.last.request
     assert sent.headers.get("CSRFPreventionToken") == _CSRF_TOKEN
     assert sent.headers.get("Cookie") == f"PVEAuthCookie={_TICKET_VALUE}"
+
+
+@pytest.mark.asyncio
+async def test_ticket_login_refuses_an_answer_over_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An over-cap login answer raises, and no ticket is kept from it."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 128)
+    connector = ProxmoxConnector(credentials_loader=_ticket_loader)
+    target = _fake_target()
+    padding = "x" * 512
+    with respx.mock(base_url=_PVE_BASE_URL, assert_all_called=False) as mock:
+        mock.post("/api2/json/access/ticket").respond(
+            200,
+            json={
+                "data": {"ticket": _TICKET_VALUE, "CSRFPreventionToken": _CSRF_TOKEN},
+                "p": padding,
+            },
+        )
+        try:
+            with pytest.raises(ResponseTooLargeError):
+                await connector.auth_headers(target, _OPERATOR)
+            assert connector._ticket_cache == {}
+        finally:
+            await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ticket_login_refuses_stacked_content_codings() -> None:
+    connector = ProxmoxConnector(credentials_loader=_ticket_loader)
+    body = gzip.compress(gzip.compress(b'{"data": {}}'))
+    with respx.mock(base_url=_PVE_BASE_URL, assert_all_called=False) as mock:
+        mock.post("/api2/json/access/ticket").respond(
+            200, content=body, headers={"content-encoding": "gzip, gzip"}
+        )
+        try:
+            with pytest.raises(ResponseTooLargeError, match="content codings"):
+                await connector.auth_headers(_fake_target(), _OPERATOR)
+        finally:
+            await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_write_refuses_a_gzip_answer_that_decodes_over_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A small gzip write answer that expands past the cap raises, not a partial body."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    connector = ProxmoxConnector(credentials_loader=_token_loader)
+    bomb = gzip.compress(b'{"data": "' + b"0" * 100_000 + b'"}')
+    assert len(bomb) < 1024
+    with respx.mock(base_url=_PVE_BASE_URL, assert_all_called=False) as mock:
+        mock.post("/api2/json/nodes/pve/qemu/100/status/stop").respond(
+            200, content=bomb, headers={"content-encoding": "gzip"}
+        )
+        try:
+            with pytest.raises(ResponseTooLargeError, match="decoded bytes"):
+                await connector._write_json(
+                    _fake_target(),
+                    "POST",
+                    "/api2/json/nodes/pve/qemu/100/status/stop",
+                    operator=_OPERATOR,
+                )
+        finally:
+            await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_fingerprint_over_the_cap_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 64)
+    connector = ProxmoxConnector(credentials_loader=_token_loader)
+    with respx.mock(base_url=_PVE_BASE_URL, assert_all_called=False) as mock:
+        mock.get("/api2/json/version").respond(200, json={"data": {"version": "8" * 200}})
+        try:
+            fp = await connector.fingerprint(_fake_target(), _OPERATOR)
+        finally:
+            await connector.aclose()
+    assert fp.reachable is False
+    assert fp.version is None
 
 
 @pytest.mark.asyncio

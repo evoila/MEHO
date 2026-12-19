@@ -367,7 +367,7 @@ What happens when one kind is missing:
 The write steps of a composite are listed by the governed-subop route
 (see [Governed-subop discovery](#governed-subop-discovery-3349)).
 
-### The grant (`db/models.py::ServicePrincipalGrant`, `operations/service_grants.py`)
+### The grant (`db/models/grants.py::ServicePrincipalGrant`, `operations/service_grants.py`)
 
 One row authorises exactly one `(principal_sub, op_id, connector_id,
 target-scope)` tuple in a tenant to run unattended. **Every scope is
@@ -654,7 +654,7 @@ service principal runs every `safe` operation at once on every target of
 its tenant, as the gate table above says. With a scope it may read only
 the targets in the list.
 
-**The scope** (`db/models.py::ServicePrincipalReadScope`,
+**The scope** (`db/models/grants.py::ServicePrincipalReadScope`,
 `operations/service_read_scopes.py`). One row per `(tenant, principal_sub)`
 with a JSON list of entries. Each entry is exactly one of:
 
@@ -891,7 +891,7 @@ on one of these routers has no matching CLI verb in that reference.
 
 ## Dependencies
 
-- `db/models.py` — `ServicePrincipalGrant` ORM model (incl. the #3349
+- `db/models/grants.py` — `ServicePrincipalGrant` ORM model (incl. the #3349
   `target_product` / `target_name_pattern` columns, no longer written, +
   narrowed targetless index).
 - `alembic/versions/0078_create_service_principal_grant.py` — table +

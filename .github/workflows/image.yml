@@ -323,9 +323,12 @@ jobs:
           # label (RFC3339, UTC) so the /version build_date and the OCI
           # `created` annotation are the same single value — no second
           # `date -u` step that could drift between the two.
+          # MEHO_VERSION is the release tag on a v* tag push and `unknown`
+          # otherwise; the UI version badge shows it (#8359).
           build-args: |
             GIT_SHA=${{ github.sha }}
             BUILD_DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
+            MEHO_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'unknown' }}
           # GHA-backed remote cache. The first build cold-fills it; subsequent
           # builds reuse layers across branches.
           cache-from: type=gha
