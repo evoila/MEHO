@@ -42,7 +42,8 @@ The same pass shows two more texts to an approver:
 * :func:`content_preview_fields` -- the ``content`` of ``linux.file.write``,
   with the same fields as the script under ``content*`` names. A config file
   holds ``password: x`` or ``requirepass x``, which the script pass keeps, so
-  the value on a line whose name looks like a secret name is hidden too.
+  the value on a line whose name looks like a secret name is hidden too,
+  with the lines the value goes on over (a YAML block, an open quote).
 
 The ``env`` values are not part of this module: the preview builder in
 :mod:`~meho_backplane.connectors.linux.ops_write` shows each ``env`` name with
@@ -73,6 +74,7 @@ __all__ = [
     "ShownScript",
     "argument_preview_fields",
     "argument_words",
+    "arguments_have_secret_shape",
     "content_preview_fields",
     "has_secret_shape",
     "quote_word",
@@ -118,14 +120,21 @@ _IFS: Final[re.Pattern[str]] = re.compile(r"[ \t\n]+")
 
 #: A config line ``name: value``, ``name = value`` or ``name value``. The name
 #: may be quoted and may follow ``export`` or a YAML list ``-``. The value runs
-#: to the end of the line. The value part is greedy and anchored at a line
-#: start, so a long line takes linear time.
+#: to the end of the line; it is empty for a key whose value is on the next
+#: lines (``password:``). Matched on one line at a time, so a long line takes
+#: linear time.
 _CONFIG_LINE: Final[re.Pattern[str]] = re.compile(
-    r"^(?P<head>[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?"
+    r"(?P<head>(?P<indent>[ \t]*)(?:-[ \t]+)?(?:export[ \t]+)?"
     r"[\"']?(?P<name>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?"
-    r"(?:[ \t]*[:=][ \t]*|[ \t]+))(?P<value>[^ \t\r\n][^\r\n]*)",
-    re.MULTILINE,
+    r"(?:[ \t]*[:=][ \t]*|[ \t]+))(?P<value>[^ \t\r\n][^\r\n]*)?"
 )
+
+#: An escaped quote inside a quoted value: ``\"`` in double quotes, ``''`` in
+#: single quotes (YAML).
+_ESCAPED_QUOTE: Final[dict[str, re.Pattern[str]]] = {
+    '"': re.compile(r"\\."),
+    "'": re.compile(r"''"),
+}
 
 
 def script_sha256(script: str) -> str:
@@ -156,15 +165,65 @@ def _hide_secret_values(script: str) -> tuple[str, bool]:
     return shown, shown != script or bool(result.manifest)
 
 
+def _has_quote(text: str, quote: str) -> bool:
+    """Whether *text* holds *quote* that is not escaped."""
+    return quote in _ESCAPED_QUOTE[quote].sub("", text)
+
+
+def _value_end(lines: list[str], start: int, indent: str, value: str) -> int:
+    """The index of the first line from *start* on that is not part of *value* any more.
+
+    *value* starts on the line before *start*. It goes on over the next lines
+    when it opens a quote that this line does not close (up to the line that
+    does, or to the end), when the line ends with a ``\\``, and over every
+    line indented more than *indent* (a YAML block ``password: |``, a folded
+    value, a nested map). Blank lines inside such a block count too.
+    """
+    end = start
+    quote = value[:1]
+    if quote in _ESCAPED_QUOTE and not _has_quote(value[1:], quote):
+        while end < len(lines) and not _has_quote(lines[end], quote):
+            end += 1
+        end = min(end + 1, len(lines))
+    elif value.rstrip().endswith("\\"):
+        while end < len(lines) and lines[end].rstrip().endswith("\\"):
+            end += 1
+        end = min(end + 1, len(lines))
+    last = end
+    while end < len(lines):
+        line = lines[end]
+        end += 1
+        if not line.strip():
+            continue
+        if len(line) - len(line.lstrip(" \t")) <= len(indent):
+            break
+        last = end
+    return last
+
+
 def _hide_config_values(text: str) -> str:
-    """*text* with the value on each line whose name looks like a secret name hidden."""
+    """*text* with the value on each line whose name looks like a secret name hidden.
 
-    def _hide(match: re.Match[str]) -> str:
-        if not is_secret_shaped_name(match["name"]):
-            return match[0]
-        return f"{match['head']}{HIDDEN}"
-
-    return _CONFIG_LINE.sub(_hide, text)
+    A value that goes on over more lines (:func:`_value_end`) is hidden whole:
+    its first line shows the marker, and its other lines are left out.
+    """
+    lines = text.split("\n")
+    shown: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        match = _CONFIG_LINE.match(line)
+        if match is None or not is_secret_shaped_name(match["name"]):
+            shown.append(line)
+            continue
+        value = match["value"] or ""
+        end = _value_end(lines, index, match["indent"], value)
+        if value or end > index:
+            line = f"{match['head']}{HIDDEN}{line[match.end() :]}"
+        shown.append(line)
+        index = end
+    return "\n".join(shown)
 
 
 def has_secret_shape(text: str) -> bool:
@@ -175,6 +234,27 @@ def has_secret_shape(text: str) -> bool:
     with a known vendor prefix.
     """
     return _hide_secret_values(text)[1]
+
+
+def _hide_argument_values(words: list[str]) -> tuple[str, bool]:
+    """The argument *words* quoted for the shell, with the values that look like secrets hidden.
+
+    Also whether any value was hidden. The script pass reads the quoted
+    words, so it reads the words the interpreter gets: a line break between
+    ``--password`` and its value does not end a command, and ``;`` or ``|``
+    inside a word is plain text.
+    """
+    return _hide_secret_values(" ".join(shlex.quote(word) for word in words))
+
+
+def arguments_have_secret_shape(arguments: str) -> bool:
+    """Whether the ``arguments`` of ``linux.script.run`` hold a value the preview would hide.
+
+    The rules of :func:`has_secret_shape`, read over the words the interpreter
+    gets (:func:`argument_words`), so ``--password``, a line break and a value
+    count as the flag and its value.
+    """
+    return _hide_argument_values(argument_words(arguments))[1]
 
 
 def script_too_large_message(size: int) -> str:
@@ -379,7 +459,8 @@ def argument_preview_fields(arguments: str) -> dict[str, Any]:
     }
     try:
         arguments.encode("utf-8")
-        shown, hidden = _hide_secret_values(arguments)
+        text, hidden = _hide_argument_values(words)
+        shown = shlex.split(text)
     except Exception:
         # Fail closed: without the redaction pass, show no words.
         fields["arguments_unavailable"] = (
@@ -387,7 +468,7 @@ def argument_preview_fields(arguments: str) -> dict[str, Any]:
             "so they are not shown"
         )
         return fields
-    fields["arguments"] = " ".join(quote_word(word) for word in argument_words(shown))
+    fields["arguments"] = " ".join(quote_word(word) for word in shown)
     if hidden:
         fields["arguments_values_hidden"] = True
     if any(ch in word for word in words for ch in "*?["):

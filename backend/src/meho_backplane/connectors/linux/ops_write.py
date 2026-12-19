@@ -96,6 +96,7 @@ from meho_backplane.connectors.linux.script_preview import (
     ARGUMENTS_MAX_BYTES,
     SCRIPT_MAX_BYTES,
     argument_preview_fields,
+    arguments_have_secret_shape,
     content_preview_fields,
     has_secret_shape,
     script_matches_expected,
@@ -1694,7 +1695,9 @@ async def _refuse_secret_in_arguments(ctx: PreviewContext) -> str | None:
     repeats the value.
     """
     arguments = ctx.params.get("arguments")
-    if isinstance(arguments, str) and await asyncio.to_thread(has_secret_shape, arguments):
+    if isinstance(arguments, str) and await asyncio.to_thread(
+        arguments_have_secret_shape, arguments
+    ):
         return (
             "The arguments hold a value that looks like a secret. Send it in "
             "secret_env, as a Vault path and field, and read it in the script: "

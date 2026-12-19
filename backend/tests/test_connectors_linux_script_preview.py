@@ -429,6 +429,24 @@ def test_a_secret_in_the_arguments_is_hidden_in_the_preview() -> None:
     assert "--password" in fields["arguments"]
 
 
+@pytest.mark.parametrize("arguments", [f"--password\n{_FAKE_VALUE}", f"--password ;{_FAKE_VALUE}"])
+def test_a_secret_after_a_line_break_or_an_operator_is_hidden_in_the_preview(
+    arguments: str,
+) -> None:
+    fields = argument_preview_fields(arguments)
+    assert fields["arguments_values_hidden"] is True
+    assert fields["argument_count"] == 2
+    assert fields["arguments"] == "--password '***REDACTED***'"
+    assert _FAKE_VALUE not in repr(fields)
+
+
+@pytest.mark.parametrize("arguments", ["--mode fast", "a;b 'c' \"d\" x&&y", "--flag\n--other"])
+def test_plain_argument_words_are_shown_as_they_are(arguments: str) -> None:
+    fields = argument_preview_fields(arguments)
+    assert "arguments_values_hidden" not in fields
+    assert fields["arguments"] == " ".join(quote_word(word) for word in argument_words(arguments))
+
+
 def test_a_failed_redaction_pass_shows_no_argument_words() -> None:
     with patch(
         "meho_backplane.connectors.linux.script_preview.redact",
@@ -443,7 +461,20 @@ def test_a_failed_redaction_pass_shows_no_argument_words() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "arguments",
-    [f"--password {_FAKE_VALUE}", f"https://{_USER}:{_FAKE_VALUE}@example.invalid/x"],
+    [
+        f"--password {_FAKE_VALUE}",
+        f"https://{_USER}:{_FAKE_VALUE}@example.invalid/x",
+        # bash splits the arguments at a line break or a tab too, so the
+        # value is still the word after the flag.
+        f"--password\n{_FAKE_VALUE}",
+        f"--password\t\n {_FAKE_VALUE}",
+        # The words reach the script as they are: ``;``, ``|`` and ``&&`` are
+        # plain text, not a new command.
+        f"--password ;{_FAKE_VALUE}",
+        f"--password |{_FAKE_VALUE}",
+        f"--mode fast && --password {_FAKE_VALUE}",
+    ],
+    ids=["flag", "url", "line-break", "tab-and-line-break", "semicolon", "pipe", "and-and"],
 )
 async def test_a_secret_in_the_arguments_is_refused_before_the_call_waits(arguments: str) -> None:
     refused = await _refuse_before_wait(_ctx({"script": _SCRIPT, "arguments": arguments}))
@@ -535,9 +566,9 @@ async def test_plain_arguments_are_not_refused(arguments: Any) -> None:
 
 _CONFIG = (
     "# app config\n"
+    f'  "db_password" = "{_FAKE_VALUE}"\n'
     "port: 5432\n"
     f"password: {_FAKE_VALUE}\n"
-    f'  "db_password" = "{_FAKE_VALUE}"\n'
     f"requirepass {_FAKE_VALUE}\n"
     f"export API_TOKEN={_FAKE_VALUE}\n"
     "listen 0.0.0.0:80;\n"
@@ -595,6 +626,59 @@ def test_a_secret_config_value_is_hidden_whatever_else_the_line_holds(line: str)
     assert _FAKE_VALUE not in repr(fields)
     assert fields["content_values_hidden"] is True
     assert "content_sha256" not in fields
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"password: |\n  {_FAKE_VALUE}\n  second line\nport: 5432\n",
+        f"password: >-\n\n  {_FAKE_VALUE}\nport: 5432\n",
+        f"password:\n  {_FAKE_VALUE}\nport: 5432\n",
+        f"- db_password: |\n    {_FAKE_VALUE}\n- port: 5432\n",
+        f'password: "first\n{_FAKE_VALUE}"\nport: 5432\n',
+        f'password: "a\\"\n{_FAKE_VALUE}"\nport: 5432\n',
+        f"password: 'it''s\n{_FAKE_VALUE}'\nport: 5432\n",
+        f'password: "never closed\n{_FAKE_VALUE}\n',
+        f"password = first\\\n{_FAKE_VALUE}\nport = 5432\n",
+    ],
+    ids=[
+        "yaml-block",
+        "yaml-folded-with-blank-line",
+        "yaml-value-on-next-line",
+        "yaml-list-item-block",
+        "double-quoted",
+        "double-quoted-escaped-quote",
+        "single-quoted-doubled-quote",
+        "quote-never-closed",
+        "backslash-continuation",
+    ],
+)
+def test_a_secret_config_value_over_more_lines_is_hidden_whole(body: str) -> None:
+    fields = content_preview_fields(body)
+    assert _FAKE_VALUE not in repr(fields)
+    assert fields["content_values_hidden"] is True
+    assert "content_sha256" not in fields
+    assert ("port" in fields["content"]) is ("port" in body)
+
+
+def test_lines_after_a_multi_line_secret_value_are_kept() -> None:
+    body = f"server:\n  password: |\n    {_FAKE_VALUE}\n\n  port: 5432\nlisten 80\n"
+    shown = "server:\n  password: ***REDACTED***\n\n  port: 5432\nlisten 80\n"
+    assert _hide_config_values(body) == shown
+
+
+def test_a_secret_key_with_no_value_and_no_block_is_kept() -> None:
+    body = "password:\nport: 5432\n"
+    assert _hide_config_values(body) == body
+
+
+def test_many_config_lines_are_checked_within_the_time_bound() -> None:
+    # Each line after a multi-line value is read once, not once per value line.
+    body = "password: |\n" + "  x\n" * (1 << 15) + "port: 1\n" * (1 << 14)
+    started = time.perf_counter()
+    shown = _hide_config_values(body)
+    assert time.perf_counter() - started < wallclock_limit(1.0)
+    assert shown.startswith("password: ***REDACTED***\nport: 1\n")
 
 
 def test_a_config_line_that_holds_only_the_marker_is_kept() -> None:

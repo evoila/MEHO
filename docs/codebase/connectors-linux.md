@@ -895,6 +895,11 @@ run as for a script. A config file often holds `password: x` or
 line `name: value`, `name = value` or `name value` (the name may be quoted
 or follow `export` or a YAML list `- `) whose name looks like a secret
 name, the whole value is hidden, also when it holds the marker text. A
+value that goes on over more lines is hidden whole, and its other lines are
+left out: the lines indented more than the name's line (a YAML block
+`password: |`, a value on the next line, a nested map), the lines up to a
+closing quote when the value opens one (to the end of the body when none
+closes it), and the lines after a line that ends with `\`. A
 body that is not valid UTF-8 shows `content_unavailable`. `content` is person-only (`register_person_only_preview_keys`): the
 agent's own `preview_operation` answer and every read of the stored request
 by an agent or a token keep the size, page count and hash, not the text.
@@ -946,7 +951,10 @@ pass the secret check.
 A call whose `arguments` hold a value that looks like a secret is refused
 before it waits for approval (`_refuse_secret_in_arguments`, the same rules
 as the script text), as is an `env` value with a secret shape: the approver
-reads every argument.
+reads every argument. The check and the card read the words the interpreter
+gets, each quoted for the shell (`arguments_have_secret_shape`): a line
+break between `--password` and its value is a space, and `;` or `|` in a
+word is plain text, not a new command.
 
 The params hash of the approval request covers `env`, so the approved run
 uses the `env` values on the card: an approval or a run with other values is
