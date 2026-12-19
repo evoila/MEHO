@@ -73,6 +73,7 @@ from meho_backplane.connectors._shared.cache_key import (
     target_secret_cache_key,
 )
 from meho_backplane.connectors._shared.dial_guard import screen_dial_addresses
+from meho_backplane.connectors._shared.execute_shim import run_without_dispatcher
 from meho_backplane.connectors._shared.fingerprint import failure_reason, unreachable_fingerprint
 from meho_backplane.connectors._shared.k8s_api_error import kubernetes_api_error_text
 from meho_backplane.connectors._shared.pinned_transport import build_pinned_async_transport
@@ -2132,9 +2133,6 @@ class KubernetesConnector(Connector):
             impl_id=cls.impl_id,
         )
 
-    # code-quality-allow: pre-existing G3.2-T1 #321 skeleton; T11 #412
-    # only edits the docstring (function is shorter post-edit). Refactor
-    # into helpers is deferred to a separate Task.
     async def execute(
         self,
         target: KubernetesTargetLike,
@@ -2143,157 +2141,22 @@ class KubernetesConnector(Connector):
         *,
         operator: Operator | None = None,
     ) -> OperationResult:
-        """Dispatcher shim -- delegates to G0.6's ``dispatch``-shaped lookup.
+        """Old shim: look up the operation and call its handler, with no dispatcher.
 
-        Routes for *op_id* by:
-
-        1. Looking up the descriptor for
-           ``(product=cls.product, version=cls.version, impl_id=cls.impl_id, op_id)``
-           against the global / built-in row set
-           (``tenant_id IS NULL`` -- typed registrations are always
-           global by construction).
-        2. Unknown op_id -> the structured ``unknown_op``
-           :class:`OperationResult` the dispatcher itself produces, via
-           :func:`~meho_backplane.operations._errors.result_unknown_op`.
-        3. Known op_id -> resolves ``descriptor.handler_ref`` via
-           :func:`~meho_backplane.operations._handler_resolve.import_handler`,
-           binds it against this instance when the resolved symbol is
-           an unbound method (the bound-method case is the typed-
-           connector convention), and invokes it with
-           ``(target, params)``.
-
-        The shim does not run the full dispatcher path (policy gate,
-        audit, broadcast). A caller that has an
-        :class:`~meho_backplane.auth.operator.Operator` passes it as
-        ``operator``; the handler then runs under that identity, and the
-        sub-op's credential read works as it does for a direct call of
-        the sub-op. The ``k8s.ls /<ns>/<kind>`` forwarder is such a
-        caller. Without ``operator`` the shim synthesises a system
-        :class:`Operator` with a placeholder ``raw_jwt`` (the shape the
-        fingerprint / probe paths use,
-        :func:`~meho_backplane.connectors._shared.system_operator.synthesise_system_operator`).
-        That operator is refused by the client cache and fails closed at
-        the Vault read rather than silently authenticating as a backplane
-        identity — the system-call carve-out from
-        :doc:`docs/architecture/connector-auth.md`. The operator-aware surface is
-        ``POST /api/v1/operations/call`` via the G0.6 meta-tools; the
-        pre-G0.6 chassis route was removed by G0.6-T11 (#412). The
-        shim's contract is:
-
-        * Same ``unknown_op`` shape the dispatcher emits.
-        * Same ``connector_error`` shape on handler exceptions.
-        * Same ``invalid_params`` shape on schema-validation failures.
-
-        Result envelope mirrors :class:`OperationResult` so the
-        FastAPI route's ``unknown_op``-extraction logic continues to
-        work unchanged.
+        A caller with an :class:`~meho_backplane.auth.operator.Operator`
+        passes it as ``operator`` (the ``k8s.ls /<ns>/<kind>`` forwarder
+        does); a handler that names ``operator`` then runs under it.
+        Without one, a system operator with a placeholder token stands in
+        (:func:`~meho_backplane.connectors._shared.system_operator.synthesise_system_operator`),
+        so a credential read fails closed. See
+        :func:`~meho_backplane.connectors._shared.execute_shim.run_without_dispatcher`.
         """
-        # Lazy imports for the same rationale documented on
-        # ``register_operations`` -- pure-python tests that exercise
-        # ``fingerprint``/``probe`` shouldn't pay the operations
-        # package's import cost.
-        import inspect
-
-        from sqlalchemy import select
-
-        from meho_backplane.db.engine import get_sessionmaker
-        from meho_backplane.db.models import EndpointDescriptor
-        from meho_backplane.operations._errors import (
-            result_connector_error,
-            result_if_left_out,
-            result_invalid_params,
-            result_unknown_op,
-        )
-        from meho_backplane.operations._handler_resolve import (
-            import_handler,
-            is_unbound_method,
-        )
-        from meho_backplane.operations._left_out import left_out_row_clause
-        from meho_backplane.operations._lookup import count_known_ops
-        from meho_backplane.operations._validate import validate_params
-
-        start = time.monotonic()
-
-        def _elapsed() -> float:
-            return (time.monotonic() - start) * 1000.0
-
-        # Global-only descriptor lookup. The dispatcher's
-        # ``lookup_descriptor`` takes an operator tenant_id for the
-        # tenant-scoped-first fallback; the chassis path lacks one, so
-        # we hit only the global row set. Typed registrations are
-        # always global (``tenant_id IS NULL``) by construction.
-        sessionmaker = get_sessionmaker()
-        async with sessionmaker() as session:
-            result = await session.execute(
-                select(EndpointDescriptor).where(
-                    EndpointDescriptor.tenant_id.is_(None),
-                    EndpointDescriptor.product == self.product,
-                    EndpointDescriptor.version == self.version,
-                    EndpointDescriptor.impl_id == self.impl_id,
-                    EndpointDescriptor.op_id == op_id,
-                    EndpointDescriptor.is_enabled.is_(True),
-                    left_out_row_clause(),
-                )
-            )
-            descriptor = result.scalar_one_or_none()
-
-        if descriptor is None:
-            left_out = result_if_left_out(
-                product=self.product,
-                version=self.version,
-                impl_id=self.impl_id,
-                op_id=op_id,
-                duration_ms=_elapsed(),
-            )
-            if left_out is not None:
-                return left_out
-            known_op_count = await count_known_ops(
-                tenant_id=None,  # operator-less chassis path: global rows only
-                product=self.product,
-                version=self.version,
-                impl_id=self.impl_id,
-            )
-            return result_unknown_op(op_id, known_op_count, _elapsed())
-
-        # Parameter validation. The dispatcher runs this before the
-        # policy gate; the shim runs it before invocation for the
-        # same reason (cheap rejection of malformed inputs).
-        validation_errors = validate_params(descriptor.parameter_schema, params)
-        if validation_errors:
-            return result_invalid_params(op_id, validation_errors, _elapsed())
-
-        # Handler resolution + bound-method binding. ``import_handler``
-        # walks the dotted path via importlib + getattr; the bound-
-        # method shape (``module.ClassName.method``) returns the
-        # unbound function, which we rebind against ``self``.
-        handler = import_handler(descriptor.handler_ref or "")
-        if is_unbound_method(handler, type(self)):
-            handler = handler.__get__(self, type(self))
-
-        # Signature introspection mirroring ``dispatch_typed``: the
-        # operator-aware handlers (every k8s op after #948) name
-        # ``operator`` in their signature so the dispatcher knows to
-        # forward it. The caller's operator is forwarded when given;
-        # otherwise a system operator stands in, and the kubeconfig
-        # loader's fail-closed guard surfaces a clear error if the cache
-        # misses. The ``raw``/no-``operator``-named branch stays in place
-        # so the same shim works against an older handler that hasn't
-        # been re-shaped.
-        param_names = list(inspect.signature(handler).parameters.keys())
-        acting_operator = operator if operator is not None else synthesise_system_operator()
-        try:
-            if "operator" in param_names:
-                raw = await handler(operator=acting_operator, target=target, params=params)
-            else:
-                raw = await handler(target=target, params=params)
-        except Exception as exc:
-            return result_connector_error(op_id, exc, _elapsed())
-
-        return OperationResult(
-            status="ok",
-            op_id=op_id,
-            result=raw if isinstance(raw, (dict, list)) else {"value": raw},
-            duration_ms=_elapsed(),
+        return await run_without_dispatcher(
+            self,
+            target,
+            op_id,
+            params,
+            operator=operator if operator is not None else synthesise_system_operator(),
         )
 
     async def aclose(self) -> None:

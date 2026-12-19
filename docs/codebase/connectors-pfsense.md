@@ -274,7 +274,8 @@ shim and mapped to a `connector_error` `OperationResult` (`status="error"`).
 
 ### Dispatcher shim (`execute`)
 
-`execute()` is identical in shape to `Bind9Connector.execute`: it reads the
+`execute()` calls the shared `run_without_dispatcher` in
+`connectors/_shared/execute_shim.py`, like `Bind9Connector.execute`: it reads the
 `endpoint_descriptor` table for the `(pfsense, 2.7, pfsense-ssh, op_id)` row,
 validates params against the descriptor's JSON Schema, resolves the
 `handler_ref` dotted path, and dispatches. Unknown ops return the `unknown_op`
