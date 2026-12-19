@@ -147,11 +147,31 @@ def test_finding_without_package_url_is_kept() -> None:
         {"products": [{"@id": "requests@2.31.0"}]},
         {"products": []},
         {"vulnerability": {}},
+        {"products": [{"@id": "pkg:pypi/requests@"}]},
+        {"products": ["pkg:pypi/requests@2.31.0"]},
+        {"products": {"@id": "pkg:pypi/requests@2.31.0"}},
+        {"products": [{"@id": 7}]},
+        {"vulnerability": "CVE-2026-0001"},
+        {"vulnerability": {"name": "CVE-2026-0001", "aliases": "CVE-2026-0002"}},
+        {"vulnerability": {"name": 2026}},
+        {"impact_statement": 7},
     ],
 )
 def test_weak_not_affected_statement_is_an_error(over: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         vex.load_statements(_vex(_statement(**over)))
+
+
+@pytest.mark.parametrize(
+    "statement",
+    ["not an object", None, _statement(status="not-affected"), _statement(status=None)],
+)
+def test_statement_that_is_not_an_object_or_has_an_unknown_status_is_an_error(
+    statement: Any,
+) -> None:
+    # A typo in the status must not quietly keep or drop findings.
+    with pytest.raises(ValueError):
+        vex.load_statements(_vex(statement))
 
 
 @pytest.mark.parametrize("doc", [None, [], {}, {"statements": "none"}])
@@ -166,6 +186,27 @@ def test_vex_file_that_is_not_openvex_is_an_error(doc: Any) -> None:
 def test_report_that_is_not_trivy_is_an_error(report: Any) -> None:
     with pytest.raises(ValueError):
         vex.filter_report(report, {})
+
+
+@pytest.mark.parametrize("bad", [{}, False, 0, "", "CVE-2026-0001"])
+def test_vulnerabilities_field_that_is_not_a_list_is_an_error(bad: Any) -> None:
+    report = {"SchemaVersion": 2, "Results": [{"Target": "uv.lock", "Vulnerabilities": bad}]}
+    with pytest.raises(ValueError):
+        vex.filter_report(report, {})
+    with pytest.raises(ValueError):
+        vex.blocking(report, {"HIGH"})
+
+
+def test_result_that_is_not_an_object_is_an_error() -> None:
+    with pytest.raises(ValueError):
+        vex.filter_report({"SchemaVersion": 2, "Results": ["uv.lock"]}, {})
+
+
+def test_null_results_and_null_vulnerabilities_are_no_findings() -> None:
+    kept, dropped = vex.filter_report({"SchemaVersion": 2, "Results": None}, {})
+    assert (kept["Results"], dropped) == (None, [])
+    report = {"SchemaVersion": 2, "Results": [{"Target": "uv.lock", "Vulnerabilities": None}]}
+    assert vex.filter_report(report, {})[1] == []
 
 
 def _run_vex(tmp_path: Path, report: Any, doc: Any, *extra: str) -> int:
@@ -204,6 +245,14 @@ def test_main_errors_never_count_as_no_findings(tmp_path: Path) -> None:
     )
     missing = str(tmp_path / "missing.json")
     assert vex.main(["--report", missing, "--vex", str(_REPO_ROOT / ".vex.json")]) == 2
+
+
+def test_gate_that_cannot_read_a_kept_finding_writes_no_kept_report(tmp_path: Path) -> None:
+    out = tmp_path / "kept.json"
+    broken = _vuln()
+    del broken["PkgName"]
+    assert _run_vex(tmp_path, _report(broken), _vex(), "--fail-on", "HIGH", "--out", str(out)) == 2
+    assert not out.exists()
 
 
 def test_repo_vex_file_is_valid() -> None:
@@ -272,6 +321,39 @@ def test_go_npm_and_base_image_plans() -> None:
     assert i["commands"] == ["# rebuild on the newest base image digest (Dependabot docker PR)"]
 
 
+@pytest.mark.parametrize("order", [1, -1])
+def test_several_findings_in_one_package_move_it_to_the_highest_fix(order: int) -> None:
+    vulns = [
+        _vuln(vid="CVE-2026-0001", fixed="2.32.0"),
+        _vuln(vid="CVE-2026-0002", fixed="2.33.0"),
+        _vuln(vid="CVE-2026-0003", fixed="2.32.4"),
+    ][::order]
+    [p] = patch.plan(_report(*vulns), "backend")
+    assert p["commands"] == ["(cd backend && uv lock --upgrade-package requests==2.33.0)"]
+    assert p["notes"] == []
+
+
+def test_highest_fix_compares_numbers_not_text() -> None:
+    vulns = [
+        _vuln(vid="CVE-2026-0001", installed="2.8.0", fixed="2.10.0"),
+        _vuln(vid="CVE-2026-0002", installed="2.8.0", fixed="2.9.0"),
+    ]
+    [p] = patch.plan(_report(*vulns), "backend")
+    assert p["commands"] == ["(cd backend && uv lock --upgrade-package requests==2.10.0)"]
+
+
+def test_one_unreadable_fix_in_a_package_is_still_listed_by_hand() -> None:
+    vulns = [_vuln(vid="CVE-2026-0001"), _vuln(vid="CVE-2026-0002", fixed="soon")]
+    [p] = patch.plan(_report(*vulns), "backend")
+    assert p["commands"] == ["(cd backend && uv lock --upgrade-package requests==2.32.0)"]
+    assert p["notes"] == ["CVE-2026-0002 requests: check by hand (fixed in soon)"]
+
+
+def test_target_without_letters_or_digits_gets_a_branch_name() -> None:
+    [p] = patch.plan(_report(_vuln(), target="///"))
+    assert p["branch"] == "security/patch-deps"
+
+
 def test_unknown_type_and_unreadable_version_are_checked_by_hand() -> None:
     [p] = patch.plan(_report(_vuln(), _vuln(vid="CVE-2026-0002", fixed="soon"), kind="cargo"))
     assert p["commands"] == []
@@ -299,8 +381,15 @@ def test_odd_package_name_stays_one_quoted_line() -> None:
 
 def test_empty_and_bad_reports(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     assert patch.plan({"SchemaVersion": 2}) == []
+    # A null Results is "no findings", the same as in vex_filter.py.
+    assert patch.plan({"SchemaVersion": 2, "Results": None}) == []
     with pytest.raises(ValueError):
         patch.plan({"SchemaVersion": 2, "Results": {}})
+    for bad in ({}, False, 0, "", "CVE-2026-0001"):
+        with pytest.raises(ValueError):
+            patch.plan({"SchemaVersion": 2, "Results": [{"Type": "uv", "Vulnerabilities": bad}]})
+    with pytest.raises(ValueError):
+        patch.plan({"SchemaVersion": 2, "Results": ["uv.lock"]})
     assert "no patch pull request needed" in patch.render([])
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"Results": []}))
@@ -366,6 +455,25 @@ def test_clean_image_has_zero_counts_but_unscanned_is_an_error(tmp_path: Path) -
         compare.summarize({**_image("debian"), "Results": {}})
     assert compare.main(["--scan", f"img={tmp_path / 'missing.json'}"]) == 2
     assert compare.main(["--scan", "no-equals-sign"]) == 2
+
+
+def test_report_without_os_package_result_is_an_error() -> None:
+    # A scan without --list-all-pkgs, or of only language packages, is not "clean".
+    lang_only = _image("debian")
+    lang_only["Results"] = lang_only["Results"][1:]
+    no_results = [{**_image("debian"), "Results": None}, {**_image("debian"), "Results": []}]
+    for report in (lang_only, *no_results):
+        with pytest.raises(ValueError):
+            compare.summarize(report)
+
+
+@pytest.mark.parametrize("field", ["Packages", "Vulnerabilities"])
+@pytest.mark.parametrize("bad", [{}, False, 0, ""])
+def test_os_result_list_field_that_is_not_a_list_is_an_error(field: str, bad: Any) -> None:
+    report = _image("debian")
+    report["Results"][0][field] = bad
+    with pytest.raises(ValueError):
+        compare.summarize(report)
 
 
 def test_table_has_one_row_per_image(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:

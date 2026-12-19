@@ -18,7 +18,10 @@ an agent) runs the commands and opens the pull request.
 
 A finding without a fixed version is listed as "no fix yet". When the fixed
 version cannot be read, the plan says "check by hand"; it never guesses a
-version. A report that cannot be read stops the script with an error.
+version. When several findings need a newer version of one package, the plan
+moves the package to the highest of them, so every finding is fixed. A report
+that cannot be read, or a list field that holds something else, stops the
+script with an error.
 
 Usage: cve_patch_plan.py --report kept.json [--base backend]
 """
@@ -38,6 +41,22 @@ OS_TYPES = frozenset(
     {"debian", "ubuntu", "alpine", "wolfi", "chainguard", "redhat", "rocky", "alma"}
 )
 _VERSION = re.compile(r"[0-9A-Za-z.+~_-]+")
+
+
+def list_field(item: Any, field: str) -> list[Any]:
+    """The list in ``item[field]``; a missing field or null is an empty list.
+
+    Any other value (``{}``, ``false``, ``0``, ``""``) is an error, so a broken
+    report never reads as "no findings". The same check as ``vex_filter.py``.
+    """
+    if not isinstance(item, dict):
+        raise ValueError(f"expected an object with {field!r}, got {type(item).__name__}")
+    value = item.get(field)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"{field!r} is not a list")
+    return value
 
 
 def _numbers(version: str) -> tuple[int, ...] | None:
@@ -81,17 +100,17 @@ def plan(report: Any, base: str = ".") -> list[dict[str, Any]]:
     """
     if not isinstance(report, dict) or "SchemaVersion" not in report:
         raise ValueError("the report is not a trivy JSON report")
-    if not isinstance(report.get("Results", []), list):
-        raise ValueError("the trivy report has a Results field that is not a list")
     plans = []
-    for result in report.get("Results") or []:
-        vulns = result.get("Vulnerabilities") or []
+    for result in list_field(report, "Results"):
+        vulns = list_field(result, "Vulnerabilities")
         if not vulns:
             continue
         target, kind = str(result.get("Target", "")), str(result.get("Type", ""))
         folder = str(Path(base) / Path(target).parent)
         ids: set[str] = set()
         steps: dict[str, list[str]] = {}
+        # The highest version that each package needs, over all its findings.
+        wanted: dict[str, tuple[tuple[int, ...], str]] = {}
         notes: list[str] = []
         for vuln in vulns:
             vid, name = str(vuln["VulnerabilityID"]), str(vuln["PkgName"])
@@ -105,14 +124,17 @@ def plan(report: Any, base: str = ".") -> list[dict[str, Any]]:
                 steps["image"] = [
                     "# rebuild on the newest base image digest (Dependabot docker PR)"
                 ]
-            elif version is None or not (cmds := _commands(kind, folder, name, version)):
+            elif version is None or not _commands(kind, folder, name, version):
                 notes.append(f"{vid} {name}: check by hand (fixed in {fixed})")
             else:
-                steps[name] = cmds
+                need = (_numbers(version) or (), version)
+                wanted[name] = max(wanted.get(name, need), need)
+        for name, (_, version) in wanted.items():
+            steps[name] = _commands(kind, folder, name, version)
         if not ids:
             plans.append({"target": target, "notes": notes})
             continue
-        slug = re.sub(r"[^a-z0-9]+", "-", target.lower()).strip("-")
+        slug = re.sub(r"[^a-z0-9]+", "-", target.lower()).strip("-") or "deps"
         named = sorted(ids)
         shown = ", ".join(named[:3]) + (f" and {len(named) - 3} more" if len(named) > 3 else "")
         plans.append(

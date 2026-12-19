@@ -18,9 +18,11 @@ A statement drops a finding only when all of these hold:
   When the package moves to a new version, the statement stops matching and
   the finding comes back until a person checks it again.
 
-Any other statement keeps the finding. A file that cannot be read, or a
-``not_affected`` statement without a reason or without a version, stops the
-script with an error. An error never counts as "no findings".
+Any other statement keeps the finding. A file that cannot be read, a
+statement with an unknown status, or a ``not_affected`` statement without a
+reason or without a version, stops the script with an error. A report field
+that should be a list but is something else (``{}``, ``false``, ``""``) is an
+error too. An error never counts as "no findings".
 
 ``--fail-on CRITICAL,HIGH`` exits 1 when a kept finding has one of these
 severities and a fixed version.
@@ -49,6 +51,24 @@ JUSTIFICATIONS = frozenset(
         "inline_mitigations_already_exist",
     }
 )
+# The statuses of the OpenVEX specification (v0.2.0).
+STATUSES = frozenset({"not_affected", "affected", "fixed", "under_investigation"})
+
+
+def list_field(item: Any, field: str) -> list[Any]:
+    """The list in ``item[field]``; a missing field or null is an empty list.
+
+    Any other value (``{}``, ``false``, ``0``, ``""``) is an error, so a broken
+    report never reads as "no findings".
+    """
+    if not isinstance(item, dict):
+        raise ValueError(f"expected an object with {field!r}, got {type(item).__name__}")
+    value = item.get(field)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"{field!r} is not a list")
+    return value
 
 
 def purl_key(purl: str) -> str:
@@ -62,29 +82,37 @@ def load_statements(vex: Any) -> dict[tuple[str, str], str]:
         raise ValueError("the VEX file is not an OpenVEX document with a statements list")
     drops: dict[tuple[str, str], str] = {}
     for number, st in enumerate(vex["statements"], start=1):
-        if not isinstance(st, dict) or st.get("status") != "not_affected":
+        if not isinstance(st, dict) or st.get("status") not in STATUSES:
+            raise ValueError(f"statement {number}: not an object with a known OpenVEX status")
+        if st["status"] != "not_affected":
             continue
         reason = st.get("justification")
-        impact = str(st.get("impact_statement") or "").strip()
-        if reason not in JUSTIFICATIONS or not impact:
+        impact = st.get("impact_statement")
+        if reason not in JUSTIFICATIONS or not isinstance(impact, str) or not impact.strip():
             raise ValueError(
                 f"statement {number}: not_affected needs a known justification "
                 "and an impact_statement"
             )
-        vuln = st.get("vulnerability") or {}
-        ids = [vuln.get("name"), *(vuln.get("aliases") or [])]
-        ids = [str(i).strip().upper() for i in ids if i]
-        products = [p.get("@id") for p in st.get("products") or [] if isinstance(p, dict)]
+        vuln = st.get("vulnerability")
+        if not isinstance(vuln, dict):
+            raise ValueError(f"statement {number}: the vulnerability is not an object")
+        ids = [vuln.get("name"), *list_field(vuln, "aliases")]
+        if not all(isinstance(i, str) for i in ids if i is not None):
+            raise ValueError(f"statement {number}: a vulnerability name is not text")
+        ids = [i.strip().upper() for i in ids if i and i.strip()]
+        products = list_field(st, "products")
         if not ids or not products:
             raise ValueError(f"statement {number}: names no vulnerability or no product")
         for product in products:
-            key = purl_key(str(product or ""))
-            if not key.startswith("pkg:") or "@" not in key:
+            purl = product.get("@id") if isinstance(product, dict) else None
+            key = purl_key(purl) if isinstance(purl, str) else ""
+            _, at, version = key.rpartition("@")
+            if not key.startswith("pkg:") or not at or not version:
                 raise ValueError(
                     f"statement {number}: product {product!r} is not a package URL with a version"
                 )
             for vid in ids:
-                drops[(vid, key)] = f"{reason}: {impact}"
+                drops[(vid, key)] = f"{reason}: {impact.strip()}"
     return drops
 
 
@@ -99,7 +127,7 @@ def filter_report(report: Any, drops: dict[tuple[str, str], str]) -> tuple[Any, 
     dropped: list[str] = []
     for result in kept_report.get("Results") or []:
         kept = []
-        for vuln in result.get("Vulnerabilities") or []:
+        for vuln in list_field(result, "Vulnerabilities"):
             purl = str((vuln.get("PkgIdentifier") or {}).get("PURL") or "")
             reason = drops.get((str(vuln["VulnerabilityID"]).upper(), purl_key(purl)))
             if purl and reason:
@@ -115,7 +143,7 @@ def blocking(report: Any, severities: set[str]) -> list[str]:
     """The kept findings with one of the severities and a fixed version."""
     lines = []
     for result in report.get("Results") or []:
-        for vuln in result.get("Vulnerabilities") or []:
+        for vuln in list_field(result, "Vulnerabilities"):
             if vuln.get("Severity") in severities and vuln.get("FixedVersion"):
                 lines.append(
                     f"{vuln['Severity']} {vuln['VulnerabilityID']} {vuln['PkgName']} "
@@ -132,9 +160,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, help="where to write the kept findings")
     parser.add_argument("--fail-on", default="", help="severities that fail, e.g. CRITICAL,HIGH")
     args = parser.parse_args(argv)
+    severities = {s.strip().upper() for s in args.fail_on.split(",") if s.strip()}
     try:
         drops = load_statements(json.loads(args.vex.read_text()))
         kept, dropped = filter_report(json.loads(args.report.read_text()), drops)
+        # Before --out: a report the gate cannot read writes no kept file.
+        failing = blocking(kept, severities)
         if args.out:
             args.out.write_text(json.dumps(kept, indent=2) + "\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -142,8 +173,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     for line in dropped:
         print(f"vex_filter: dropped {line}")
-    severities = {s.strip().upper() for s in args.fail_on.split(",") if s.strip()}
-    failing = blocking(kept, severities)
     for line in failing:
         print(f"vex_filter: kept {line}")
     print(f"vex_filter: {len(dropped)} dropped by VEX, {len(failing)} kept that fail the scan")

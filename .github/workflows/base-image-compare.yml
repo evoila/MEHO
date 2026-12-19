@@ -69,6 +69,11 @@ jobs:
             echo "::error::backend/Dockerfile has no 'FROM ... AS runtime' line"
             exit 1
           fi
+          # An image name that starts with "-" would be read as a trivy option.
+          if [[ "${current}" == -* ]]; then
+            echo "::error::the runtime base image in backend/Dockerfile starts with '-'"
+            exit 1
+          fi
           args=()
           number=0
           for image in "${current}" ${CANDIDATES}; do

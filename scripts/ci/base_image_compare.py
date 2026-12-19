@@ -9,7 +9,8 @@ with, per image, the operating system, the number of OS packages, and the
 advisories by severity (each advisory and package pair once). "With a fix"
 counts the advisories that have a fixed version.
 
-A report that is missing or cannot be read stops the script with an error, so
+A report that is missing or cannot be read, that has no OS package result,
+or whose list fields hold something else, stops the script with an error, so
 an image that was not scanned never shows as "0 advisories".
 
 Usage: base_image_compare.py --scan python:3.14-slim=slim.json --scan ...
@@ -27,6 +28,22 @@ from typing import Any
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 
 
+def list_field(item: Any, field: str) -> list[Any]:
+    """The list in ``item[field]``; a missing field or null is an empty list.
+
+    Any other value (``{}``, ``false``, ``0``, ``""``) is an error. The same
+    check as ``vex_filter.py``.
+    """
+    if not isinstance(item, dict):
+        raise ValueError(f"expected an object with {field!r}, got {type(item).__name__}")
+    value = item.get(field)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"{field!r} is not a list")
+    return value
+
+
 def summarize(report: Any) -> dict[str, Any]:
     """The counts of one image report. Only OS packages count."""
     if not isinstance(report, dict) or "SchemaVersion" not in report:
@@ -34,15 +51,15 @@ def summarize(report: Any) -> dict[str, Any]:
     os_info = (report.get("Metadata") or {}).get("OS")
     if not isinstance(os_info, dict) or not os_info.get("Family"):
         raise ValueError("trivy did not detect the operating system of the image")
-    if not isinstance(report.get("Results", []), list):
-        raise ValueError("the trivy report has a Results field that is not a list")
+    os_results = [r for r in list_field(report, "Results") if r.get("Class") == "os-pkgs"]
+    if not os_results:
+        raise ValueError("the trivy report has no OS package result (was --list-all-pkgs set?)")
     packages: set[str] = set()
     found: dict[tuple[str, str], dict[str, Any]] = {}
-    for result in report.get("Results") or []:
-        if result.get("Class") != "os-pkgs":
-            continue
-        packages.update(f"{p['Name']}@{p.get('Version', '')}" for p in result.get("Packages") or [])
-        for vuln in result.get("Vulnerabilities") or []:
+    for result in os_results:
+        for pkg in list_field(result, "Packages"):
+            packages.add(f"{pkg['Name']}@{pkg.get('Version', '')}")
+        for vuln in list_field(result, "Vulnerabilities"):
             found[(vuln["VulnerabilityID"], vuln["PkgName"])] = vuln
     counts = dict.fromkeys(SEVERITIES, 0)
     for vuln in found.values():
