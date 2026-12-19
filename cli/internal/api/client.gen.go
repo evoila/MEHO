@@ -16060,6 +16060,7 @@ type UiTopologyTableUiTopologyGetParams struct {
 	ToKind    *string             `form:"to_kind,omitempty" json:"to_kind,omitempty"`
 	Depth     *int                `form:"depth,omitempty" json:"depth,omitempty"`
 	MaxHops   *int                `form:"max_hops,omitempty" json:"max_hops,omitempty"`
+	Drift     *string             `form:"drift,omitempty" json:"drift,omitempty"`
 }
 
 // DiffUiTopologyDiffGetParams defines parameters for DiffUiTopologyDiffGet.
@@ -57861,6 +57862,22 @@ func NewUiTopologyTableUiTopologyGetRequest(server string, params *UiTopologyTab
 		if params.MaxHops != nil {
 
 			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "max_hops", runtime.ParamLocationQuery, *params.MaxHops); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Drift != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "drift", runtime.ParamLocationQuery, *params.Drift); err != nil {
 				return nil, err
 			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
 				return nil, err

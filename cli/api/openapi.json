@@ -16806,6 +16806,17 @@
               "nullable": true,
               "title": "Max Hops"
             }
+          },
+          {
+            "name": "drift",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "nullable": true,
+              "title": "Drift"
+            }
           }
         ],
         "responses": {

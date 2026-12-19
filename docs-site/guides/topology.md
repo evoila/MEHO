@@ -219,6 +219,33 @@ rows); `diff` is the net per-resource delta between two timestamps
 carries the full `snapshot.before` / `snapshot.after` per row for
 forensic "what was the exact state before this change?" questions.
 
+## Operator Console graph view (Topology UI v2)
+
+In the web console (`/ui/topology?view=graph`), the Cytoscape graph adds
+interactive controls for larger multi-target estates and visual drift:
+
+- **Large-estate LOD auto-collapse:** LOD means "level of detail": a large
+  map shows less detail at first. When an estate renders 60 or more nodes
+  across multiple targets (and no overlay, drift window, or `?selected=` focus
+  is active), targets auto-collapse into per-target summary cards showing live
+  asset counts, health rollups, and cross-target summary links. Click a card to
+  expand that target, double-click an expanded target container to collapse it
+  again, or use **Collapse targets / Expand targets**.
+- **Quick-find:** Type a node name, kind, or target label in the canvas
+  quick-find input and press **Enter** to center, select, and open its drawer
+  (auto-expanding its target card if collapsed).
+- **N-hop neighborhood & PNG export:** Select any node and click
+  **Neighborhood** with `1`, `2`, `3`, or `All` hops to isolate its local
+  subgraph alongside **Highlight affected**. Click **Export PNG** to download a
+  high-resolution (`2x`) snapshot of the canvas.
+- **Visual drift overlay (`?drift=`):** Pick a lookback preset (`1h`, `24h`,
+  `7d`, `30d`) or pass an ISO-8601 timestamp (clamped to a 30-day lookback) to
+  highlight **added** (green halo), **modified** (amber dashed halo, ignoring
+  heartbeat-only `last_seen` bumps), and **removed** (red dashed ghost) nodes
+  and edges. A ghost is a faded copy of a removed node or edge, so you can see
+  what is gone. Active `?kind=` and `?q=` filters apply to removed ghost nodes as
+  well.
+
 ## Getting resources into the graph
 
 A resource has to be *in* the graph before a traversal can find it.

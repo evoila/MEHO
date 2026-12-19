@@ -2391,6 +2391,31 @@ behaviour is gated behind `Settings.topology_estate_graph`
   with no `alias` and no `internalId`, or a Keycloak page that repeats the
   previous page.
 
+## Operator Console graph view (Topology UI v2)
+
+`ui/routes/topology/drift.py`, `ui/routes/topology/graph.py`,
+`ui/templates/topology/graph.html`, and `ui/static/src/app/topology-graph.js`
+layer large-estate usability and visual drift onto `GET /ui/topology?view=graph`:
+
+- **Large-estate LOD (`topology-graph.js`):** Estates with `>= 60` nodes across
+  multiple targets auto-collapse targets into `.collapsed-group` summary cards
+  (distinguishing live asset counts from removed ghosts and aggregating
+  inter-target summary edges). Clicking a card expands it; double-clicking a
+  `.group-container` collapses it back.
+- **Quick-find, N-hop neighborhood, and PNG export (`topology-graph.js`):**
+  Canvas quick-find matches `name`, `kind`, and `group_label` (auto-expanding
+  collapsed targets on Enter and syncing `?selected=`); **Neighborhood**
+  isolates `1` / `2` / `3` / `All` hops and survives 30s HTMX polling
+  refreshes; **Export PNG** downloads `cy.png({full: true, scale: 2})`.
+- **Visual drift overlay (`drift.py`, `graph.py`):** Enabled when `?drift=`
+  matches `1h` / `24h` / `7d` / `30d` or a non-future ISO-8601 timestamp
+  (clamped to `_MAX_DRIFT_LOOKBACK = 30d`). `compute_graph_drift` issues
+  DB-bounded history queries (`_MAX_HISTORY_SCAN = 2000` per scan, flagging
+  `DriftOverlay.truncated` -> `(window capped)`), excludes `legacy:` snapshots
+  and live/resurrected nodes and edges, enforces `_MAX_GHOST_NODES` (100) /
+  `_MAX_GHOST_EDGES` (200), and mirrors `list_nodes`'s `?kind=` / `?q=`
+  filters on ghost nodes.
+
 ## References
 
 - Parent Initiative: G9.1 #363; prerequisites #448 / #449.

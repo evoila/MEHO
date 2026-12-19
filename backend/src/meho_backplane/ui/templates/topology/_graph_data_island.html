@@ -47,6 +47,7 @@
   data-overlay-total-hops="{{ overlay_total_hops | default('') }}"
   data-overlay-path-found="{{ 'true' if overlay_path_found else 'false' }}"
   data-truncated="{{ 'true' if truncated else 'false' }}"
+  data-drift-window="{{ drift_window | default('') }}"
   data-node-count="{{ node_count }}"
   data-edge-count="{{ edge_count }}"
   data-health-total="{{ _hs.total }}"

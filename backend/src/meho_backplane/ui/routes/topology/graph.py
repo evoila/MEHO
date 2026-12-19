@@ -76,6 +76,12 @@ from meho_backplane.topology.identity_mode import not_legacy_scope
 from meho_backplane.topology.query import TopologyNodeListEntry, list_nodes
 from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.routes.topology.drift import (
+    DRIFT_PRESET_LABELS,
+    DriftOverlay,
+    compute_graph_drift,
+    parse_drift_window,
+)
 from meho_backplane.ui.routes.topology.path_queries import fetch_path_subgraph
 from meho_backplane.ui.routes.topology.queries import (
     DEFAULT_OVERLAY_DEPTH,
@@ -212,8 +218,9 @@ def _node_to_cy_element(
     *,
     health: NodeHealth | None = None,
     group_label: str | None = None,
+    drift: str | None = None,
 ) -> dict[str, object]:
-    """Project one node to a Cytoscape element JSON object with live health classes."""
+    """Project one node to a Cytoscape element JSON object with live health & drift classes."""
     classes = [f"kind-{node.kind}"]
     direct_state = health.state if health is not None else "none"
     prop_state = health.propagated_state if health is not None else "none"
@@ -227,6 +234,8 @@ def _node_to_cy_element(
         classes.append("has-sensors")
     if direct_state not in ("critical", "warning") and prop_state in ("critical", "warning"):
         classes.append("propagated")
+    if drift in ("added", "modified", "removed"):
+        classes.append(f"drift-{drift}")
 
     data: dict[str, object] = {
         "id": str(node.id),
@@ -240,6 +249,8 @@ def _node_to_cy_element(
     }
     if group_label:
         data["group_label"] = group_label
+    if drift:
+        data["drift"] = drift
 
     return {
         "group": "nodes",
@@ -248,24 +259,29 @@ def _node_to_cy_element(
     }
 
 
-def _edge_to_cy_element(edge: _GraphEdgeRow) -> dict[str, object]:
+def _edge_to_cy_element(edge: _GraphEdgeRow, *, drift: str | None = None) -> dict[str, object]:
     """Project one edge to a Cytoscape element JSON object."""
-    classes = f"kind-{edge.kind}"
+    classes = [f"kind-{edge.kind}"]
     if edge.stitched:
-        classes = f"{classes} stitched"
+        classes.append("stitched")
     if edge.superseded:
-        classes = f"{classes} superseded"
+        classes.append("superseded")
+    if drift in ("added", "modified", "removed"):
+        classes.append(f"drift-{drift}")
+    data: dict[str, object] = {
+        "id": str(edge.id),
+        "source": str(edge.from_id),
+        "target": str(edge.to_id),
+        "kind": edge.kind,
+        "stitched": edge.stitched,
+        "superseded": edge.superseded,
+    }
+    if drift:
+        data["drift"] = drift
     return {
         "group": "edges",
-        "data": {
-            "id": str(edge.id),
-            "source": str(edge.from_id),
-            "target": str(edge.to_id),
-            "kind": edge.kind,
-            "stitched": edge.stitched,
-            "superseded": edge.superseded,
-        },
-        "classes": classes,
+        "data": data,
+        "classes": " ".join(classes),
     }
 
 
@@ -274,21 +290,29 @@ def _build_elements(
     edges: list[_GraphEdgeRow],
     *,
     health_map: dict[uuid.UUID, NodeHealth] | None = None,
+    drift_overlay: DriftOverlay | None = None,
 ) -> list[dict[str, object]]:
-    """Build the Cytoscape elements bag from nodes + edges + live health."""
+    """Build the Cytoscape elements bag from nodes + edges + live health + optional drift."""
     hmap = health_map or {}
     target_group_by_id: dict[uuid.UUID, str] = {
         n.target_id: n.name for n in nodes if n.kind == "target" and n.target_id is not None
     }
+    node_drift = drift_overlay.node_status if drift_overlay is not None else {}
+    edge_drift = drift_overlay.edge_status if drift_overlay is not None else {}
     elements: list[dict[str, object]] = [
         _node_to_cy_element(
             n,
             health=hmap.get(n.id),
             group_label=target_group_by_id.get(n.target_id) if n.target_id is not None else None,
+            drift=node_drift.get(n.id),
         )
         for n in nodes
     ]
-    elements.extend(_edge_to_cy_element(e) for e in edges)
+    if drift_overlay is not None and drift_overlay.removed_nodes:
+        elements.extend(drift_overlay.removed_nodes)
+    elements.extend(_edge_to_cy_element(e, drift=edge_drift.get(e.id)) for e in edges)
+    if drift_overlay is not None and drift_overlay.removed_edges:
+        elements.extend(drift_overlay.removed_edges)
     return elements
 
 
@@ -485,6 +509,7 @@ def _build_refresh_url(
     kind: str | None,
     name_contains: str | None,
     selected_id: uuid.UUID | None,
+    drift: str | None = None,
 ) -> str:
     """Build the URL HTMX polls every 30s to re-fetch this view.
 
@@ -529,6 +554,8 @@ def _build_refresh_url(
             params.append(("q", name_contains))
         if selected_id is not None:
             params.append(("selected", str(selected_id)))
+        if drift:
+            params.append(("drift", drift))
     return f"/ui/topology?{urlencode(params)}"
 
 
@@ -614,6 +641,17 @@ def _build_overlay_template_context(
         # JSON-serialisable list for the data island.
         "overlay_path_node_ids": [str(nid) for nid in path_node_ids],
         "health_summary": _empty_health_summary(node_count),
+        "drift_window": "",
+        "drift_summary": {
+            "added": 0,
+            "modified": 0,
+            "removed": 0,
+            "edges_added": 0,
+            "edges_removed": 0,
+            "total": 0,
+        },
+        "drift_truncated": False,
+        "drift_presets": DRIFT_PRESET_LABELS,
         # The polling-refresh target URL the HTMX wrapper hits every
         # 30s (G10.5-T3 (#882) work-item #3).
         "refresh_url": _build_refresh_url(
@@ -641,6 +679,9 @@ def _build_full_template_context(
     name_contains: str | None,
     selected_id: uuid.UUID | None,
     csrf_token: str,
+    drift_window: str = "",
+    drift_summary: dict[str, int] | None = None,
+    drift_truncated: bool = False,
 ) -> dict[str, object]:
     """Wrap :func:`_build_template_context` with the full-view overlay
     bindings set to their inactive defaults.
@@ -674,6 +715,18 @@ def _build_full_template_context(
             "overlay_path_found": False,
             "overlay_total_hops": "",
             "overlay_path_node_ids": [],
+            "drift_window": drift_window,
+            "drift_summary": drift_summary
+            or {
+                "added": 0,
+                "modified": 0,
+                "removed": 0,
+                "edges_added": 0,
+                "edges_removed": 0,
+                "total": 0,
+            },
+            "drift_truncated": drift_truncated,
+            "drift_presets": DRIFT_PRESET_LABELS,
             # Polling-refresh URL: on the full inventory branch the
             # refresh re-fetches the inventory with the same kind +
             # name filters and the cross-link selection preserved
@@ -690,6 +743,7 @@ def _build_full_template_context(
                 kind=kind,
                 name_contains=name_contains,
                 selected_id=selected_id,
+                drift=drift_window or None,
             ),
         }
     )
@@ -785,6 +839,7 @@ async def _render_full_inventory(
     kind: str | None,
     name_contains: str | None,
     selected_id: uuid.UUID | None,
+    drift: str | None,
     htmx_fragment: bool,
 ) -> HTMLResponse:
     """Render the full-inventory graph view (no ``?from=``).
@@ -814,7 +869,26 @@ async def _render_full_inventory(
     health_map = (
         await _load_tenant_health_map(db_session, session_ctx.tenant_id) if node_ids else {}
     )
-    elements = _build_elements(nodes, edges, health_map=health_map)
+
+    drift_window, drift_since = parse_drift_window(drift)
+    drift_overlay: DriftOverlay | None = None
+    if drift_since is not None:
+        target_group_by_id: dict[uuid.UUID, str] = {
+            n.target_id: n.name for n in nodes if n.kind == "target" and n.target_id is not None
+        }
+        drift_overlay = await compute_graph_drift(
+            db_session,
+            tenant_id=session_ctx.tenant_id,
+            live_node_ids=set(node_ids),
+            live_edge_ids={e.id for e in edges},
+            window=drift_window,
+            since=drift_since,
+            target_group_by_id=target_group_by_id,
+            kind=kind,
+            name_contains=name_contains,
+        )
+
+    elements = _build_elements(nodes, edges, health_map=health_map, drift_overlay=drift_overlay)
     csrf_token = mint_csrf_token(str(session_ctx.session_id))
     context = _build_full_template_context(
         elements=elements,
@@ -825,6 +899,9 @@ async def _render_full_inventory(
         name_contains=name_contains,
         selected_id=selected_id,
         csrf_token=csrf_token,
+        drift_window=drift_window,
+        drift_summary=drift_overlay.summary if drift_overlay is not None else None,
+        drift_truncated=drift_overlay.truncated if drift_overlay is not None else False,
     )
     context["health_summary"] = _summarize_health(node_ids, edges, health_map)
     template_name = "topology/_graph_data_island.html" if htmx_fragment else "topology/graph.html"
@@ -1056,6 +1133,7 @@ async def render_graph(
     direction: OverlayDirection | None = None,
     depth: int | None = None,
     max_hops: int | None = None,
+    drift: str | None = None,
 ) -> HTMLResponse:
     """Render the ``?view=graph`` Cytoscape surface (full or overlay).
 
@@ -1114,7 +1192,7 @@ async def render_graph(
             htmx_fragment=htmx_fragment,
         )
 
-    # Full inventory (T2 / #881 shipping body).
+    # Full inventory (T2 / #881 shipping body + visual drift overlay).
     return await _render_full_inventory(
         request,
         session_ctx=session_ctx,
@@ -1122,6 +1200,7 @@ async def render_graph(
         kind=kind,
         name_contains=name_contains,
         selected_id=selected_id,
+        drift=drift,
         htmx_fragment=htmx_fragment,
     )
 

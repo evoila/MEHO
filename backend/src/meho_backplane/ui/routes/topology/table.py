@@ -492,6 +492,7 @@ def build_table_router() -> APIRouter:
         to_kind: str | None = Query(default=None, max_length=64),
         depth: int | None = Query(default=None, ge=1, le=MAX_OVERLAY_DEPTH),
         max_hops: int | None = Query(default=None, ge=1, le=MAX_PATH_MAX_HOPS),
+        drift: str | None = Query(default=None, max_length=64),
         session_ctx: UISessionContext = _require_ui_operator_dep,
         db_session: AsyncSession = _get_raw_session_dep,
     ) -> HTMLResponse:
@@ -514,6 +515,7 @@ def build_table_router() -> APIRouter:
                 direction=_resolve_overlay_direction(direction=direction, from_=from_, to=to),
                 depth=_resolve_overlay_depth(depth=depth, from_=from_, to=to),
                 max_hops=_resolve_path_max_hops(max_hops=max_hops, from_=from_, to=to),
+                drift=drift,
             )
         return await _render_table(
             request,

@@ -145,6 +145,55 @@
     </div>
   {% endif %}
 
+  {# ---------- Visual Drift status banner (Topology UI v2) ---------- -#}
+  {% set _dw = drift_window | default('') %}
+  {% set _ds = drift_summary | default({"added": 0, "modified": 0, "removed": 0, "edges_added": 0, "edges_removed": 0, "total": 0}) %}
+  {% if _dw and not overlay_mode %}
+    <div
+      class="alert alert-info text-sm flex flex-wrap items-center gap-2"
+      role="status"
+      aria-live="polite"
+      data-test="drift-status"
+    >
+      <span class="font-medium">
+        Visual drift ({{ drift_presets.get(_dw, _dw) }}):
+      </span>
+      <span class="badge badge-success badge-sm font-mono">+{{ _ds.added }} added</span>
+      <span class="badge badge-warning badge-sm font-mono">~{{ _ds.modified }} modified</span>
+      <span class="badge badge-error badge-sm font-mono">&minus;{{ _ds.removed }} removed</span>
+      {% if _ds.edges_added or _ds.edges_removed %}
+        <span class="text-xs text-muted font-mono">
+          (edges: +{{ _ds.edges_added }} / &minus;{{ _ds.edges_removed }})
+        </span>
+      {% endif %}
+      {% if drift_truncated | default(false) %}
+        <span class="badge badge-ghost badge-xs font-mono" data-test="drift-truncated">
+          (window capped)
+        </span>
+      {% endif %}
+      <a
+        href="/ui/topology?view=graph{% if kind_filter %}&kind={{ kind_filter | urlencode }}{% endif %}{% if name_filter %}&q={{ name_filter | urlencode }}{% endif %}"
+        class="btn btn-ghost btn-xs ml-auto"
+      >
+        Clear drift
+      </a>
+    </div>
+  {% endif %}
+
+  {# ---------- Large-estate LOD overview banner (JS-revealed when auto-collapsed) ---------- -#}
+  <div
+    id="topology-lod-banner"
+    class="hidden alert alert-warning text-sm flex flex-wrap items-center gap-2"
+    role="status"
+    aria-live="polite"
+    data-test="lod-banner"
+  >
+    <span id="topology-lod-message"></span>
+    <button type="button" id="topology-lod-expand-all" class="btn btn-xs btn-outline ml-auto">
+      Expand all targets
+    </button>
+  </div>
+
   {# ---------- Filter bar ----------
      Server round-trip on submit; the graph needs the full server-side
      re-render to refresh the elements data island. ``hx-push-url`` is
@@ -157,9 +206,9 @@
     role="search"
     aria-label="Filter topology nodes"
   >
-    <div class="card-body grid gap-3 md:grid-cols-4 md:items-end">
+    <div class="card-body flex flex-wrap items-end gap-3">
       <input type="hidden" name="view" value="graph" />
-      <label class="flex flex-col gap-1 md:col-span-2">
+      <label class="flex flex-1 min-w-56 flex-col gap-1">
         <span class="text-sm font-medium">Search by name</span>
         <input
           type="search"
@@ -170,7 +219,7 @@
           aria-label="Filter nodes by name"
         />
       </label>
-      <label class="flex flex-col gap-1">
+      <label class="flex w-44 flex-col gap-1">
         <span class="text-sm font-medium">Kind</span>
         <select
           name="kind"
@@ -188,11 +237,24 @@
           {% endfor %}
         </select>
       </label>
-      {#- ``self-end`` bottom-aligns the button with the search / kind
-          controls (whose columns are taller by one label row);
-          ``justify-self-end`` right-aligns it and ``w-1/2`` gives it the
-          requested half-column width. -#}
-      {{ button("Apply", variant="primary", class="w-1/2 self-end justify-self-end", type="submit") }}
+      <label class="flex w-44 flex-col gap-1">
+        <span class="text-sm font-medium">Drift overlay</span>
+        <select
+          name="drift"
+          id="topology-drift-select"
+          class="select select-sm w-full"
+          aria-label="Compare graph drift over time window"
+        >
+          <option value="">Off (live only)</option>
+          {% for key, label in drift_presets.items() %}
+            <option value="{{ key }}" {% if key == _dw %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+          {% if _dw and _dw not in drift_presets %}
+            <option value="{{ _dw }}" selected>Custom ({{ _dw }})</option>
+          {% endif %}
+        </select>
+      </label>
+      {{ button("Apply", variant="primary", class="self-end", type="submit") }}
     </div>
   </form>
 
@@ -225,20 +287,58 @@
             class="badge badge-primary badge-xs ml-1{% if _hs.stitched == 0 %} hidden{% endif %}"
           >{{ _hs.stitched }}</span>
         </button>
+        {% if _dw %}
+        <button type="button" class="btn btn-xs btn-ghost" data-topo-lens="drift" aria-pressed="false">
+          Changed only
+          {% if _ds.total > 0 %}
+            <span class="badge badge-warning badge-xs ml-1">{{ _ds.total }}</span>
+          {% endif %}
+        </button>
+        {% endif %}
         {% endif %}
       </div>
 
       {# Live canvas controls #}
       <div class="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          id="topology-quick-find"
+          placeholder="Quick-find node (Enter)..."
+          class="input input-bordered input-xs w-44"
+          aria-label="Quick-find node on canvas"
+        />
         <span id="topology-impact-status" class="hidden badge badge-warning badge-sm font-mono"></span>
-        <button type="button" id="topology-blast-btn" class="btn btn-outline btn-xs" disabled>
-          Highlight affected
-        </button>
+        <div class="join">
+          <button type="button" id="topology-blast-btn" class="btn btn-outline btn-xs join-item" disabled>
+            Highlight affected
+          </button>
+          <button type="button" id="topology-neighborhood-btn" class="btn btn-outline btn-xs join-item" disabled>
+            Neighborhood
+          </button>
+          <select
+            id="topology-hop-depth"
+            class="select select-bordered select-xs join-item"
+            aria-label="Neighborhood hop depth"
+          >
+            <option value="1">1 hop</option>
+            <option value="2" selected>2 hops</option>
+            <option value="3">3 hops</option>
+            <option value="0">All hops</option>
+          </select>
+        </div>
         <button type="button" id="topology-reset-btn" class="btn btn-ghost btn-xs hidden">
           Reset focus
         </button>
+        {% if not overlay_mode %}
+        <button type="button" id="topology-collapse-btn" class="btn btn-ghost btn-xs hidden">
+          Collapse targets
+        </button>
+        {% endif %}
         <button type="button" id="topology-fit-btn" class="btn btn-ghost btn-xs">
           Fit
+        </button>
+        <button type="button" id="topology-export-png-btn" class="btn btn-ghost btn-xs">
+          Export PNG
         </button>
         {% if not overlay_mode %}
         <label class="flex items-center gap-1.5 cursor-pointer text-xs text-muted">
@@ -265,7 +365,7 @@
       </div>
     </div>
 
-    {# Estate stats + health legend #}
+    {# Estate stats + health & drift legend #}
     <div class="flex flex-wrap items-center justify-between gap-2 border-t border-base-300/60 pt-2 text-xs text-muted">
       <div class="flex flex-wrap items-center gap-3">
         <span>
@@ -301,6 +401,11 @@
         <span class="inline-flex items-center gap-1"><span class="inline-block size-2 rounded-full bg-warning"></span>Warning</span>
         <span class="inline-flex items-center gap-1"><span class="inline-block size-2 rounded-full bg-success"></span>Healthy</span>
         <span class="inline-flex items-center gap-1"><span class="inline-block w-3 border-t-2 border-dashed border-primary"></span>Cross-layer stitch</span>
+        {% if _dw %}
+          <span class="inline-flex items-center gap-1"><span class="inline-block size-2 rounded-full bg-success ring-2 ring-success/40"></span>Added</span>
+          <span class="inline-flex items-center gap-1"><span class="inline-block size-2 rounded-full bg-warning ring-2 ring-warning/40"></span>Modified</span>
+          <span class="inline-flex items-center gap-1"><span class="inline-block size-2 rounded-full border border-dashed border-error"></span>Removed</span>
+        {% endif %}
       </div>
     </div>
   </div>

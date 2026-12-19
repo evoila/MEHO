@@ -178,6 +178,12 @@
   --meho-graph-impact-downstream: #ea580c;
   --meho-graph-impact-upstream: #2563eb;
   --meho-graph-stitched: #4f46e5;
+  --meho-graph-drift-added: #10b981;
+  --meho-graph-drift-modified: #f59e0b;
+  --meho-graph-drift-removed: #ef4444;
+  --meho-graph-collapsed-bg: #e2e8f0;
+  --meho-graph-collapsed-border: #0ea5e9;
+  --meho-graph-search-hit: #7c3aed;
 }
 
 [data-theme="evoila-dark"] {
@@ -216,6 +222,12 @@
   --meho-graph-impact-downstream: #fb923c;
   --meho-graph-impact-upstream: #60a5fa;
   --meho-graph-stitched: #818cf8;
+  --meho-graph-drift-added: #34d399;
+  --meho-graph-drift-modified: #fbbf24;
+  --meho-graph-drift-removed: #f87171;
+  --meho-graph-collapsed-bg: #1e293b;
+  --meho-graph-collapsed-border: #38bdf8;
+  --meho-graph-search-hit: #a78bfa;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -255,6 +267,12 @@
     --meho-graph-impact-downstream: #fb923c;
     --meho-graph-impact-upstream: #60a5fa;
     --meho-graph-stitched: #818cf8;
+    --meho-graph-drift-added: #34d399;
+    --meho-graph-drift-modified: #fbbf24;
+    --meho-graph-drift-removed: #f87171;
+    --meho-graph-collapsed-bg: #1e293b;
+    --meho-graph-collapsed-border: #38bdf8;
+    --meho-graph-search-hit: #a78bfa;
   }
 }
 

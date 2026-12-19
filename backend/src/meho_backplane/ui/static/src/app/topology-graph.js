@@ -136,6 +136,28 @@
           "color": graphColour("label", "#334155"),
         },
       },
+      // Collapsed target super-node (Large-Estate Scale LOD)
+      {
+        selector: "node.collapsed-group",
+        style: {
+          "background-color": graphColour("collapsed-bg", "#e2e8f0"),
+          "border-width": 2.5,
+          "border-style": "solid",
+          "border-color": graphColour("collapsed-border", "#0ea5e9"),
+          "shape": "round-rectangle",
+          "width": "label",
+          "height": 42,
+          "padding": "14px",
+          "label": "data(display_label)",
+          "font-size": 11,
+          "font-weight": "bold",
+          "text-valign": "center",
+          "text-halign": "center",
+          "text-margin-y": 0,
+          "text-max-width": 240,
+          "color": graphColour("label", "#1f2937"),
+        },
+      },
       // Live sensor health rings (enabled unless sensors-hidden class is set)
       {
         selector: "node.health-ok.has-sensors",
@@ -233,6 +255,74 @@
           "text-background-color": graphColour("label-bg", "#f8fafc"),
           "text-background-opacity": 0.85,
           "text-background-padding": 2,
+        },
+      },
+      // Edge overrides placed AFTER base edge so summary counts & drift win cleanly
+      {
+        selector: "edge.summary-edge",
+        style: {
+          "width": 2.5,
+          "line-style": "dashed",
+          "line-color": graphColour("stitched", "#4f46e5"),
+          "target-arrow-color": graphColour("stitched", "#4f46e5"),
+          "label": "data(summary_label)",
+          "font-size": 9,
+          "font-weight": "bold",
+        },
+      },
+      {
+        selector: "edge.drift-added",
+        style: {
+          "width": 2.5,
+          "line-color": graphColour("drift-added", "#10b981"),
+          "target-arrow-color": graphColour("drift-added", "#10b981"),
+        },
+      },
+      {
+        selector: "edge.drift-removed",
+        style: {
+          "opacity": 0.65,
+          "width": 2,
+          "line-style": "dotted",
+          "line-color": graphColour("drift-removed", "#ef4444"),
+          "target-arrow-color": graphColour("drift-removed", "#ef4444"),
+        },
+      },
+      // Visual Drift outer halos placed AFTER health rings so both remain visible
+      {
+        selector: "node.drift-added",
+        style: {
+          "outline-width": 4,
+          "outline-offset": 3,
+          "outline-style": "solid",
+          "outline-color": graphColour("drift-added", "#10b981"),
+        },
+      },
+      {
+        selector: "node.drift-modified",
+        style: {
+          "outline-width": 4,
+          "outline-offset": 3,
+          "outline-style": "dashed",
+          "outline-color": graphColour("drift-modified", "#f59e0b"),
+        },
+      },
+      {
+        selector: "node.drift-removed",
+        style: {
+          "opacity": 0.6,
+          "border-width": 3,
+          "border-style": "dashed",
+          "border-color": graphColour("drift-removed", "#ef4444"),
+        },
+      },
+      {
+        selector: "node.search-hit",
+        style: {
+          "outline-width": 5,
+          "outline-offset": 3,
+          "outline-style": "solid",
+          "outline-color": graphColour("search-hit", "#7c3aed"),
         },
       },
     ];
@@ -451,18 +541,79 @@
     Object.defineProperty(window, "__mehoCy", { value: cy, configurable: true });
 
     const blastBtn = document.getElementById("topology-blast-btn");
+    const neighborhoodBtn = document.getElementById("topology-neighborhood-btn");
+    const hopDepthSelect = document.getElementById("topology-hop-depth");
     const resetBtn = document.getElementById("topology-reset-btn");
     const fitBtn = document.getElementById("topology-fit-btn");
+    const collapseBtn = document.getElementById("topology-collapse-btn");
+    const exportPngBtn = document.getElementById("topology-export-png-btn");
+    const quickFindInput = document.getElementById("topology-quick-find");
+    const lodBanner = document.getElementById("topology-lod-banner");
+    const lodMessage = document.getElementById("topology-lod-message");
+    const lodExpandAllBtn = document.getElementById("topology-lod-expand-all");
     const impactStatus = document.getElementById("topology-impact-status");
     const sensorsToggle = document.getElementById("topology-sensors-toggle");
     const groupToggle = document.getElementById("topology-group-toggle");
     const lensBar = document.getElementById("topology-lens-bar");
     const layoutSelect = document.getElementById("topology-graph-layout");
+    const dataWrapper = document.getElementById("topology-graph-data-wrapper");
+    const LARGE_ESTATE_THRESHOLD = 60;
     let currentSelectedId = selectedId;
+
+    // Master elements copy so target collapse/expand can reconstruct subgraphs cleanly
+    let rawElements = elements.slice();
+    const collapsedTargets = new Set();
+
+    function syncSelectionButtons(enabled) {
+      if (blastBtn) blastBtn.disabled = !enabled;
+      if (neighborhoodBtn) neighborhoodBtn.disabled = !enabled;
+    }
+
+    function computeGroupStatsFromRaw() {
+      const groups = new Map();
+      rawElements.forEach(function (el) {
+        if (el.group !== "nodes" || !el.data) return;
+        const g = el.data.group_label;
+        if (!g) return;
+        if (!groups.has(g)) {
+          groups.set(g, {
+            label: g,
+            nodeIds: new Set(),
+            liveCount: 0,
+            removedCount: 0,
+            critical: 0,
+            warning: 0,
+            healthy: 0,
+            driftCount: 0,
+          });
+        }
+        const entry = groups.get(g);
+        entry.nodeIds.add(el.data.id);
+        if (el.data.drift === "removed") entry.removedCount += 1;
+        else entry.liveCount += 1;
+        const eff = el.data.effective_health;
+        if (eff === "critical") entry.critical += 1;
+        else if (eff === "warning") entry.warning += 1;
+        else if (eff === "ok") entry.healthy += 1;
+        if (el.data.drift) entry.driftCount += 1;
+      });
+      return groups;
+    }
+
+    function pruneCollapsedTargets(groups) {
+      const stats = groups || computeGroupStatsFromRaw();
+      Array.from(collapsedTargets).forEach(function (label) {
+        const info = stats.get(label);
+        if (!info || info.nodeIds.size < 2) {
+          collapsedTargets.delete(label);
+        }
+      });
+      return stats;
+    }
 
     function countMultiNodeGroups() {
       const counts = new Map();
-      cy.nodes().not(".group-container").forEach(function (n) {
+      cy.nodes().not(".group-container, .collapsed-group").forEach(function (n) {
         const g = n.data("group_label");
         if (g) counts.set(g, (counts.get(g) || 0) + 1);
       });
@@ -473,10 +624,183 @@
       return { counts: counts, multi: multi };
     }
 
+    function updateCollapseChrome() {
+      const groups = pruneCollapsedTargets();
+      let multiTargets = 0;
+      groups.forEach(function (info) {
+        if (info.nodeIds.size >= 2) multiTargets += 1;
+      });
+      if (collapseBtn) {
+        if (multiTargets >= 2) {
+          collapseBtn.classList.remove("hidden");
+          collapseBtn.textContent =
+            collapsedTargets.size > 0 ? "Expand targets" : "Collapse targets";
+        } else {
+          collapseBtn.classList.add("hidden");
+        }
+      }
+      if (lodBanner && lodMessage) {
+        if (collapsedTargets.size > 0) {
+          const liveNodeCount = rawElements.filter(function (e) {
+            return e.group === "nodes" && (!e.data || e.data.drift !== "removed");
+          }).length;
+          lodMessage.textContent =
+            "Collapsed overview: " +
+            collapsedTargets.size +
+            " of " +
+            multiTargets +
+            " targets collapsed (" +
+            liveNodeCount +
+            " live assets). Click any target card to expand it.";
+          lodBanner.classList.remove("hidden");
+        } else {
+          lodBanner.classList.add("hidden");
+        }
+      }
+    }
+
+    function rebuildCanvasForCollapsedState(runLayout) {
+      const groups = pruneCollapsedTargets();
+      const hiddenNodeToSuper = new Map();
+      const nextElements = [];
+
+      // 1. Add super-nodes for each collapsed target
+      collapsedTargets.forEach(function (label) {
+        const info = groups.get(label);
+        if (!info || info.nodeIds.size < 2) return;
+        const superId = "collapsed:" + label;
+        info.nodeIds.forEach(function (nid) {
+          hiddenNodeToSuper.set(nid, superId);
+        });
+        const classes = ["collapsed-group"];
+        let worstHealth = "none";
+        if (info.critical > 0) {
+          worstHealth = "critical";
+          classes.push("health-critical");
+        } else if (info.warning > 0) {
+          worstHealth = "warning";
+          classes.push("health-warning");
+        } else if (info.healthy > 0) {
+          worstHealth = "ok";
+          classes.push("health-ok", "has-sensors");
+        }
+        if (info.driftCount > 0) {
+          classes.push("drift-modified");
+        }
+        let suffix =
+          " (" + info.liveCount + (info.liveCount === 1 ? " asset" : " assets");
+        if (info.critical > 0) suffix += " · " + info.critical + " crit";
+        else if (info.warning > 0) suffix += " · " + info.warning + " warn";
+        if (info.removedCount > 0) suffix += " · -" + info.removedCount + " removed";
+        const nonRemovedDrift = info.driftCount - info.removedCount;
+        if (nonRemovedDrift > 0) suffix += " · " + nonRemovedDrift + " Δ";
+        suffix += ")";
+        nextElements.push({
+          group: "nodes",
+          data: {
+            id: superId,
+            name: label,
+            display_label: label + suffix,
+            kind: "collapsed-group",
+            collapsed_target: label,
+            child_count: info.liveCount,
+            removed_count: info.removedCount,
+            effective_health: worstHealth,
+            drift: info.driftCount > 0 ? "modified" : "",
+          },
+          classes: classes.join(" "),
+        });
+      });
+
+      // 2. Add visible (non-collapsed) nodes
+      rawElements.forEach(function (el) {
+        if (el.group !== "nodes" || !el.data) return;
+        if (!hiddenNodeToSuper.has(el.data.id)) {
+          nextElements.push(el);
+        }
+      });
+
+      // 3. Add visible edges + deduplicated summary edges for collapsed endpoints
+      const summaryEdges = new Map();
+      rawElements.forEach(function (el) {
+        if (el.group !== "edges" || !el.data) return;
+        const mappedSrc = hiddenNodeToSuper.get(el.data.source) || el.data.source;
+        const mappedTgt = hiddenNodeToSuper.get(el.data.target) || el.data.target;
+        if (mappedSrc === mappedTgt) return; // intra-target edge hidden inside collapsed super-node
+        if (mappedSrc === el.data.source && mappedTgt === el.data.target) {
+          nextElements.push(el);
+          return;
+        }
+        const pairKey = mappedSrc + "->" + mappedTgt;
+        if (!summaryEdges.has(pairKey)) {
+          summaryEdges.set(pairKey, {
+            source: mappedSrc,
+            target: mappedTgt,
+            liveCount: 0,
+            removedCount: 0,
+            stitched: false,
+            drift: "",
+          });
+        }
+        const agg = summaryEdges.get(pairKey);
+        if (el.data.drift === "removed") agg.removedCount += 1;
+        else agg.liveCount += 1;
+        if (el.data.stitched) agg.stitched = true;
+        if (el.data.drift && (!agg.drift || el.data.drift === "added")) {
+          agg.drift = el.data.drift;
+        }
+      });
+
+      summaryEdges.forEach(function (agg, pairKey) {
+        const classes = ["summary-edge"];
+        if (agg.stitched) classes.push("stitched");
+        if (agg.drift) classes.push("drift-" + agg.drift);
+        const labelParts = [];
+        if (agg.liveCount > 0) {
+          labelParts.push(agg.liveCount + (agg.liveCount === 1 ? " link" : " links"));
+        }
+        if (agg.removedCount > 0) {
+          labelParts.push("-" + agg.removedCount + " removed");
+        }
+        if (agg.stitched) {
+          labelParts.push("stitch");
+        }
+        nextElements.push({
+          group: "edges",
+          data: {
+            id: "sumedge:" + pairKey,
+            source: agg.source,
+            target: agg.target,
+            kind: agg.stitched ? "stitched" : "links",
+            stitched: agg.stitched,
+            drift: agg.drift,
+            summary_label: labelParts.join(" · "),
+          },
+          classes: classes.join(" "),
+        });
+      });
+
+      cy.batch(function () {
+        cy.elements().remove();
+        cy.add(nextElements);
+      });
+      if (groupToggle && groupToggle.checked) {
+        applyTargetGrouping(true, false);
+      }
+      if (sensorsToggle && !sensorsToggle.checked) {
+        cy.nodes().not(".group-container, .collapsed-group").addClass("sensors-off");
+      }
+      updateCollapseChrome();
+      if (runLayout) {
+        const mode = layoutSelect ? layoutSelect.value : "cose-bilkent";
+        cy.layout(layoutOptions(mode, false)).run();
+      }
+    }
+
     function applyTargetGrouping(enabled, runLayout) {
       cy.batch(function () {
         if (!enabled) {
-          cy.nodes().not(".group-container").forEach(function (n) {
+          cy.nodes().not(".group-container, .collapsed-group").forEach(function (n) {
             if (n.parent().length > 0) n.move({ parent: null });
           });
           cy.nodes(".group-container").remove();
@@ -495,7 +819,7 @@
             });
           }
         });
-        cy.nodes().not(".group-container").forEach(function (n) {
+        cy.nodes().not(".group-container, .collapsed-group").forEach(function (n) {
           const g = n.data("group_label");
           if (g && (info.counts.get(g) || 0) >= 2) {
             n.move({ parent: "grp:" + g });
@@ -508,16 +832,110 @@
       }
     }
 
+    function renderGhostDrawer(node) {
+      const drawer = document.getElementById("node-drawer");
+      if (!drawer) return;
+      drawer.textContent = "";
+      const body = document.createElement("div");
+      body.className = "card-body space-y-2 text-sm";
+      const heading = document.createElement("h3");
+      heading.className = "font-semibold flex items-center gap-2";
+      heading.textContent = node.data("name") || node.id();
+      const badgeEl = document.createElement("span");
+      badgeEl.className = "badge badge-error badge-xs";
+      badgeEl.textContent = "removed";
+      heading.appendChild(badgeEl);
+      body.appendChild(heading);
+
+      const meta = document.createElement("p");
+      meta.className = "text-xs text-muted";
+      meta.textContent =
+        "Kind: " +
+        (node.data("kind") || "unknown") +
+        (node.data("group_label") ? " · Target: " + node.data("group_label") : "");
+      body.appendChild(meta);
+
+      const detail = document.createElement("p");
+      detail.className = "text-xs text-muted";
+      detail.textContent =
+        "This asset was removed during the active drift window" +
+        (node.data("removed_at") ? " (" + node.data("removed_at") + ")." : ".");
+      body.appendChild(detail);
+      drawer.appendChild(body);
+    }
+
     let activeLens = "all";
     let activeImpactRootId = null;
+    let activeNeighborhoodRootId = null;
+    let activeNeighborhoodHops = 2;
 
     function clearFocusClasses() {
       activeImpactRootId = null;
-      cy.elements().removeClass("dimmed impact-downstream impact-upstream impact-edge");
+      activeNeighborhoodRootId = null;
+      cy.elements().removeClass("dimmed impact-downstream impact-upstream impact-edge search-hit");
       if (resetBtn) resetBtn.classList.add("hidden");
       if (impactStatus) {
         impactStatus.classList.add("hidden");
         impactStatus.textContent = "";
+      }
+    }
+
+    function highlightNeighborhood(rootId, maxHops, skipFit) {
+      const targetId = rootId || currentSelectedId;
+      if (!targetId) return;
+      const root = cy.getElementById(targetId);
+      if (!root || root.length === 0) return;
+      clearFocusClasses();
+
+      const normalizedHops = typeof maxHops === "number" && !isNaN(maxHops) ? maxHops : 2;
+      const depthCap = normalizedHops > 0 ? normalizedHops : 99;
+      const keepNodes = new Set([targetId]);
+      const keepEdges = new Set();
+      let frontier = [targetId];
+      for (let hop = 1; hop <= depthCap && frontier.length > 0; hop += 1) {
+        const nextFrontier = [];
+        frontier.forEach(function (cur) {
+          const curNode = cy.getElementById(cur);
+          curNode.connectedEdges().forEach(function (edge) {
+            const other = edge.data("source") === cur ? edge.data("target") : edge.data("source");
+            keepEdges.add(edge.id());
+            if (!keepNodes.has(other)) {
+              keepNodes.add(other);
+              nextFrontier.push(other);
+            }
+          });
+        });
+        frontier = nextFrontier;
+      }
+
+      cy.batch(function () {
+        cy.nodes().not(".group-container").forEach(function (n) {
+          if (!keepNodes.has(n.id())) n.addClass("dimmed");
+        });
+        cy.nodes(".group-container").forEach(function (grp) {
+          const hasVisibleChild = grp.children().some(function (ch) {
+            return keepNodes.has(ch.id());
+          });
+          if (!hasVisibleChild) grp.addClass("dimmed");
+        });
+        cy.edges().forEach(function (e) {
+          if (keepEdges.has(e.id())) e.addClass("impact-edge");
+          else e.addClass("dimmed");
+        });
+      });
+
+      root.select();
+      activeNeighborhoodRootId = root.id();
+      activeNeighborhoodHops = normalizedHops;
+      if (!skipFit) {
+        cy.fit(cy.elements().not(".dimmed"), 40);
+      }
+      if (resetBtn) resetBtn.classList.remove("hidden");
+      if (impactStatus) {
+        const hopText = normalizedHops > 0 ? normalizedHops + "-hop" : "all-hop";
+        impactStatus.textContent =
+          hopText + " neighborhood: " + Math.max(0, keepNodes.size - 1) + " neighbors";
+        impactStatus.classList.remove("hidden");
       }
     }
 
@@ -639,7 +1057,7 @@
         });
       } else if (lens === "compute") {
         const okKinds = new Set([
-          "target", "node", "cluster", "datacenter", "workload-domain",
+          "target", "collapsed-group", "node", "cluster", "datacenter", "workload-domain",
           "baremetal", "server", "host", "vm", "datastore", "appliance",
         ]);
         cy.nodes().forEach(function (n) {
@@ -647,7 +1065,7 @@
         });
       } else if (lens === "network") {
         const okKinds = new Set([
-          "target", "network", "gateway", "segment", "virtual-service",
+          "target", "collapsed-group", "network", "gateway", "segment", "virtual-service",
           "pool", "pool-member", "load-balancer", "vip", "host", "vm",
           "dns-record", "ingress", "service",
         ]);
@@ -657,6 +1075,17 @@
       } else if (lens === "stitched") {
         cy.edges().forEach(function (e) {
           if (e.data("stitched")) {
+            keepEdges.add(e.id());
+            keepNodes.add(e.data("source"));
+            keepNodes.add(e.data("target"));
+          }
+        });
+      } else if (lens === "drift") {
+        cy.nodes().not(".group-container").forEach(function (n) {
+          if (n.data("drift")) keepNodes.add(n.id());
+        });
+        cy.edges().forEach(function (e) {
+          if (e.data("drift")) {
             keepEdges.add(e.id());
             keepNodes.add(e.data("source"));
             keepNodes.add(e.data("target"));
@@ -704,10 +1133,17 @@
         if (currentSelectedId) highlightImpact(currentSelectedId);
       });
     }
+    if (neighborhoodBtn) {
+      neighborhoodBtn.addEventListener("click", function () {
+        const hops = hopDepthSelect ? parseInt(hopDepthSelect.value, 10) : 2;
+        if (currentSelectedId) highlightNeighborhood(currentSelectedId, isNaN(hops) ? 2 : hops);
+      });
+    }
     if (resetBtn) {
       resetBtn.addEventListener("click", function () {
         activeLens = "all";
         clearFocusClasses();
+        if (quickFindInput) quickFindInput.value = "";
         if (lensBar) {
           lensBar.querySelectorAll("button[data-topo-lens]").forEach(function (other) {
             const isAll = other.getAttribute("data-topo-lens") === "all";
@@ -718,15 +1154,113 @@
         }
       });
     }
+    function reapplyActiveLensIfNeeded() {
+      if (activeLens && activeLens !== "all") {
+        applyLens(activeLens);
+      }
+    }
+
+    function matchesQuickFind(name, kind, groupLabel, term) {
+      const hay = (
+        (name || "") +
+        " " +
+        (kind || "") +
+        " " +
+        (groupLabel || "")
+      ).toLowerCase();
+      return hay.indexOf(term) !== -1;
+    }
+
+    if (collapseBtn) {
+      collapseBtn.addEventListener("click", function () {
+        if (collapsedTargets.size > 0) {
+          collapsedTargets.clear();
+        } else {
+          computeGroupStatsFromRaw().forEach(function (info, label) {
+            if (info.nodeIds.size >= 2) collapsedTargets.add(label);
+          });
+        }
+        rebuildCanvasForCollapsedState(true);
+        reapplyActiveLensIfNeeded();
+      });
+    }
+    if (lodExpandAllBtn) {
+      lodExpandAllBtn.addEventListener("click", function () {
+        collapsedTargets.clear();
+        rebuildCanvasForCollapsedState(true);
+        reapplyActiveLensIfNeeded();
+      });
+    }
     if (fitBtn) {
       fitBtn.addEventListener("click", function () {
         cy.fit(undefined, 30);
       });
     }
+    if (exportPngBtn) {
+      exportPngBtn.addEventListener("click", function () {
+        const bg =
+          getComputedStyle(document.documentElement)
+            .getPropertyValue("--color-base-100")
+            .trim() || graphColour("label-bg", "#f8fafc");
+        const dataUrl = cy.png({ full: true, scale: 2, bg: bg });
+        const link = document.createElement("a");
+        link.href = dataUrl;
+        link.download = "meho-topology-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".png";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      });
+    }
+    if (quickFindInput) {
+      quickFindInput.addEventListener("input", function () {
+        const term = quickFindInput.value.trim().toLowerCase();
+        cy.nodes().removeClass("search-hit");
+        if (!term) return;
+        cy.nodes().not(".group-container").forEach(function (n) {
+          if (matchesQuickFind(n.data("name"), n.data("kind"), n.data("group_label"), term)) {
+            n.addClass("search-hit");
+          }
+        });
+      });
+      quickFindInput.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        const term = quickFindInput.value.trim().toLowerCase();
+        if (!term) return;
+        // If the match lives inside a collapsed target, expand that target automatically!
+        const matchRaw = rawElements.find(function (el) {
+          if (el.group !== "nodes" || !el.data) return false;
+          return matchesQuickFind(el.data.name, el.data.kind, el.data.group_label, term);
+        });
+        if (matchRaw && matchRaw.data && matchRaw.data.group_label && collapsedTargets.has(matchRaw.data.group_label)) {
+          collapsedTargets.delete(matchRaw.data.group_label);
+          rebuildCanvasForCollapsedState(true);
+          reapplyActiveLensIfNeeded();
+        }
+        const hit = matchRaw ? cy.getElementById(matchRaw.data.id) : cy.nodes(".search-hit").first();
+        if (hit && hit.length > 0) {
+          hit.addClass("search-hit");
+          cy.elements("node:selected").unselect();
+          hit.select();
+          currentSelectedId = hit.id();
+          syncSelectionButtons(true);
+          cy.animate({ center: { eles: hit }, zoom: Math.max(cy.zoom(), 1.1) }, { duration: 180 });
+          if (hit.data("drift") === "removed") {
+            renderGhostDrawer(hit);
+            updateSelectedInUrl(null);
+            updateTableLink(null);
+          } else {
+            openDrawerForNode(hit.id());
+            updateSelectedInUrl(hit.id());
+            updateTableLink(hit.id());
+          }
+        }
+      });
+    }
     if (sensorsToggle) {
       sensorsToggle.addEventListener("change", function () {
         const show = sensorsToggle.checked;
-        cy.nodes().not(".group-container").toggleClass("sensors-off", !show);
+        cy.nodes().not(".group-container, .collapsed-group").toggleClass("sensors-off", !show);
       });
     }
     if (groupToggle) {
@@ -735,25 +1269,49 @@
       });
     }
 
-    // Node-tap -> drawer swap + URL sync + table-link sync.
+    // Node-tap -> expand collapsed target, show ghost drawer, or swap live drawer.
     cy.on("tap", "node", function (event) {
       const node = event.target;
       if (node.hasClass("group-container")) return;
+      if (node.hasClass("collapsed-group")) {
+        const label = node.data("collapsed_target");
+        if (label) {
+          collapsedTargets.delete(label);
+          rebuildCanvasForCollapsedState(true);
+          reapplyActiveLensIfNeeded();
+        }
+        return;
+      }
       const nodeId = node.id();
       currentSelectedId = nodeId;
-      if (blastBtn) blastBtn.disabled = false;
+      syncSelectionButtons(true);
       cy.elements("node:selected").unselect();
       node.select();
+      if (node.data("drift") === "removed") {
+        renderGhostDrawer(node);
+        updateSelectedInUrl(null);
+        updateTableLink(null);
+        return;
+      }
       openDrawerForNode(nodeId);
       updateSelectedInUrl(nodeId);
       updateTableLink(nodeId);
+    });
+
+    // Double-click an expanded target container box to collapse it back into a super-node.
+    cy.on("dbltap", "node.group-container", function (event) {
+      const label = event.target.data("name");
+      if (!label) return;
+      collapsedTargets.add(label);
+      rebuildCanvasForCollapsedState(true);
+      reapplyActiveLensIfNeeded();
     });
 
     // Background tap clears the selection.
     cy.on("tap", function (event) {
       if (event.target === cy) {
         currentSelectedId = null;
-        if (blastBtn) blastBtn.disabled = true;
+        syncSelectionButtons(false);
         cy.elements("node:selected").unselect();
         updateSelectedInUrl(null);
         updateTableLink(null);
@@ -772,25 +1330,40 @@
 
     // Auto-enable target grouping when multiple targets share the canvas
     // (e.g. outer lab + inner VCF + NSX) so cross-layer stitched seams stand out.
-    if (groupToggle && countMultiNodeGroups().multi >= 2) {
+    const rawNodeCount = rawElements.filter(function (e) {
+      return e.group === "nodes";
+    }).length;
+    const initialDrift = dataWrapper ? dataWrapper.getAttribute("data-drift-window") || "" : "";
+    const initialOverlay = dataWrapper ? dataWrapper.getAttribute("data-overlay-mode") || "" : "";
+    const groupInfoInit = countMultiNodeGroups();
+    if (groupToggle && groupInfoInit.multi >= 2) {
       groupToggle.checked = true;
-      applyTargetGrouping(true, false);
+      if (
+        rawNodeCount >= LARGE_ESTATE_THRESHOLD &&
+        !selectedId &&
+        !initialOverlay &&
+        !initialDrift
+      ) {
+        // Large-estate LOD: start in collapsed target overview so 100-500+ node
+        // estates load instantly as legible target cards with cross-layer links.
+        computeGroupStatsFromRaw().forEach(function (info, label) {
+          if (info.nodeIds.size >= 2) collapsedTargets.add(label);
+        });
+        rebuildCanvasForCollapsedState(false);
+      } else {
+        applyTargetGrouping(true, false);
+        updateCollapseChrome();
+      }
+    } else {
+      updateCollapseChrome();
     }
 
-    // Cross-link from the table: if the page arrived with
-    // ``?selected=<id>``, center + visually select that node + open
-    // its drawer once the layout is settled. The listener MUST be
-    // registered BEFORE the initial layout runs (below): a
-    // ``animate:false`` cose-bilkent pass emits ``layoutstop`` in the
-    // same synchronous turn as ``layout.run()``, so a listener attached
-    // afterwards would never fire (#142). ``layoutstop`` gives the node
-    // a final position to center on.
     if (selectedId) {
       cy.one("layoutstop", function () {
         const node = cy.getElementById(selectedId);
         if (node && node.length > 0) {
           currentSelectedId = selectedId;
-          if (blastBtn) blastBtn.disabled = false;
+          syncSelectionButtons(true);
           node.select();
           cy.center(node);
           openDrawerForNode(selectedId);
@@ -902,26 +1475,39 @@
       if (!Array.isArray(fresh)) {
         return;
       }
+      rawElements = fresh.slice();
+      pruneCollapsedTargets();
       const prevImpactRoot = activeImpactRootId;
+      const prevNeighborhoodRoot = activeNeighborhoodRootId;
+      const prevNeighborhoodHops = activeNeighborhoodHops;
       const prevLens = activeLens;
-      cy.batch(function () {
-        cy.elements().remove();
-        cy.add(fresh);
-      });
-      if (groupToggle && groupToggle.checked) {
-        applyTargetGrouping(true, false);
-      }
-      if (sensorsToggle && !sensorsToggle.checked) {
-        cy.nodes().not(".group-container").addClass("sensors-off");
+      if (collapsedTargets.size > 0) {
+        rebuildCanvasForCollapsedState(false);
+      } else {
+        cy.batch(function () {
+          cy.elements().remove();
+          cy.add(fresh);
+        });
+        if (groupToggle && groupToggle.checked) {
+          applyTargetGrouping(true, false);
+        }
+        if (sensorsToggle && !sensorsToggle.checked) {
+          cy.nodes().not(".group-container, .collapsed-group").addClass("sensors-off");
+        }
+        updateCollapseChrome();
       }
       const layoutSelectEl = document.getElementById("topology-graph-layout");
       const layoutName = layoutSelectEl ? layoutSelectEl.value : "cose-bilkent";
       cy.layout(layoutOptions(layoutName, true)).run();
-      // Re-apply active focus (affected-systems highlight or lens) so 30s polls preserve operator view.
+      // Re-apply active focus (affected-systems highlight, neighborhood, or lens) so 30s polls preserve operator view.
       if (prevImpactRoot && cy.getElementById(prevImpactRoot).length > 0) {
         highlightImpact(prevImpactRoot);
+      } else if (prevNeighborhoodRoot && cy.getElementById(prevNeighborhoodRoot).length > 0) {
+        highlightNeighborhood(prevNeighborhoodRoot, prevNeighborhoodHops, true);
       } else if (prevLens && prevLens !== "all") {
         applyLens(prevLens);
+      } else {
+        clearFocusClasses();
       }
       // Re-apply the path highlight if the new payload carries one.
       const newPathNodes = readJsonIsland("topology-graph-path-nodes") || [];
