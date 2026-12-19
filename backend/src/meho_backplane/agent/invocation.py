@@ -1859,7 +1859,7 @@ class AgentInvoker:
         operator: Operator,
         name: str,
         inputs: str,
-    ) -> AsyncIterator[tuple[uuid.UUID, AgentRunEvent]]:
+    ) -> AsyncGenerator[tuple[uuid.UUID, AgentRunEvent]]:
         """Run an agent inline and yield ``(run_id, event)`` for SSE.
 
         Drives the seam's :meth:`~meho_backplane.agent.run.AgentRun.stream_events`

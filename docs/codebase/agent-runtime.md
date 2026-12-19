@@ -882,7 +882,11 @@ away, so the server cancelled or closed the stream) ends the run
 before the run ended, the calls it made are charged, and its session record
 ends `unfinished` with the outcome `cancelled`. The invoker closes
 the seam's stream in its own task; the seam then ends the loop as a cancel
-and yields no further event.
+and yields no further event. The REST events route does the same for the
+invoker's stream: Starlette stops reading a stream when the client goes away
+while an event is sent, but does not close it, so the route's response
+(`_ClosingStreamingResponse`) closes it in the request's task. The run is
+ended before the request returns, not later by the garbage collector.
 
 ### Fronts
 
