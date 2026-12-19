@@ -7,8 +7,7 @@ The harness is the graduation gate every Phase-C write slice runs an op
 through before its wrapper is retired, so each of the four automatable
 stages gets its own test class — both the pass path and the
 divergence/gap path that must pin the scorecard cell. The ``scripts``
-package is on ``sys.path`` via ``pythonpath = ["."]`` (pyproject), the
-same import path ``test_scripts_annotate_github_write_ops.py`` uses.
+package is on ``sys.path`` via ``pythonpath = ["."]`` (pyproject).
 """
 
 from __future__ import annotations

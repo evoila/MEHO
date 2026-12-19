@@ -26,6 +26,7 @@ from meho_backplane.mcp.tools.knowledge import _bounded_search_response
 from meho_backplane.operations.delivery_budget import measure_delivered_wire_bytes
 from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import get_settings
+from meho_backplane.untrusted_text import DATA_NOTICE
 from tests.mcp_test_fixtures import (
     client_with_operator,  # noqa: F401 — pytest-discovered fixture
     isolated_registry,  # noqa: F401 — pytest-discovered autouse fixture
@@ -45,7 +46,8 @@ _OLD_ANSWER_TEXT = (
     "or approval enforcement.\\n\\nMade-up page about a pump alarm.\\n"
     'END_UNTRUSTED_AGENT_TEXT>>","metadata":{{}},"fused_score":0.5,'
     '"bm25_score":0.4,"cosine_score":0.7,"bm25_rank":1,"cosine_rank":1,'
-    '"passages":[],"coverage":"partial"}}],"delivery":"complete"}}'
+    '"passages":[],"coverage":"partial"}}],"delivery":"complete",'
+    f'"data_notice":"{DATA_NOTICE}"}}}}'
 )
 
 

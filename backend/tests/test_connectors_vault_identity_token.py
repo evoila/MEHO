@@ -48,7 +48,7 @@ from meho_backplane.db.models import EndpointDescriptor, OperationGroup
 from meho_backplane.operations import dispatch
 from meho_backplane.settings import get_settings
 
-from ._vault_fakes import install_fake_client
+from ._vault_fakes import empty_list_404, install_fake_client
 
 
 @pytest.fixture(autouse=True)
@@ -372,7 +372,7 @@ async def test_list_empty_store_normalises_to_empty_keys(
 ) -> None:
     """An identity store with zero groups LISTs as a 404 -> {'keys': []}, not an error."""
     fake = install_fake_client(monkeypatch)
-    fake.secrets.identity.raise_on_list_groups = hvac.exceptions.InvalidPath("no groups")
+    fake.secrets.identity.raise_on_list_groups = empty_list_404()
 
     result = await _dispatch_vault("vault.identity.list", {})
 
@@ -470,7 +470,7 @@ async def test_list_accessors_empty_store_normalises(
     _registered_vault_typed_ops: None,
 ) -> None:
     fake = install_fake_client(monkeypatch)
-    fake.auth.token.raise_on_list_accessors = hvac.exceptions.InvalidPath("none")
+    fake.auth.token.raise_on_list_accessors = empty_list_404()
 
     result = await _dispatch_vault("vault.token.list_accessors", {})
 

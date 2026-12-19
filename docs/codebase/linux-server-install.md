@@ -208,13 +208,22 @@ this rule, MEHO on form 2 reaches none of the systems it manages and not
 the AI service. The rule lets the pod reach **every address outside the
 built-in Kubernetes, on every port**: an `ipBlock` of `0.0.0.0/0` with
 `except` for the pod range (`--cluster-cidr`), the service range
-(`--service-cidr`) and each IPv4 address of this machine as a `/32`
-(`machine_addresses`). So the pod reaches no other pod through this rule,
-and none of RKE2's own ports on this machine (the Kubernetes API, the
-kubelet, etcd). An address inside the two ranges, such as the one of
-RKE2's `flannel.1` interface, is closed by its range already and is left
-out. Kubernetes says an `ipBlock` should name addresses outside the
+(`--service-cidr`), the link-local range `169.254.0.0/16` and each IPv4
+address of this machine as a `/32` (`machine_addresses`). So the pod
+reaches no other pod through this rule, and none of RKE2's own ports on
+this machine (the Kubernetes API, the kubelet, etcd). The link-local range
+holds a cloud's metadata service (`169.254.169.254`), which hands out the
+login data of the machine. An address inside the two ranges, such as the
+one of RKE2's `flannel.1` interface, is closed by its range already and is
+left out. Kubernetes says an `ipBlock` should name addresses outside the
 cluster; the `except` list keeps the cluster out.
+
+The addresses are the ones of the moment install.sh runs. When DHCP gives
+the machine a new address later, that address is open to MEHO until
+install.sh runs again (an update, or the same version once more, writes
+the rule with the addresses of then). So install.sh warns when an address
+comes from DHCP (`dhcp_addresses`: `ip` marks it `dynamic`) and asks for a
+fixed address or a DHCP reservation.
 
 The pod reaches its own console address through a second rule, which the
 chart adds from `values-single-node.yaml`

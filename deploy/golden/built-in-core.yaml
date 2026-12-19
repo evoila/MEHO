@@ -2742,6 +2742,7 @@ spec:
       labels:
         app.kubernetes.io/name: meho
         app.kubernetes.io/instance: golden
+        app.kubernetes.io/part-of: meho
     spec:
       serviceAccountName: golden-meho
       # The pre-stop wait, the drain and 30 seconds for the rest of the
@@ -3643,7 +3644,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: golden-vault-init-5875ea0f
+  name: golden-vault-init-60239d3d
   labels:
     helm.sh/chart: meho-chart-0.2.0
     app.kubernetes.io/name: meho
@@ -3663,6 +3664,7 @@ spec:
         # Keycloak NetworkPolicies admit this component.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: vault-init
+        app.kubernetes.io/part-of: meho
     spec:
       # `Never`: a failed pod keeps its log, which says what to fix.
       restartPolicy: Never
@@ -4292,6 +4294,7 @@ spec:
         # egress to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: core-bootstrap
+        app.kubernetes.io/part-of: meho
     spec:
       # `Never`: a failed pod keeps its log, which says what to fix.
       restartPolicy: Never
@@ -4413,6 +4416,7 @@ spec:
         # to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: core-ca-publish
+        app.kubernetes.io/part-of: meho
     spec:
       # Same as the `secrets` Job; the Job itself exits 0 on every reason.
       restartPolicy: Never
@@ -4508,6 +4512,7 @@ spec:
         # admits them. Not `meho.selectorLabels`.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: core-bootstrap
+        app.kubernetes.io/part-of: meho
     spec:
       restartPolicy: Never
       serviceAccountName: golden-core-bootstrap
@@ -4588,6 +4593,7 @@ spec:
         # to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: core-secrets
+        app.kubernetes.io/part-of: meho
     spec:
       # `Never`, not the migration Job's `OnFailure`: with `OnFailure`
       # Kubernetes removes the pod once `backoffLimit` is reached, and its

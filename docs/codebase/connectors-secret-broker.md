@@ -286,6 +286,15 @@ for example `vault-target:vault-prod/secret/app/db#password`.
   not depend on the switch.
 - `secret.handoff.export` refuses a `vault-target:` source (its params
   check and its handler). Move the secret to a `vault:` place first.
+- `secret.handoff.export` from a `keycloak:` client secret follows the
+  same rules as a `secret.move` from that source: it is a change of
+  rights (only an admin approves it, in the web console), its card carries
+  the `grant` block (a platform admin approves it in MEHO's own login
+  realm) and names the Keycloak target (id, host, port, scheme, TLS check,
+  admin login reference). The approved run refuses another Keycloak
+  target before any Keycloak call (`KeycloakTargetChangedError`), and no
+  handoff is made. The agent's views leave the target fields out
+  (`handoff_preview.py`).
 - `meho secret move --merge` sends `merge: true`.
 
 ## Move a secret to another MEHO instance (handoff)
@@ -315,6 +324,13 @@ do that, and nobody sees the value:
    - builds the sink and runs its write check first
      (`VaultKvSecretEndpoint.check_write_allowed`, the tenant check), so
      a wrong sink path does not use up the handoff;
+   - in an approved run, compares the `store` target it finds with the
+     `store` block of the approval card (id, name, host, port, scheme,
+     TLS check, `store_target_card`). Another target, a changed field or
+     a card without them refuses the run with
+     `SecretHandoffStoreChangedError`, and the handoff stays usable.
+     The card shows `store` only for a Vault or OpenBao target, and the
+     agent's views leave it out;
    - resolves the `store` target tenant-scoped and builds its URL
      (`https` unless `extras.scheme` says `http`; `verify_tls` is kept;
      a `tls_ca_pin` is refused for now);

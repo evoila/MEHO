@@ -28,7 +28,8 @@ call with no fallback), and offloads the blocking hvac call with
 mounted), so there is no backend-not-mounted reclassification -- a
 ``404`` here means a missing entity/group and surfaces as the underlying
 :class:`hvac.exceptions.InvalidPath`. ``list`` normalises an empty-store
-``404`` to ``{"keys": []}``.
+``404`` (no error in the body) to ``{"keys": []}``; any other ``404``
+raises.
 
 The spec table + ``when_to_use`` blurb are consumed by the package
 composer :mod:`meho_backplane.connectors.vault.ops_identity_token`, which
@@ -41,7 +42,8 @@ from typing import Any
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.send_check import to_thread_checked
-from meho_backplane.connectors.vault.ops_auth import _extract_data, _extract_keys
+from meho_backplane.connectors.vault.list_answer import list_or_empty
+from meho_backplane.connectors.vault.ops_auth import _extract_data
 from meho_backplane.connectors.vault.ops_identity_schemas import (
     VAULT_IDENTITY_ENTITY_ALIAS_WRITE_LLM_INSTRUCTIONS,
     VAULT_IDENTITY_ENTITY_ALIAS_WRITE_PARAMETER_SCHEMA,
@@ -94,20 +96,6 @@ def _maybe_id(payload: Any, key: str) -> str | None:
     data = payload.get("data") or {}
     minted = data.get(key)
     return str(minted) if minted is not None else None
-
-
-def _hvac_invalid_path() -> type[BaseException]:
-    """Return :class:`hvac.exceptions.InvalidPath` (lazy import).
-
-    Kept as a tiny indirection so the ``except`` clauses read uniformly
-    and the module's top-level imports stay confined to the handler
-    contract surface. hvac is a hard dependency (imported transitively
-    via ``ops_auth``), so this never fails.
-    """
-    import hvac.exceptions
-
-    invalid_path: type[BaseException] = hvac.exceptions.InvalidPath
-    return invalid_path
 
 
 # --- write handlers --------------------------------------------------------
@@ -287,14 +275,10 @@ async def vault_identity_list(
             if kind == "entities"
             else client.secrets.identity.list_groups
         )
-        try:
-            payload = await to_thread_checked(list_fn)
-        except _hvac_invalid_path():
-            # An identity store with zero entities/groups LISTs as a 404;
-            # that is "empty", not an error.
-            return {"kind": kind, "keys": []}
-
-    return {"kind": kind, "keys": _extract_keys(payload)}
+        # An identity store with zero entities/groups LISTs as a 404 with
+        # no error; that is "empty". Any other 404 raises.
+        keys = await list_or_empty(list_fn)
+    return {"kind": kind, "keys": keys}
 
 
 # --- spec table ------------------------------------------------------------

@@ -81,6 +81,7 @@ import hvac.exceptions
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.send_check import to_thread_checked
 from meho_backplane.auth.vault import VaultClientError
+from meho_backplane.connectors.vault.list_answer import list_keys
 from meho_backplane.connectors.vault.ops_auth_schemas import (
     VAULT_AUTH_APPROLE_LIST_LLM_INSTRUCTIONS,
     VAULT_AUTH_APPROLE_LIST_PARAMETER_SCHEMA,
@@ -280,16 +281,12 @@ def _extract_data(payload: Any) -> dict[str, Any]:
 def _extract_keys(payload: Any) -> list[str]:
     """Unwrap a Vault LIST ``{"data": {"keys": [...]}}`` envelope.
 
-    A LIST against an empty (but mounted) backend can return ``204`` --
-    hvac surfaces that as a falsy payload. Normalise to ``[]`` so the
-    op's contract ('always a list') holds regardless of whether the
-    backend has zero or many entries.
+    Vault answers a LIST that finds nothing with ``404``, never with an
+    empty ``200``, so a ``200`` without a ``data.keys`` list of names is a
+    broken answer and raises
+    :class:`~meho_backplane.connectors.vault.list_answer.VaultListAnswerError`.
     """
-    if not payload:
-        return []
-    data = payload.get("data") or {}
-    keys = data.get("keys") or []
-    return list(keys)
+    return list_keys(payload)
 
 
 async def _reclassify_not_found(

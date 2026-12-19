@@ -36,5 +36,5 @@ func WriteAuditReceipt(w io.Writer, auditID *string) {
 	if auditID == nil || *auditID == "" {
 		return
 	}
-	fmt.Fprintf(w, "audit receipt: %s\n", *auditID)
+	fmt.Fprintf(w, "audit receipt: %s\n", SafeText(*auditID))
 }

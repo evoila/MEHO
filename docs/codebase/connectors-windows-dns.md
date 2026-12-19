@@ -62,7 +62,12 @@ resolvable blast radius is refused `blast_radius_required`. The park-time
 blast-radius preview (`ops_record_remove_preview._windns_record_remove_preview`,
 a read-only `Get-DnsServerResourceRecord` projection) names the
 `(zone, name, type)` record-set and enumerates every value that dies
-(`irreversibility="recreatable"`, `match_count`). `record.get` supports
+(`irreversibility="recreatable"`, `match_count`). The read stops on any
+error: only "name does not exist" (`WIN32 9714`) counts as no record. A missing
+zone, missing rights or a stopped DNS service makes the preview decline, so the
+park is refused instead of showing `match_count: 0`. It also declines when
+the answer has no `rows`, a `total` that does not match the row count, or a
+row without a text `rdata`. `record.get` supports
 A/AAAA/CNAME/MX/TXT/PTR/NS/SRV/SOA as `-RRType` filters; `record.remove`
 the same set minus SOA; `record.add` is A + CNAME only (the bind9
 write-surface mirror). `record.remove` deletes **all** records matching

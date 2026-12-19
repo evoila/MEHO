@@ -1035,6 +1035,103 @@ async def test_post_json_rejects_compression_bomb_by_decoded_size(
     await conn.aclose()
 
 
+@pytest.mark.asyncio
+async def test_send_traced_rejects_oversize_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typed connector's own request has the same byte cap as ``_post_json``."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        route = mock.delete("/api/vm/vm-1").respond(
+            200, content=b"{ not json " + b"x" * 4096, headers={"content-type": "application/json"}
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError):
+            await conn._send_traced(client, "DELETE", "/api/vm/vm-1", headers={})
+
+    assert route.called
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_traced_rejects_compression_bomb_by_decoded_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A small deflate body that expands past the cap is refused while it is read."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    compressed = zlib.compress(b"y" * 65536)
+    assert len(compressed) < 1024
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            200,
+            content=compressed,
+            headers={"content-type": "application/json", "content-encoding": "deflate"},
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError) as exc_info:
+            await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert "cap on decoded bytes" in str(exc_info.value)
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("encoding_headers", "body"),
+    [
+        ([("content-encoding", "gzip, gzip")], gzip.compress(gzip.compress(b'{"ok": true}'))),
+        (
+            [("content-encoding", "gzip"), ("content-encoding", "deflate")],
+            zlib.compress(gzip.compress(b'{"ok": true}')),
+        ),
+    ],
+)
+async def test_send_traced_rejects_stacked_content_codings(
+    encoding_headers: list[tuple[str, str]], body: bytes
+) -> None:
+    """An answer that names two codings, in one header or in two, is refused unread."""
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            200, content=body, headers=[("content-type", "application/json"), *encoding_headers]
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError) as exc_info:
+            await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert "at most one" in str(exc_info.value)
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_traced_returns_an_error_answer_as_it_is() -> None:
+    """Under the cap, the answer comes back unchanged and unchecked: the caller reads the status."""
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            503,
+            content=gzip.compress(b'{"error": "busy"}'),
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+        )
+        client = await conn._http_client(target)
+        resp = await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert resp.status_code == 503
+    assert resp.json() == {"error": "busy"}
+    await conn.aclose()
+
+
 class _CountingChunkStream(httpx.AsyncByteStream):
     """Send a body in fixed chunks, with no Content-Length, and count the reads."""
 

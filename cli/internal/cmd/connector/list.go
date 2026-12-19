@@ -309,6 +309,7 @@ func kindCell(kind string, dispatchable bool) string {
 	if kind == "" {
 		kind = "(unknown)"
 	}
+	kind = output.SafeText(kind)
 	if !dispatchable {
 		return kind + "*"
 	}

@@ -354,7 +354,8 @@ def _linux_packages(monkeypatch: pytest.MonkeyPatch, _params: dict[str, Any]) ->
 
 def _windns(monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]) -> Connector:
     """The PowerShell read of the record set answers with one value."""
-    answer = f'{{"rows": [{{"type": "{params["type"]}", "rdata": "192.0.2.40"}}], "total": 1}}'
+    row = f'{{"type": "{params["type"]}", "rdata": "192.0.2.40"}}'
+    answer = f'{{"ok": true, "rows": [{row}], "total": 1}}'
     _fake_run_command(monkeypatch, WindowsDnsConnector, lambda _cmd: answer)
     return WindowsDnsConnector()
 

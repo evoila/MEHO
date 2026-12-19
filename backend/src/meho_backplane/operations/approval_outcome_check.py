@@ -273,7 +273,7 @@ async def list_outcome_unknown(
     if order == "oldest":
         stmt = stmt.order_by(ApprovalRequest.created_at.asc(), ApprovalRequest.id.asc())
     else:
-        stmt = stmt.order_by(ApprovalRequest.created_at.desc())
+        stmt = stmt.order_by(ApprovalRequest.created_at.desc(), ApprovalRequest.id.desc())
     stmt = stmt.offset(offset)
     if limit is not None:
         stmt = stmt.limit(limit)
