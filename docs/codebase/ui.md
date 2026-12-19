@@ -406,7 +406,7 @@ Per-flow state custody:
 
 | What | Where | Lifetime |
 | --- | --- | --- |
-| `code_verifier` | Server-side `PKCEVerifierStore` keyed on `state` | One authorization round-trip (≤10 min) |
+| `code_verifier` | Server-side `PKCEVerifierStore` keyed on `state` (`ui_pending_flows` table, Fernet-encrypted, row key is the SHA-256 of `state`) | One authorization round-trip (≤10 min) |
 | `state` (CSRF) | On the IdP's authorization URL + echoed in callback | Same one round-trip |
 | `browser_binding` (login-CSRF) | Server-side `PKCEVerifierStore` **and** a per-`state` browser cookie (`meho_ob_<hash>`, `HttpOnly` + `Secure` + `SameSite=Lax` + `Path=/ui/auth`) | Same one round-trip; cookie `Max-Age` = flow TTL; cleared on callback success |
 | `__Host-meho_session` cookie | Browser, `HttpOnly` + `Secure` + `SameSite=Strict` | Session lifetime (seeded at login from access-token expiry minus 60s margin; extended by the sliding window and by every successful token refresh, both capped at `created_at + ui_session_absolute_lifetime_seconds`) |
@@ -416,6 +416,19 @@ The `code_verifier` deliberately does NOT live in a cookie -- a
 verifier alongside the code on the redirect URI would defeat the
 property PKCE protects (an attacker capturing one captures both).
 Server-side custody is the whole point.
+
+The pending flows (login, approval sign-in and passkey touch) live in the
+`ui_pending_flows` table (migration `0213`), not in process memory, so
+every backplane replica sees them: Keycloak may send the browser back to
+any replica, and no sticky Ingress cookie is needed. The flow is
+Fernet-encrypted with `UI_SESSION_ENCRYPTION_KEY`; the row key is the
+SHA-256 of `state`. `pop` deletes and reads the row in one
+`DELETE ... RETURNING`, so of two callbacks with the same `state` only one
+gets the flow. A flow ends 10 minutes after it started (also after a
+`put_back`); each new flow deletes the ended ones, and at most 10,000 flows
+are kept (the oldest go first). A row that does not decrypt or has a wrong
+shape counts as no flow (the callback answers `400`); a database error is
+raised.
 
 Login-CSRF browser binding (F10, #272): `state` + PKCE + the
 server-side verifier map do not, by themselves, tie the flow to the
