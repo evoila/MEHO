@@ -20,8 +20,10 @@ follow that request. This module adds one:
 * The checks run in this order. Each refusal writes one audit row (path
   ``approval.status``, with an ``outcome``) and no ``approval.result`` row:
 
-  1. the request is the caller's own, in its tenant. Another person, another
-     tenant and an unknown id all get the same answer,
+  1. the request is the caller's own, in its tenant, and was asked under
+     the same MCP tool profile with a connector list as this session
+     (:func:`request_visible_to_profile`). Another person, another tenant,
+     another profile and an unknown id all get the same answer,
      ``approval_request_not_found``. The audit row of that refusal is the
      caller's own and is not linked to any request;
   2. under an agent's connector list, the request's connector and target are
@@ -79,8 +81,10 @@ from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, AuditEventClass
 from meho_backplane.mcp.audit import write_mcp_audit_row
+from meho_backplane.mcp.profiles import TOOL_PROFILES
 from meho_backplane.mcp.registry import ToolDefinition
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp_profile_config import is_profile_name
 from meho_backplane.operations._errors import result_awaiting_approval
 from meho_backplane.operations._target_connector_limit import stored_request_outside_limit
 from meho_backplane.operations.approval_queue import (
@@ -94,6 +98,7 @@ from meho_backplane.operations.approval_queue import (
     approval_result_state,
     get_request,
     read_approval_result,
+    requester_of,
     rights_change_note,
 )
 from meho_backplane.operations.approved_reveal import (
@@ -105,12 +110,14 @@ from meho_backplane.operations.delivery_budget import bound_complete_response
 from meho_backplane.operations.deny_reasons import CONNECTOR_NOT_ALLOWED
 from meho_backplane.operations.requester_run_text import mcp_step
 from meho_backplane.operations.reveal_console_only import reveal_refusal
+from meho_backplane.operations.secondary_target_policy import MCP_PROFILE_KEY
 from meho_backplane.settings import get_settings
 from meho_backplane.untrusted_text import with_data_notice
 
 __all__ = [
     "APPROVAL_REQUEST_ID",
     "read_own_request_over_mcp",
+    "request_visible_to_profile",
     "status_for_settings",
 ]
 
@@ -234,14 +241,57 @@ def _parse_request_id(raw: Any) -> uuid.UUID:
         ) from exc
 
 
+def request_visible_to_profile(operator: Operator, request: ApprovalRequest) -> bool:
+    """Whether a session of *operator*'s MCP tool profile may read *request*.
+
+    The same rule as an async run and a stored result (#6099): a request
+    asked under a profile with a connector list is known only to a session
+    of that profile. A request asked under another profile, under no
+    profile, or with no recorded profile (made before the profile was
+    recorded) is unknown to such a session. A session without such a
+    profile reads every request that is not kept for one.
+
+    With ``MCP_PROFILE_CONNECTOR_LISTS`` on, the check fails closed:
+
+    * a request keeps the profile it was asked under, also when the install
+      no longer has that profile, so removing a profile never opens its
+      requests to other sessions;
+    * a recorded value that cannot be a profile name (a number, an empty
+      text) is readable by no session;
+    * a session of a profile the install does not know reads nothing.
+    """
+    settings = get_settings()
+    if not settings.mcp_profile_connector_lists:
+        return True
+    caller = operator.mcp_tool_profile
+    known = caller is None or caller in TOOL_PROFILES or caller in settings.mcp_connector_profiles
+    if not known:
+        return False
+    record = requester_of(request).subject
+    recorded = record.get(MCP_PROFILE_KEY) if record is not None else None
+    if recorded is not None and not is_profile_name(recorded):
+        return False
+    return _scope(recorded) == _scope(caller)
+
+
+def _scope(profile: str | None) -> str | None:
+    """The profile a request is kept for: ``None`` for no profile and a built-in one."""
+    return None if profile is None or profile in TOOL_PROFILES else profile
+
+
 async def _owned_request(operator: Operator, request_id: uuid.UUID) -> ApprovalRequest | None:
-    """The request when the caller owns it in its tenant, else ``None``. Writes no audit row."""
+    """The request when the caller owns it in its tenant and profile, else ``None``.
+
+    Writes no audit row.
+    """
     try:
         async with get_sessionmaker()() as session:
             row = await get_request(session, tenant_id=operator.tenant_id, request_id=request_id)
     except ApprovalNotFoundError:
         return None
-    return row if row.principal_sub == operator.sub else None
+    if row.principal_sub != operator.sub or not request_visible_to_profile(operator, row):
+        return None
+    return row
 
 
 async def _audit_refusal(

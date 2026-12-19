@@ -199,7 +199,7 @@ the gap cannot close or widen silently.
 - Task #2718, Initiative #2716 (parent goal #221).
 - Precedent: `docs/codebase/broadcast.md` § "Read path (dispatch-time
   target-activity advisory)" (#2550).
-- Memo + CAS: `backend/src/meho_backplane/db/models.py`
+- Memo + CAS: `backend/src/meho_backplane/db/models/checks.py`
   (`CheckDashboard`), `backend/src/meho_backplane/checks/investigate.py`
   (`_claim_rollup_transition`).
 - Tests: `backend/tests/test_checks_advisory.py`;

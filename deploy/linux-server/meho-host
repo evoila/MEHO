@@ -201,7 +201,7 @@ readonly MEHO_DEPLOYMENT=meho
 # The ConfigMap of the chart that the meho pod reads as environment
 # variables (envFrom), and its key with the target networks
 # (config.targetSsrfAllowlist in the chart's values; #6828).
-readonly MEHO_CONFIGMAP=meho-config
+readonly MEHO_CONFIGMAP=meho-settings
 readonly TARGET_ALLOWLIST_KEY=MEHO_TARGET_SSRF_ALLOWLIST
 # One kubectl call prints both keys, decoded, with the marker line between
 # them: each call may wait 10 seconds, and meho doctor gives the whole check
@@ -1178,7 +1178,8 @@ secret_values() {
 }
 
 # scrub_bundle <folder> <secrets file> <sed script>: no password leaves the
-# machine. Every file loses the value of any variable whose name holds
+# machine. Every file loses each private key in PEM form, also one over
+# many lines, and the value of any variable whose name holds
 # PASSWORD, TOKEN, SECRET or KEY, written as NAME=value, NAME: value (with
 # or without the space) or as the JSON pair "name": "value" (MEHO's own
 # logs are JSON lines), and every value of secret_values, wherever it
@@ -1190,7 +1191,7 @@ secret_values() {
 # for root only, never on sed's command line: every user on the machine
 # can read the arguments of a running process.
 scrub_bundle() {
-    local work=$1 secrets_file=$2 script=$3 names key name auth password value
+    local work=$1 secrets_file=$2 script=$3 names key name auth password begin end value
     names="$(any_case password)|$(any_case token)|$(any_case secret)"
     # "key" counts when it ends the name or when a digit, "_", "." or "-"
     # follows it (api_key, apiKey, unseal-key, KEY_ID), so that keycloak is
@@ -1201,7 +1202,40 @@ scrub_bundle() {
     # and in JSON inside a JSON string, where each quote mark is \".
     auth="$(any_case authorization)[\\\"]*[[:space:]]*:[[:space:]]*[\\\"]*($(any_case bearer)|$(any_case basic))[[:space:]]+"
     password=$(any_case password)
+    begin='-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----'
+    end='-----END ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----'
     {
+        # A private key in PEM form goes as a whole: RSA, EC, OpenSSH,
+        # PGP, PKCS#8 and its encrypted form. These rules come first, so the
+        # rule of a Secret's value, which holds only the first line of the
+        # key, cannot take away the BEGIN line they look for. A key on one
+        # line, as JSON writes it with \n, goes at once.
+        printf '%s\n' "s/${begin}.*${end}/[removed private key]/g"
+        # A key on many lines: the BEGIN line keeps what comes before the
+        # key, such as the time of a log line, and says the key was
+        # removed; every line after it goes, up to and with the END marker.
+        # Text after the END marker stays on a line of its own, and when a
+        # next key starts there (two key files joined by cat), that key
+        # goes too. Without an END line, the rest of the file goes. sed
+        # collects the lines with N: each body line is dropped as it comes.
+        printf '%s\n' \
+            "/${begin}/{" \
+            "s/${begin}.*\$/[removed private key]/" \
+            ":pem" \
+            "\$bpem_done" \
+            "N" \
+            "/\\n[^\\n]*${end}/!{" \
+            "s/\\n[^\\n]*\$//" \
+            "bpem" \
+            "}" \
+            "s/\\n[^\\n]*${end}/\\n/" \
+            "/\\n[^\\n]*${begin}/{" \
+            "s/${begin}[^\\n]*\$/[removed private key]/" \
+            "bpem" \
+            "}" \
+            "s/\\n\$//" \
+            ":pem_done" \
+            "}"
         # A value runs to the first quote mark that no backslash escapes:
         # "fake\"value" goes as a whole.
         printf '%s\n' "s/(\"${name}\"[[:space:]]*:[[:space:]]*)\"([^\"\\\\]|\\\\.)*\"/\\1\"[removed]\"/g"

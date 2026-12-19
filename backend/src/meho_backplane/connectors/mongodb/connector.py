@@ -51,6 +51,7 @@ from pymongo import AsyncMongoClient
 from pymongo.errors import ConnectionFailure, OperationFailure, PyMongoError
 
 from meho_backplane.auth.operator import Operator
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import (
     failure_reason,
     unreachable_fingerprint,
@@ -412,36 +413,8 @@ class MongoDbConnector(Connector):
         )
 
     async def execute(self, target: Target, op_id: str, params: dict[str, Any]) -> OperationResult:
-        """Legacy shim -- delegates to the G0.6 dispatcher.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        Mirrors :meth:`PostgresConnector.execute`. Post-G0.6 callers
-        (``/api/v1/operations/call``, MCP ``call_operation``, the CLI verbs)
-        construct a real :class:`Operator` and call
-        :func:`meho_backplane.operations.dispatch` directly. The connector's
-        natural key encodes as ``"mongodb-wire-7"`` per ``parse_connector_id``.
-        The synthetic operator carries ``raw_jwt=""``, so a credentialled target
-        reached through this shim fails closed in the credential loader -- the
-        operator-context path is the real dispatch surface.
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
         """
-        from uuid import UUID
-
-        from meho_backplane.auth.operator import TenantRole
-        from meho_backplane.operations import dispatch
-
-        operator = Operator(
-            sub="system:mongodb-wire-connector-shim",
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=UUID(int=0),
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
-        connector_id = f"{self.impl_id}-{self.version}"
-        return await dispatch(
-            operator=operator,
-            connector_id=connector_id,
-            op_id=op_id,
-            target=target,
-            params=params,
-        )
+        return await dispatch_as_shim(self, target, op_id, params)

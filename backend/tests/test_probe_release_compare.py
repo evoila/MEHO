@@ -17,6 +17,9 @@ a fixed message in place of the error's text, and keeps the record
 (:func:`_let_out`). When the kind lets an error of that read at the store
 out of the probe, the status and the error class are the release's, and
 only the message differs: the fixed message in place of the store's text.
+And where the release answered "reachable" to an answer that is not the
+product's own, this tree answers the kind's own "not reachable"
+(:data:`_FAILS_CLOSED_SINCE_RELEASE`).
 
 The faults go in at the transport, through each kind's real read:
 
@@ -751,6 +754,11 @@ async def test_with_the_switch_off_the_probe_answers_as_release_0_49_0(
     if case.startswith("secret-read"):
         _assert_secret_read_case(product, key, observed, release)
         return
+    if key in _FAILS_CLOSED_SINCE_RELEASE:
+        # Differs on purpose: the release answered "reachable"; this tree
+        # answers the kind's own "not reachable" answer.
+        assert release["rest"]["body"]["reachable"] is True, key
+        release = _not_reachable(product, case)
     assert observed["rest"]["status"] == release["rest"]["status"], key
     assert _without_allowed(observed["rest"]["body"]) == _without_allowed(
         release["rest"]["body"]
@@ -847,6 +855,29 @@ def _let_out(product: str, case: str) -> dict[str, Any]:
         (f"-{product}-secret-read", f"-{product}-{case}"),
     ):
         text = text.replace(old, new)
+    expected: dict[str, Any] = _normal(json.loads(text))
+    return expected
+
+
+#: The cases where the release answered "reachable" to an answer that is not
+#: the product's own, and this tree fails closed. The reason for each case:
+_FAILS_CLOSED_SINCE_RELEASE: dict[str, str] = {
+    "prometheus/no-address": (
+        "the stand-in answers 200 with an empty body, which is not a Prometheus "
+        "success envelope; the release counted it as a working Prometheus"
+    ),
+}
+
+
+def _not_reachable(product: str, case: str) -> dict[str, Any]:
+    """The release's "not reachable" answers for *product*, with the target names of *case*.
+
+    The release's ``401`` case of the kind: the probe reached the system
+    and the kind answered "not reachable", with the error in ``extras.error``.
+    """
+    base = _RELEASE[f"{product}/401"]
+    assert base["rest"]["body"]["reachable"] is False, product
+    text = json.dumps(base).replace(f"-{product}-401", f"-{product}-{case}")
     expected: dict[str, Any] = _normal(json.loads(text))
     return expected
 
@@ -970,6 +1001,24 @@ def test_a_stored_extras_value_that_is_not_the_answer_fails() -> None:
     failed = _MADE_UP_FAILED_ANSWER
     masked = {**failed["body"], "extras": {"error": "another text"}}
     _assert_stored_extras("made-up/401", masked, failed)
+
+
+def test_a_case_that_fails_closed_since_the_release_answers_not_reachable() -> None:
+    """Each entry is a run case the release answered "reachable", and only that."""
+    if _RECORD:
+        return  # Nothing to check while the release's answers are recorded.
+    for key in _FAILS_CLOSED_SINCE_RELEASE:
+        product, case = key.split("/", 1)
+        assert (product, case) not in _NOT_RUN, key
+        assert _RELEASE[key]["rest"]["body"]["reachable"] is True, key
+        expected = _not_reachable(product, case)
+        assert expected["rest"]["body"]["reachable"] is False, key
+        assert expected["operation"]["result"]["reachable"] is False, key
+        assert expected["operation"]["result"]["name"] == f"op-{product}-{case}", key
+        assert f"-{product}-401" not in json.dumps(expected), key
+        # A "reachable" answer, as the release gave, does not pass the compare.
+        release_body = _without_allowed(_normal(_RELEASE[key])["rest"]["body"])
+        assert release_body != _without_allowed(expected["rest"]["body"]), key
 
 
 async def test_with_the_switch_on_a_kubernetes_403_answers_with_its_reason(

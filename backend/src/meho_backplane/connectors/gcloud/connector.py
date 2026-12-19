@@ -99,6 +99,7 @@ import structlog
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors._shared.cache_key import target_cache_key
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.log_host import host_for_log
 from meho_backplane.connectors._shared.system_operator import synthesise_system_operator
@@ -750,34 +751,11 @@ class GcloudConnector(
         op_id: str,
         params: dict[str, Any],
     ) -> OperationResult:
-        """Legacy shim — delegates to the G0.6 dispatcher.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        Operations ship in G3.7-T5 (#848) via ``register_typed_operation()``.
-        Post-G0.6 callers (``/api/v1/operations/call``, MCP ``call_operation``)
-        use the dispatcher directly; they don't reach this method.
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
         """
-        from uuid import UUID
-
-        from meho_backplane.auth.operator import Operator, TenantRole
-        from meho_backplane.operations import dispatch
-
-        operator = Operator(
-            sub="system:gcloud-rest-connector-shim",
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=UUID(int=0),
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
-        connector_id = f"{self.impl_id}-{self.version}"
-        return await dispatch(
-            operator=operator,
-            connector_id=connector_id,
-            op_id=op_id,
-            target=target,
-            params=params,
-        )
+        return await dispatch_as_shim(self, target, op_id, params)
 
     # ------------------------------------------------------------------
     # GCP-specific HTTP helper — POST with absolute URL

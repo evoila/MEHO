@@ -37,6 +37,7 @@ spec:
         # admits them. Not `meho.selectorLabels`.
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: core-bootstrap
+        {{- include "meho.imagePodLabels" . | nindent 8 }}
     spec:
       restartPolicy: Never
       serviceAccountName: {{ include "meho.core.hookName" . }}

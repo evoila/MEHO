@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Final
@@ -359,12 +359,20 @@ async def test_k8s_logs_hides_a_password_on_a_command_line() -> None:
     pod_list.items = [pod]
     core_v1 = MagicMock()
     core_v1.list_namespaced_pod = AsyncMock(return_value=pod_list)
-    core_v1.read_namespaced_pod_log = AsyncMock(return_value=_LINE_FOR["k8s.logs"] + "\n")
+    # The log is streamed through the API client's ``call_api``.
+    log_answer = MagicMock(status=200, release=MagicMock())
+    log_body = (_LINE_FOR["k8s.logs"] + "\n").encode()
+
+    async def _chunks() -> AsyncIterator[bytes]:
+        yield log_body
+
+    log_answer.content.iter_chunked = lambda _size: _chunks()
+    api_client = MagicMock(close=AsyncMock(), call_api=AsyncMock(return_value=log_answer))
     with (
         patch(
             "kubernetes_asyncio.config.new_client_from_config_dict",
             new_callable=AsyncMock,
-            return_value=MagicMock(close=AsyncMock()),
+            return_value=api_client,
         ),
         patch(
             "meho_backplane.connectors.kubernetes.ops_logs.client.CoreV1Api",

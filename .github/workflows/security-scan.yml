@@ -203,29 +203,48 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Scan backend/uv.lock (trivy, fails on fixable CRITICAL/HIGH)
-        # Same action commit, severity filter, ignore-unfixed rule and
-        # exception file as the image scan in image.yml, so both scans use
-        # the same trivy version and the same rules.
+      - name: Scan backend/uv.lock (trivy)
+        # Same action commit, ignore-unfixed rule and exception file as the
+        # image scan in image.yml, so both scans use the same trivy version
+        # and the same rules.
         #   - `scan-type: fs` + `scan-ref: backend/uv.lock` read only the lock
         #     file, so only the Python packages are checked. trivy skips the
         #     dev, docs and build groups, like the image build
         #     (`uv sync --locked --no-dev`).
         #   - `scanners: vuln` looks only for known security bugs (no secret
         #     or misconfiguration scan).
-        #   - `format: table` prints the findings, with the package and the
-        #     fixed version, in the job log. Nothing is uploaded to the
-        #     Security tab, which keeps only the image and Semgrep results.
-        # A finding means: fix the package in backend/uv.lock, or add a dated
-        # exception to .trivyignore, on this pull request. The same finding
-        # fails the image scan on main after merge if it is not fixed.
+        #   - `format: json` and `exit-code: 0`: the next step decides. It
+        #     drops the findings that .vex.json marks as not affecting MEHO.
+        # Nothing is uploaded to the Security tab, which keeps only the image
+        # and Semgrep results.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           scan-type: fs
           scan-ref: backend/uv.lock
           scanners: vuln
-          format: table
+          format: json
+          output: trivy-python.json
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore
-          exit-code: '1'
+          exit-code: '0'
+
+      - name: Drop the findings .vex.json marks as not affecting MEHO (fails on fixable CRITICAL/HIGH)
+        # scripts/ci/vex_filter.py drops a finding only for a not_affected
+        # statement with a reason and the exact package version. A kept
+        # fixable CRITICAL or HIGH finding fails the job. The fix: update
+        # the package in backend/uv.lock (the next step prints how), add a
+        # VEX statement, or add a dated exception to .trivyignore, on this
+        # pull request. The same finding fails the image scan on main after
+        # merge if it is not fixed.
+        run: >
+          python3 scripts/ci/vex_filter.py --report trivy-python.json
+          --vex .vex.json --out trivy-python-kept.json --fail-on CRITICAL,HIGH
+
+      - name: Plan the patch pull request (dry run)
+        # Prints the branch, the title and the uv lock commands of the
+        # patch pull request for the kept findings. It changes and pushes
+        # nothing. It also runs when the step before failed, so the log
+        # shows the fix next to the finding.
+        if: ${{ !cancelled() && hashFiles('trivy-python-kept.json') != '' }}
+        run: python3 scripts/ci/cve_patch_plan.py --report trivy-python-kept.json --base backend

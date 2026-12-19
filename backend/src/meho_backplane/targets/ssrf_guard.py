@@ -123,6 +123,7 @@ __all__ = [
     "TargetDestinationBlockedError",
     "assert_public_destination",
     "assert_public_destination_async",
+    "assert_public_destination_without_dns",
     "is_allowlisted",
     "screen_and_resolve",
 ]
@@ -555,7 +556,7 @@ def _reject_protected(
 
 
 def _screen(
-    host: str, port: int | None = None, *, use_embedded_port: bool = True
+    host: str, port: int | None = None, *, use_embedded_port: bool = True, resolve: bool = True
 ) -> list[str] | None:
     """Screen *host* and return the validated addresses it may dial.
 
@@ -589,6 +590,9 @@ def _screen(
     allowlist entry written with a port (``host:8443``) admits the
     destination only on that port, so it never matches while the port is
     unknown.
+
+    With ``resolve=False`` a host name is not looked up: it passes as if
+    it did not resolve, and only an IP address is screened.
     """
     candidate = host.strip()
     if not candidate:
@@ -606,7 +610,7 @@ def _screen(
         try:
             addrs = [ipaddress.ip_address(dialed)]
         except ValueError:
-            addrs = _resolve_addrs(dialed)
+            addrs = _resolve_addrs(dialed) if resolve else []
             name = dialed.rstrip(".").lower()
             if name in allow.hostnames or (
                 port is not None and (name, port) in allow.pinned_hostnames
@@ -661,6 +665,18 @@ def screen_and_resolve(
     :func:`assert_public_destination`.
     """
     return _screen(host, port, use_embedded_port=use_embedded_port)
+
+
+def assert_public_destination_without_dns(host: str, port: int | None = None) -> None:
+    """Like :func:`assert_public_destination`, but with no DNS lookup.
+
+    An IP address (also one with a port or a path after it) is screened
+    against the same block list and allowlist. A host name passes here;
+    :func:`assert_public_destination` screens what it resolves to later.
+    For a check that must not wait on the network, such as the check of a
+    call before it waits for approval.
+    """
+    _screen(host, port, resolve=False)
 
 
 async def assert_public_destination_async(host: str, port: int | None = None) -> None:

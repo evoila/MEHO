@@ -734,6 +734,12 @@ UNMARKED_CASES: Final[Mapping[str, BuilderCase]] = {
         {"manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\n"},
     ),
     "k8s.cronjob.run": BuilderCase(_k8s_cronjob, _target("kubernetes"), {}),
+    # The schema example path and patch are not ones the op accepts.
+    "rke2.node.config.update": BuilderCase(
+        _no_connector,
+        _target("rke2"),
+        {"path": "/etc/rancher/rke2/config.yaml", "patch": {"debug": True}, "semantics": "merge"},
+    ),
     "secret.move": BuilderCase(
         _no_connector,
         _target("example"),

@@ -208,13 +208,22 @@ this rule, MEHO on form 2 reaches none of the systems it manages and not
 the AI service. The rule lets the pod reach **every address outside the
 built-in Kubernetes, on every port**: an `ipBlock` of `0.0.0.0/0` with
 `except` for the pod range (`--cluster-cidr`), the service range
-(`--service-cidr`) and each IPv4 address of this machine as a `/32`
-(`machine_addresses`). So the pod reaches no other pod through this rule,
-and none of RKE2's own ports on this machine (the Kubernetes API, the
-kubelet, etcd). An address inside the two ranges, such as the one of
-RKE2's `flannel.1` interface, is closed by its range already and is left
-out. Kubernetes says an `ipBlock` should name addresses outside the
+(`--service-cidr`), the link-local range `169.254.0.0/16` and each IPv4
+address of this machine as a `/32` (`machine_addresses`). So the pod
+reaches no other pod through this rule, and none of RKE2's own ports on
+this machine (the Kubernetes API, the kubelet, etcd). The link-local range
+holds a cloud's metadata service (`169.254.169.254`), which hands out the
+login data of the machine. An address inside the two ranges, such as the
+one of RKE2's `flannel.1` interface, is closed by its range already and is
+left out. Kubernetes says an `ipBlock` should name addresses outside the
 cluster; the `except` list keeps the cluster out.
+
+The addresses are the ones of the moment install.sh runs. When DHCP gives
+the machine a new address later, that address is open to MEHO until
+install.sh runs again (an update, or the same version once more, writes
+the rule with the addresses of then). So install.sh warns when an address
+comes from DHCP (`dhcp_addresses`: `ip` marks it `dynamic`) and asks for a
+fixed address or a DHCP reservation.
 
 The pod reaches its own console address through a second rule, which the
 chart adds from `values-single-node.yaml`
@@ -237,7 +246,7 @@ The last block of the file, `config`, is for the target guard
 [The target networks](#the-target-networks)). It holds the target
 networks, when the install has a list: `config.targetSsrfAllowlist`,
 which the chart writes to `MEHO_TARGET_SSRF_ALLOWLIST` in the ConfigMap
-`meho-config`. Without a list there is no such line, and the chart's
+`meho-settings`. Without a list there is no such line, and the chart's
 default `""` keeps the target guard fully on. It always holds the pod
 range and the service range of the install:
 `config.targetSsrfProtectedRanges`, which the chart writes to
@@ -758,15 +767,15 @@ Where the list goes:
   `lib/targets.sh`), only with a list. The same block always holds
   `config.targetSsrfProtectedRanges`, the pod range and the service range
   of the install (#6869). The chart writes both to the ConfigMap
-  `meho-config`, which the `meho` pod reads with `envFrom`.
+  `meho-settings`, which the `meho` pod reads with `envFrom`.
 - The result line `Target networks:` of the install and of the update
   (#6859).
 
 `meho-host target-networks` writes the same two files, then patches the
-key in `meho-config` and restarts the `meho` Deployment, because a pod
+key in `meho-settings` and restarts the `meho` Deployment, because a pod
 reads its environment from a ConfigMap only when it starts
 ([linux-server-meho-host.md](linux-server-meho-host.md#target-networks)).
-Helm owns `meho-config`, and its next upgrade (an update) renders the same
+Helm owns `meho-settings`, and its next upgrade (an update) renders the same
 list from `install.json`, so the patched value stays. Helm 3 compares the
 old manifest, the live object and the new manifest when it upgrades; the
 new manifest holds the list.
@@ -1350,7 +1359,7 @@ with a list, with an empty list and without the key (#6859); and
 `helm template` with the
 two values files, which puts the list into `MEHO_TARGET_SSRF_ALLOWLIST`
 and the two ranges into `MEHO_TARGET_SSRF_PROTECTED_RANGES` of
-`meho-config`.
+`meho-settings`.
 
 `tests/test_os_packages.py` covers `--os-packages` with a stub `apt-get`:
 the sources list, the apt settings, the order (after the backup, before

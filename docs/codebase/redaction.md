@@ -498,6 +498,14 @@ an error body, where a quote sits between the name and the `:`.
   name rule does this: this one, its text step (below), the default view of
   an answer (`scrub_secret_named_values`) and the params echo of a waiting
   approval.
+- A validation error of a FastAPI or pydantic API repeats the refused
+  value: `{"loc": ["body", "password"], "msg": "...", "input": "..."}`.
+  When the `loc` list holds a secret name, the `input` is replaced. This
+  walk and its text step do this (JSON, Python text and escaped JSON, with
+  `loc` before or after `input`); a number stays, as for any secret field.
+  The text step reads a `loc` list only when it closes within 4096
+  characters and parses; any other `loc` is no secret path, and the scrub
+  goes on.
 - `scrub_secret_fields_in_text(text)` replaces the value of each quoted
   name-value pair whose name is a secret name. The name and the value may
   each use `"` or `'` (JSON `"name": "value"`, Python `'name': 'value'`,

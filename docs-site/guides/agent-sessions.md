@@ -121,7 +121,7 @@ The config map of the release now holds the three `SESSION_STORE_*`
 variables:
 
 ```bash
-kubectl get configmap <release>-config -o yaml | grep SESSION_STORE_
+kubectl get configmap <release>-settings -o yaml | grep SESSION_STORE_
 ```
 
 The first upload shows whether the store works:

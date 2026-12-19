@@ -48,6 +48,7 @@ from meho_backplane.agent.invocation import (
     AgentInvoker,
     AgentNotFoundError,
     AgentNotOwnedError,
+    AgentRevokedError,
     AgentRunNotFoundError,
     _finalize_child_run,
     _record_child_run,
@@ -86,7 +87,9 @@ from meho_backplane.db.models import AgentRun as AgentRunRow
 from meho_backplane.operations import agent_run as run_lifecycle
 from meho_backplane.operations import register_typed_operation, reset_dispatcher_caches
 from meho_backplane.operations._audit import work_ref_var
+from meho_backplane.operations._validate import _revoked_agent_denial
 from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
+from meho_backplane.session_store.models import AgentSessionRecord
 from meho_backplane.settings import get_settings
 
 pytestmark = pytest.mark.asyncio
@@ -1882,3 +1885,366 @@ async def test_streamed_direct_run_tool_calls_use_at_most_the_agent_role(
         pass
 
     _assert_agent_limits(seen)
+
+
+# ---------------------------------------------------------------------------
+# Revoked agent login, service logins, child limits and stopped streams
+# ---------------------------------------------------------------------------
+
+
+async def _revoke_principal(name: str, *, tenant_id: UUID = _TENANT_A) -> None:
+    """Pull the kill switch of the agent principal behind definition *name*."""
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as session:
+        row = (
+            await session.execute(
+                select(AgentPrincipal).where(
+                    AgentPrincipal.tenant_id == tenant_id,
+                    AgentPrincipal.keycloak_client_id == f"agent:{name}",
+                )
+            )
+        ).scalar_one()
+        row.revoked = True
+        await session.commit()
+
+
+async def _all_run_rows() -> list[AgentRunRow]:
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as session:
+        return list((await session.execute(select(AgentRunRow))).scalars().all())
+
+
+def _service_login(client_id: str | None) -> Operator:
+    """A service-account login (client credentials, not a registered agent)."""
+    return _make_operator(sub="svc-account", principal_kind=PrincipalKind.SERVICE).model_copy(
+        update={"client_id": client_id}
+    )
+
+
+async def test_revoked_agent_login_stops_direct_runs_and_streams() -> None:
+    """A person cannot start a run of an agent whose login is revoked.
+
+    Both direct paths refuse before a run row exists. The refusal is a
+    disabled-agent error, so every boundary answers 409 ``agent_disabled``.
+    """
+    await _seed_definition()
+    await _revoke_principal("reader")
+    invoker = _invoker_with(_final_text("x"))
+    person = _make_operator(sub="alice")
+
+    with pytest.raises(AgentRevokedError, match="agent login is revoked") as caught:
+        await invoker.run(person, "reader", "go")
+    assert isinstance(caught.value, AgentDisabledError)
+    with pytest.raises(AgentRevokedError):
+        await invoker.ensure_runnable(person, "reader")
+    with pytest.raises(AgentRevokedError):
+        async for _item in invoker.stream_events(person, "reader", "go"):
+            pass
+    assert await _all_run_rows() == []
+
+
+async def test_revoked_agent_login_in_one_tenant_leaves_the_other_tenant_running() -> None:
+    """The kill switch is per tenant. A person of tenant B gets not-found for
+    tenant A's revoked agent (nothing leaks), and tenant B's own agent runs."""
+    await _seed_definition(name="reader", tenant_id=_TENANT_A)
+    await _seed_definition(name="helper", tenant_id=_TENANT_B)
+    await _revoke_principal("reader", tenant_id=_TENANT_A)
+    invoker = _invoker_with(_final_text("b answer"))
+    person_b = _make_operator(tenant_id=_TENANT_B, sub="op-b")
+
+    with pytest.raises(AgentRevokedError):
+        await invoker.run(_make_operator(tenant_id=_TENANT_A), "reader", "go")
+    with pytest.raises(AgentNotFoundError):
+        await invoker.run(person_b, "reader", "go")
+    outcome = await invoker.run(person_b, "helper", "go")
+    assert outcome.status is AgentRunStatus.SUCCEEDED
+
+
+@pytest.mark.parametrize("client_id", ["agent:other", "", None])
+async def test_service_login_cannot_run_a_definition_it_does_not_own(
+    client_id: str | None,
+) -> None:
+    """A service-account login gets the same owner check as an agent login.
+
+    Another client id, an empty one and a missing one are all refused before
+    a run row exists.
+    """
+    await _seed_definition()
+    invoker = _invoker_with(_final_text("x"))
+
+    with pytest.raises(AgentNotOwnedError):
+        await invoker.run(_service_login(client_id), "reader", "go")
+    with pytest.raises(AgentNotOwnedError):
+        await invoker.ensure_runnable(_service_login(client_id), "reader")
+    assert await _all_run_rows() == []
+
+
+async def test_service_login_runs_the_definition_of_its_own_client() -> None:
+    """An agent client whose token has no ``principal_kind`` claim is a service
+    login; it still runs the definition that names its own client id."""
+    await _seed_definition()
+    invoker = _invoker_with(_final_text("own"))
+
+    outcome = await invoker.run(_service_login("agent:reader"), "reader", "go")
+    assert outcome.status is AgentRunStatus.SUCCEEDED
+
+
+async def test_child_resolver_refuses_service_logins_and_revoked_agents() -> None:
+    """``invoke_agent`` applies the owner check to a service login and never
+    resolves a child whose agent login is revoked, also for a person."""
+    await _seed_definition(name="reader")
+    await _seed_definition(name="wide")
+    await _seed_definition(name="gone")
+    await _revoke_principal("gone")
+
+    assert await _resolve_child_definition(_service_login("agent:reader"), "wide") is None
+    own = await _resolve_child_definition(_service_login("agent:reader"), "reader")
+    assert own is not None
+    assert await _resolve_child_definition(_make_operator(), "gone") is None
+
+
+async def test_dispatch_refuses_a_service_login_of_a_revoked_agent() -> None:
+    """A revoked agent login is refused at dispatch also when its token is a
+    service-account token (no ``principal_kind`` claim). A person, another
+    client and a second tenant's login are not refused."""
+    await _seed_definition(name="reader", tenant_id=_TENANT_A)
+    await _seed_definition(name="helper", tenant_id=_TENANT_B)
+    assert await _revoked_agent_denial(_service_login("agent:reader")) is None
+
+    await _revoke_principal("reader", tenant_id=_TENANT_A)
+
+    denial = await _revoked_agent_denial(_service_login("agent:reader"))
+    assert denial == "policy_denied: the agent login 'agent:reader' is revoked in MEHO"
+    assert await _revoked_agent_denial(_make_operator(sub="alice")) is None
+    assert await _revoked_agent_denial(_service_login("agent:other")) is None
+    assert await _revoked_agent_denial(_service_login(None)) is None
+    # Tenant A's revoked row is not read for a tenant B caller.
+    for client_id in ("agent:reader", "agent:helper"):
+        tenant_b = _service_login(client_id).model_copy(update={"tenant_id": _TENANT_B})
+        assert await _revoked_agent_denial(tenant_b) is None
+
+
+def _three_level_model(model_calls: list[str]) -> FunctionModel:
+    """Parent invokes ``child`` once; the child invokes ``leaf`` every turn; the
+    leaf answers. Each model request is noted in *model_calls* by level."""
+
+    def _has(messages: list[ModelMessage], kinds: set[str], marker: str | None = None) -> bool:
+        return any(
+            getattr(part, "part_kind", "") in kinds
+            and (marker is None or marker in getattr(part, "content", ""))
+            for message in messages
+            if isinstance(message, ModelRequest)
+            for part in message.parts
+        )
+
+    def fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if _has(messages, {"system-prompt"}, "LEAF-AGENT"):
+            model_calls.append("leaf")
+            return ModelResponse(parts=[TextPart("leaf done")])
+        if _has(messages, {"system-prompt"}, "CHILD-AGENT"):
+            model_calls.append("child")
+            return ModelResponse(
+                parts=[ToolCallPart("invoke_agent", {"agent_name": "leaf", "inputs": "again"})]
+            )
+        model_calls.append("parent")
+        if _has(messages, {"tool-return", "retry-prompt"}):
+            return ModelResponse(parts=[TextPart("parent done")])
+        return ModelResponse(
+            parts=[ToolCallPart("invoke_agent", {"agent_name": "child", "inputs": "sub"})]
+        )
+
+    return FunctionModel(fn)
+
+
+async def test_child_run_cannot_spend_past_the_parent_turn_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A child with a larger turn limit than its parent stops at the parent's.
+
+    The parent may make 3 model requests. The child's own limit is 20 and it
+    keeps working (it invokes a leaf agent every turn), but it shares the
+    parent's count and is capped at the parent's limit. So the whole run
+    makes at most 3 model requests and fails on the turn limit.
+    """
+    monkeypatch.setenv("AGENT_INVOKE_MAX_DEPTH", "8")
+    get_settings.cache_clear()
+    await _seed_definition(
+        name="parent",
+        toolset={"meta_tools": ["invoke_agent"]},
+        system_prompt="You are the PARENT.",
+        turn_budget=3,
+    )
+    await _seed_definition(
+        name="child",
+        toolset={"meta_tools": ["invoke_agent"]},
+        system_prompt="You are the CHILD-AGENT.",
+        turn_budget=20,
+    )
+    await _seed_definition(
+        name="leaf", toolset={"meta_tools": []}, system_prompt="You are the LEAF-AGENT."
+    )
+    model_calls: list[str] = []
+    invoker = _composing_invoker_with(_three_level_model(model_calls))
+
+    outcome = await invoker.run(_make_operator(), "parent", "delegate")
+
+    assert outcome.status is AgentRunStatus.FAILED
+    assert outcome.error is not None
+    assert "turn budget exhausted" in outcome.error
+    assert len(model_calls) <= 3
+    assert "child" in model_calls
+
+
+async def _wait_until(check: Any, *, timeout: float = 15.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not await check():
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError("condition not met in time")
+        await asyncio.sleep(0.05)
+
+
+async def test_cancelled_child_run_stops_and_the_parent_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A person cancels a running child run: its loop stops when the lease is lost.
+
+    The child row stays ``cancelled`` (not ``succeeded``), the child model
+    gets no answer back, and the parent gets a retry it can answer, so the
+    parent run ends on its own.
+    """
+    real = get_settings()
+    # A short lease, so the child's heartbeat finds the cancel within a second.
+    monkeypatch.setattr(
+        "meho_backplane.agent.invocation.get_settings",
+        lambda: real.model_copy(update={"agent_run_lease_ttl_seconds": 2}),
+    )
+    await _seed_definition(
+        name="parent", toolset={"meta_tools": ["invoke_agent"]}, system_prompt="You are the PARENT."
+    )
+    await _seed_definition(
+        name="child", toolset={"meta_tools": []}, system_prompt="You are the CHILD-AGENT."
+    )
+    child_started = asyncio.Event()
+    child_finished: list[bool] = []
+
+    async def fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        is_child = any(
+            getattr(part, "part_kind", "") == "system-prompt"
+            and "CHILD-AGENT" in getattr(part, "content", "")
+            for message in messages
+            if isinstance(message, ModelRequest)
+            for part in message.parts
+        )
+        if is_child:
+            child_started.set()
+            await asyncio.sleep(3600)
+            child_finished.append(True)
+            return ModelResponse(parts=[TextPart("child done")])
+        retried = any(
+            getattr(part, "part_kind", "") == "retry-prompt"
+            for message in messages
+            if isinstance(message, ModelRequest)
+            for part in message.parts
+        )
+        if retried:
+            return ModelResponse(parts=[TextPart("parent saw the cancel")])
+        return ModelResponse(
+            parts=[ToolCallPart("invoke_agent", {"agent_name": "child", "inputs": "sub"})]
+        )
+
+    invoker = _composing_invoker_with(FunctionModel(fn))
+    person = _make_operator(sub="alice")
+    outcome = await invoker.run(person, "parent", "delegate", async_mode=True)
+    await asyncio.wait_for(child_started.wait(), timeout=10)
+    (child,) = await _agent_invoked_rows(_TENANT_A)
+
+    await invoker.cancel(person, child.id)
+
+    async def parent_ended() -> bool:
+        view = await invoker.poll(person, outcome.run_id)
+        return view.status is not AgentRunStatus.RUNNING
+
+    await _wait_until(parent_ended)
+    view = await invoker.poll(person, outcome.run_id)
+    assert view.status is AgentRunStatus.SUCCEEDED
+    assert view.output == {"text": "parent saw the cancel"}
+    assert child_finished == []
+    child_view = await invoker.poll(person, child.id)
+    assert child_view.status is AgentRunStatus.CANCELLED
+
+
+async def test_stream_closed_before_the_run_ends_records_a_cancelled_run() -> None:
+    """A client that goes away mid-stream leaves a ``cancelled`` run, not a
+    ``succeeded`` one with an empty output."""
+    await _seed_definition()
+    invoker = _invoker_with(_final_text("never read"))
+    person = _make_operator(sub="alice")
+
+    stream = invoker.stream_events(person, "reader", "go")
+    run_id, _first = await anext(stream)
+    await stream.aclose()
+
+    view = await invoker.poll(person, run_id)
+    assert view.status is AgentRunStatus.CANCELLED
+    assert view.error is not None
+    assert "stream closed before the run ended" in view.error
+    (row,) = await _all_run_rows()
+    # A cost is stored, so the spend limit does not count it as still running.
+    assert row.cost is not None
+    # The run's session record ends with the run: it is not left open.
+    async with get_sessionmaker()() as session:
+        record = await session.get(AgentSessionRecord, run_id)
+    assert record is not None
+    assert record.state == "unfinished"
+    assert record.outcome == "cancelled"
+    assert record.ended_at is not None
+
+
+async def test_stream_cancelled_while_the_model_works_records_a_cancelled_run() -> None:
+    """The server cancels the stream's task when its client goes away while the
+    model is still working. The run is ``cancelled``, not ``succeeded``."""
+    await _seed_definition()
+
+    async def slow(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        await asyncio.sleep(3600)
+        return ModelResponse(parts=[TextPart("never sent")])
+
+    invoker = _invoker_with(FunctionModel(slow))
+    person = _make_operator(sub="alice")
+
+    async def consume() -> None:
+        async for _item in invoker.stream_events(person, "reader", "go"):
+            pass
+
+    consumer = asyncio.create_task(consume())
+
+    async def run_row_exists() -> bool:
+        return bool(await _all_run_rows())
+
+    await _wait_until(run_row_exists)
+    await asyncio.sleep(0.2)
+    consumer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await consumer
+
+    (row,) = await _all_run_rows()
+    assert row.status == AgentRunStatus.CANCELLED.value
+    assert row.error is not None
+    assert "stream closed before the run ended" in row.error
+    assert row.cost is not None
+
+
+async def test_stream_read_to_the_end_still_records_success() -> None:
+    """The stop check does not touch a stream read to its final event."""
+    await _seed_definition()
+    invoker = _invoker_with(_final_text("done"))
+    person = _make_operator(sub="alice")
+
+    run_id: UUID | None = None
+    async for rid, _event in invoker.stream_events(person, "reader", "go"):
+        run_id = rid
+
+    assert run_id is not None
+    view = await invoker.poll(person, run_id)
+    assert view.status is AgentRunStatus.SUCCEEDED
+    assert view.error is None

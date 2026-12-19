@@ -32,7 +32,7 @@ DBOS rebase swaps only the loop module.
 
 ## Key types
 
-- `ScheduledTrigger` ([db/models.py](../../backend/src/meho_backplane/db/models.py))
+- `ScheduledTrigger` ([db/models/scheduler.py](../../backend/src/meho_backplane/db/models/scheduler.py))
   — the durable row. One per trigger. Columns:
   - `id`, `tenant_id` (real FK), `agent_definition_id` (real FK to
     `agent_definition` with `ON DELETE CASCADE` — migration `0035`,

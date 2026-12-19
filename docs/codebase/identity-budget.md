@@ -38,8 +38,8 @@ reads the same rows.
 
 | Type | Where | Role |
 |---|---|---|
-| `IdentityBudget` (ORM) | `db/models.py` | The durable bucket row |
-| `BudgetWindowKind` | `db/models.py` | Closed enum (`daily` / `weekly` / `monthly`) backed by a DB-level CHECK |
+| `IdentityBudget` (ORM) | `db/models/principals.py` | The durable bucket row |
+| `BudgetWindowKind` | `db/models/principals.py` | Closed enum (`daily` / `weekly` / `monthly`) backed by a DB-level CHECK |
 | `PerMillionPricing` | `operations/identity_budget.py` | Per-1M-token published rates for one model |
 | `MODEL_PRICING` | `operations/identity_budget.py` | The pinned `provider:model -> PerMillionPricing` map |
 | `TokenUsage` | `operations/identity_budget.py` | Framework-free token-stream record (uncached input / output / cache-read / cache-write) |
@@ -403,7 +403,7 @@ fires only at the hard refusal.
 
 - Migration: `backend/alembic/versions/0031_create_identity_budget.py`
 - ORM: `IdentityBudget` + `BudgetWindowKind` in
-  `backend/src/meho_backplane/db/models.py`
+  `backend/src/meho_backplane/db/models/principals.py`
 - Service: `backend/src/meho_backplane/operations/identity_budget.py`
 - Runtime wiring: `_finalize_run` + `_full_model_id` in
   `backend/src/meho_backplane/agent/invocation.py`

@@ -16,6 +16,11 @@ This module gives the same way on MCP:
   text out of ``call_operation``, so the input check refuses it.
 * Only ``connector_id``, ``op_id`` and ``run_approved_request`` may be
   sent. What runs is the stored request, never new params.
+* A request asked under another MCP tool profile with a connector list
+  (:func:`~meho_backplane.mcp.tools._call_operation_status.request_visible_to_profile`)
+  gets ``approval_request_not_found``, the answer for an unknown id. It
+  writes one audit row of the caller's own, linked to no request, and
+  runs nothing.
 * The rest is
   :func:`~meho_backplane.operations.approved_reveal.run_approved_call_for_requester`:
   same login and tenant, the same operation, once, within the time after
@@ -33,11 +38,16 @@ import uuid
 from typing import Any, Final
 
 from meho_backplane.auth.operator import Operator
+from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.models import AuditEventClass
+from meho_backplane.mcp.audit import write_mcp_audit_row
 from meho_backplane.mcp.registry import ToolDefinition
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp.tools._call_operation_status import request_visible_to_profile
 from meho_backplane.operations.approval_queue import (
     ApprovalNotFoundError,
     ResultAccessForbiddenError,
+    get_request,
 )
 from meho_backplane.operations.approved_reveal import (
     RevealFetchRefusedError,
@@ -72,6 +82,34 @@ _TOOL_TEXT: Final[str] = (
     "call again with the same `connector_id` and `op_id` and "
     "`run_approved_request`: the request runs once and only you get the answer."
 )
+
+
+async def _outside_profile(operator: Operator, request_id: uuid.UUID) -> bool:
+    """True when *request_id* is in the caller's tenant but kept for another profile.
+
+    A refused try writes one ``approval.requester_run`` audit row of the
+    caller's own, linked to no request, so the request's history shows
+    nothing of it. An id that is not in the tenant is not refused here: the
+    run answers it as not found.
+    """
+    try:
+        async with get_sessionmaker()() as session:
+            row = await get_request(session, tenant_id=operator.tenant_id, request_id=request_id)
+    except ApprovalNotFoundError:
+        return False
+    if request_visible_to_profile(operator, row):
+        return False
+    await write_mcp_audit_row(
+        event_class=AuditEventClass.APPROVAL_DECISION,
+        operator=operator,
+        method="APPROVAL",
+        path="approval.requester_run",
+        status_code=404,
+        duration_ms=0.0,
+        payload={"outcome": "approval_request_not_found", "asked_request_id": str(request_id)},
+        audit_query=False,
+    )
+    return True
 
 
 def run_approved_for_settings(definition: ToolDefinition) -> ToolDefinition:
@@ -113,6 +151,8 @@ async def run_approved_over_mcp(operator: Operator, arguments: dict[str, Any]) -
             data={"reason": "run_approved_request_not_uuid"},
         ) from exc
     op_id = str(arguments.get("op_id", ""))
+    if await _outside_profile(operator, request_id):
+        return refused_approved_call(op_id, request_id, "approval_request_not_found")
     try:
         result = await run_approved_call_for_requester(
             operator,

@@ -4,7 +4,7 @@
 
 A **target** is a per-tenant registered endpoint an agent or operator
 can act on: a vCenter, a Kubernetes API server, a Vault, an SSH host.
-Rows live in the `targets` table (`backend/src/meho_backplane/db/models.py`,
+Rows live in the `targets` table (`backend/src/meho_backplane/db/models/tenancy.py`,
 class `Target`); `name` is unique among a tenant's live rows and is the
 identifier every `target` argument resolves by.
 
@@ -69,6 +69,23 @@ and the kind of error, never the sent input (`model_refusal`), because
 the text reaches the answer, the stored result and the audit row. The
 MCP tools add each `validation_errors` entry to the error message. Tests:
 `tests/test_targets_model_refusal_stores_no_value.py`.
+
+`targets.register` checks more before it waits
+(`_register_params_check` in `connectors/targets/ops.py`), so a call
+that would fail after approval is refused at once:
+
+- **Address with no DNS lookup.** An IP address in `host` or `fqdn` that
+  is not public and not on `MEHO_TARGET_SSRF_ALLOWLIST` is refused
+  (`assert_public_destination_without_dns` in `targets/ssrf_guard.py`).
+  An allowlist entry with a port admits only that port. A host name is
+  not looked up here; the approved call screens what it resolves to.
+- **`extras` a product needs.** A Keycloak target needs
+  `extras.managed_realm` as a plain realm name, and a Vault target's
+  `extras.vault_mount` must be a plain mount path. These are the checks
+  `create_target` runs.
+
+Each refusal names the field and the rule, never the sent value. Tests:
+`tests/test_targets_register_checks_before_wait.py`.
 
 `vpn_required` (boolean, default `false`) records that a
 VPN must be up to reach the target. MEHO does not act on it; it is
@@ -277,7 +294,7 @@ use it as the target of the call:
 
 | Symbol | Where | Role |
 |---|---|---|
-| `Target` | `db/models.py` | ORM row, including the cached probe `fingerprint`, `extras`, and the per-target `tls_ca_pin` |
+| `Target` | `db/models/tenancy.py` | ORM row, including the cached probe `fingerprint`, `extras`, and the per-target `tls_ca_pin` |
 | `TargetSummary` / `TargetListResponse` | `targets/schemas.py` | REST list row and `{items, next_cursor}` envelope |
 | `project_target_to_summary` | `targets/schemas.py` | the one ORM → `TargetSummary` projection (REST list + resolver diagnostics) |
 | `_list_targets_handler` | `mcp/tools/topology.py` | MCP handler: tenant scope, query, page |
@@ -966,7 +983,7 @@ does not change and does not know the map exists.
 
 | Piece | Where |
 |---|---|
-| Column `targets.secret_field_map` (JSON, nullable, `NULL` = no map) | `db/models.py`, migration `0128` |
+| Column `targets.secret_field_map` (JSON, nullable, `NULL` = no map) | `db/models/tenancy.py`, migration `0128` |
 | `secret_field_map` on `Target`, `TargetSummary`, `TargetCreate`, `TargetUpdate` | `targets/schemas.py` |
 | Applying the map when a secret is read | `connectors/_shared/vault_creds.py` (`secret_field_map_of`, `_apply_secret_field_map`) |
 | PATCH merge rules and the probe check | `targets/secret_field_map.py` |

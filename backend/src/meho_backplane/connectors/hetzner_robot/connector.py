@@ -90,12 +90,17 @@ from meho_backplane.connectors._shared.cache_key import (
     target_entry_keys,
     target_secret_cache_key,
 )
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.secret_readers import SecretReaders
 from meho_backplane.connectors._shared.system_operator import (
     synthesise_system_operator,
 )
-from meho_backplane.connectors.adapters.http import HttpConnector
+from meho_backplane.connectors.adapters.http import (
+    HttpConnector,
+    ResponseTooLargeError,
+    _read_capped_json_response,
+)
 from meho_backplane.connectors.hetzner_robot._topology import discover_robot_topology
 from meho_backplane.connectors.hetzner_robot.session import (
     HetznerRobotCredentialsLoader,
@@ -176,6 +181,18 @@ def robot_form_fields(body: Any) -> dict[str, str | list[str]]:
         else:
             fields[name] = _form_value(name, value)
     return fields
+
+
+def _non_json_text(path: str, resp: httpx.Response) -> str:
+    """The error text for an answer that is not JSON. It leaves the body out.
+
+    Some Robot answers hold a password, so a broken body must not reach the
+    error, the audit row or the log.
+    """
+    return (
+        f"Non-JSON response from {path}: HTTP {resp.status_code}, "
+        f"{len(resp.content)} bytes. The body is left out: it may hold a secret."
+    )
 
 
 class RobotLoginRefusedError(RuntimeError):
@@ -344,7 +361,7 @@ class HetznerRobotConnector(HttpConnector):
         client = await self._http_client(target)
         eff_operator = operator if operator is not None else synthesise_system_operator()
         headers = await self.auth_headers(target, eff_operator)
-        resp = await client.request("GET", path, headers=headers)
+        resp = await _read_capped_json_response(client, "GET", path, headers=headers)
         if resp.status_code == 401:
             raise RobotLoginRefusedError(
                 f"auth_failed: Hetzner Robot returned 401 for target "
@@ -354,9 +371,7 @@ class HetznerRobotConnector(HttpConnector):
         try:
             return resp.json()
         except ValueError as exc:
-            raise RuntimeError(
-                f"Non-JSON response from {path}: {resp.status_code} {resp.text[:200]}"
-            ) from exc
+            raise RuntimeError(_non_json_text(path, resp)) from exc
 
     async def _post_form(
         self,
@@ -387,9 +402,7 @@ class HetznerRobotConnector(HttpConnector):
         try:
             return resp.json()
         except ValueError as exc:
-            raise RuntimeError(
-                f"Non-JSON response from {path}: {resp.status_code} {resp.text[:200]}"
-            ) from exc
+            raise RuntimeError(_non_json_text(path, resp)) from exc
 
     async def _post_json(
         self,
@@ -461,7 +474,7 @@ class HetznerRobotConnector(HttpConnector):
         probed_at = datetime.now(UTC)
         try:
             payload = await self._get_robot_json(target, "/server")
-        except (httpx.HTTPError, OSError, RuntimeError) as exc:
+        except (httpx.HTTPError, OSError, RuntimeError, ResponseTooLargeError) as exc:
             return unreachable_fingerprint(
                 exc,
                 vendor="hetzner",
@@ -512,7 +525,7 @@ class HetznerRobotConnector(HttpConnector):
         probed_at = datetime.now(UTC)
         try:
             await self._get_robot_json(target, "/server")
-        except (httpx.HTTPError, OSError, RuntimeError) as exc:
+        except (httpx.HTTPError, OSError, RuntimeError, ResponseTooLargeError) as exc:
             return ProbeResult(
                 ok=False,
                 reason=f"{type(exc).__name__}: {exc}",
@@ -549,40 +562,11 @@ class HetznerRobotConnector(HttpConnector):
         op_id: str,
         params: dict[str, Any],
     ) -> OperationResult:
-        """Legacy shim — delegates to the G0.6 dispatcher.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        Mirrors :meth:`HarborConnector.execute`'s shape.  Post-G0.6 callers
-        (``/api/v1/operations/call``, MCP ``call_operation``) construct a real
-        :class:`Operator` and call :func:`meho_backplane.operations.dispatch`
-        directly — they don't reach this method.
-
-        The connector's natural key is encoded as the dispatcher's
-        ``connector_id``: ``"hetzner-rest-2026.04"`` →
-        (product=``"hetzner"``, version=``"2026.04"``,
-        impl_id=``"hetzner-rest"``).
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
         """
-        from uuid import UUID
-
-        from meho_backplane.auth.operator import Operator, TenantRole
-        from meho_backplane.operations import dispatch
-
-        operator = Operator(
-            sub="system:hetzner-rest-connector-shim",
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=UUID(int=0),
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
-        connector_id = f"{self.impl_id}-{self.version}"
-        return await dispatch(
-            operator=operator,
-            connector_id=connector_id,
-            op_id=op_id,
-            target=target,
-            params=params,
-        )
+        return await dispatch_as_shim(self, target, op_id, params)
 
     async def invalidate_credentials(self, target: HetznerRobotTargetLike) -> None:
         """Duck-typed credential-eviction hook for the dispatch path (#2396).

@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Compare the known security advisories of the current base image with
+# minimal base images.
+#
+# What it does:
+#   1. reads the runtime base image of backend/Dockerfile (the line
+#      `FROM ... AS runtime`);
+#   2. trivy scans that image and each minimal candidate from the registry
+#      (linux/amd64, OS packages, all severities). No image is built and no
+#      code of the repository runs in a container;
+#   3. scripts/ci/base_image_compare.py writes one table to the job summary.
+#
+# The candidates are images that pull without a login:
+#   - cgr.dev/chainguard/python:latest (Wolfi, no shell and no package tool);
+#   - gcr.io/distroless/python3-debian13:latest (Debian 13 packages, no
+#     shell and no package tool).
+# docs/security/base-image-comparison.md holds a measured table and the
+# reading of it.
+#
+# A pull request that changes this file or the script runs it, so the
+# table is checked on the pull request. Runner: GitHub-hosted
+# ubuntu-latest. The built-in token only reads the repository.
+
+name: base-image-compare
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/base-image-compare.yml"
+      - "scripts/ci/base_image_compare.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: base-image-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: Compare base image advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CANDIDATES: >-
+        cgr.dev/chainguard/python:latest
+        gcr.io/distroless/python3-debian13:latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install Trivy
+        # The setup action and the Trivy version of security-sheet.yml.
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567  # v0.3.1
+        with:
+          version: v0.70.0
+
+      - name: Scan the current base image and the candidates
+        # A failed scan fails the job: an image that was not scanned never
+        # shows as "0 advisories".
+        run: |
+          set -euo pipefail
+          current=$(awk '/^FROM .* AS runtime$/ { print $2; exit }' backend/Dockerfile)
+          if [[ -z "${current}" ]]; then
+            echo "::error::backend/Dockerfile has no 'FROM ... AS runtime' line"
+            exit 1
+          fi
+          # An image name that starts with "-" would be read as a trivy option.
+          if [[ "${current}" == -* ]]; then
+            echo "::error::the runtime base image in backend/Dockerfile starts with '-'"
+            exit 1
+          fi
+          args=()
+          number=0
+          for image in "${current}" ${CANDIDATES}; do
+            number=$((number + 1))
+            out="${RUNNER_TEMP}/image-${number}.json"
+            trivy image --scanners vuln --pkg-types os --list-all-pkgs \
+              --format json --platform linux/amd64 --exit-code 0 \
+              --output "${out}" "${image}"
+            args+=(--scan "${image}=${out}")
+          done
+          python3 scripts/ci/base_image_compare.py "${args[@]}" | tee -a "${GITHUB_STEP_SUMMARY}"

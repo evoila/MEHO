@@ -11,7 +11,7 @@ lifecycle (T1 #1884 ships the list + start modal; each row links here).
 This is a pure UI/BFF build over the in-process
 :class:`~meho_backplane.runbooks.run_service.RunbookRunService` -- the
 ``require_ui_operator`` role floor for the read page and for next / abort
-(or the ``require_ui_admin`` hard gate, for reassign) + a direct service
+(or the ``require_ui_admin_person`` hard gate, for reassign) + a direct service
 call, never the Bearer ``/api/v1`` surface.
 The closest write-surface precedent is
 :mod:`meho_backplane.ui.routes.runbooks.lifecycle` (HTMX fragment swap +
@@ -42,8 +42,9 @@ Route inventory (all registered ahead of ``/ui/runbooks/{slug}`` and
 after T1's literal ``/ui/runbooks/runs/start``)
 -----------------------------------------------
 
-* ``GET /ui/runbooks/runs/{run_id}`` -- driver page. Operator floor.
-  ``RunNotFoundError`` -> 404 page. Renders run coordinates + ``position``
+* ``GET /ui/runbooks/runs/{run_id}`` -- driver page. Operator floor, and
+  only the run's assignee or a ``tenant_admin`` sees the run (the run list's
+  scope); anyone else, and ``RunNotFoundError``, -> 404 page. Renders run coordinates + ``position``
   ("step n of total") + the single current ``StepBody``, with the action
   controls conditional:
   - **Advance** -- shown ONLY when ``session.operator_sub == assigned_to``.
@@ -68,7 +69,7 @@ after T1's literal ``/ui/runbooks/runs/start``)
   persisted to the abort audit row, so the audit guarantee holds even on a
   forged form). On success renders the abandoned state.
 
-* ``POST /ui/runbooks/runs/{run_id}/reassign`` -- **``require_ui_admin``
+* ``POST /ui/runbooks/runs/{run_id}/reassign`` -- **``require_ui_admin_person``
   hard gate** (an operator gets 403 at the dependency, before the body /
   service is touched). Calls :meth:`reassign_run`; renders the new-ownership
   state. After a reassign, the previous assignee's open page shows
@@ -143,13 +144,14 @@ from meho_backplane.runbooks.runs_schemas import (
 )
 from meho_backplane.ui.auth.middleware import (
     UISessionContext,
-    require_ui_admin,
+    require_ui_admin_person,
     require_ui_operator,
 )
 from meho_backplane.ui.roles import resolve_ui_operator
 from meho_backplane.ui.routes.connectors.operator import resolve_role_probe
 from meho_backplane.ui.routes.runbooks.driver_render import (
     StepView,
+    may_view_run,
     render_driver_page,
     render_not_found,
     render_step_fragment,
@@ -165,10 +167,10 @@ log = structlog.get_logger(__name__)
 #: and the next / abort POSTs sit on (``read_only`` gets 403 at the
 #: dependency, like on REST);
 #: ``_require_admin`` is the hard ``tenant_admin`` gate the reassign POST
-#: sits on (an operator gets 403 at the dependency, before the handler
-#: body runs).
+#: sits on (a machine login, and then an operator, gets 403 at the
+#: dependency, before the handler body runs).
 _require_operator = Depends(require_ui_operator)
-_require_admin = Depends(require_ui_admin)
+_require_admin = Depends(require_ui_admin_person)
 
 #: Cap on the ``answer`` form field (a closed ``yes`` / ``no`` / ``escalate``
 #: vocabulary; bounded as defence-in-depth before it reaches the schema).
@@ -420,7 +422,7 @@ async def _abort(
             request,
             session,
             run_id,
-            view=await _current_step_view_or_none(session, run_id),
+            view=await _current_step_view_or_none(request, session, run_id),
             error_message="An abort reason is required (it is recorded in the audit log).",
         )
 
@@ -470,6 +472,7 @@ async def _abort(
 
 
 async def _current_step_view_or_none(
+    request: Request,
     session: UISessionContext,
     run_id: uuid.UUID,
 ) -> StepView | None:
@@ -477,9 +480,12 @@ async def _current_step_view_or_none(
 
     Used by the empty-abort-reason / blank-assignee guards so the step stays
     on screen with the inline alert. Returns ``None`` for a terminal /
-    missing run (the caller's template then renders just the alert).
+    missing run, and for a caller who is neither the assignee nor a
+    ``tenant_admin`` (the caller's template then renders just the alert).
     """
     try:
+        if not await may_view_run(request, session, run_id):
+            return None
         current = await RunbookRunService().get_current_step(
             session.tenant_id, session.operator_sub, run_id
         )
@@ -498,7 +504,7 @@ async def _reassign(
 ) -> HTMLResponse:
     """Transfer the run to *new_assignee* and render the new-ownership state.
 
-    Reached only past the ``require_ui_admin`` hard gate (an operator is 403'd
+    Reached only past the ``require_ui_admin_person`` hard gate (an operator is 403'd
     at the dependency, before this body). A blank ``new_assignee`` is rejected
     inline (the schema's ``min_length=1`` would 422). After the flip, the
     fragment re-renders for the admin caller; if the admin reassigned the run
@@ -512,7 +518,7 @@ async def _reassign(
             request,
             session,
             run_id,
-            view=await _current_step_view_or_none(session, run_id),
+            view=await _current_step_view_or_none(request, session, run_id),
             error_message="A new assignee is required.",
         )
 
@@ -552,7 +558,7 @@ async def _reassign(
         request,
         session,
         run_id,
-        view=await _current_step_view_or_none(session, run_id),
+        view=await _current_step_view_or_none(request, session, run_id),
     )
 
 

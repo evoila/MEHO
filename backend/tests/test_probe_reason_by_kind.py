@@ -624,12 +624,12 @@ def test_an_unusable_github_answer_is_other(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_an_answer_that_is_not_phpipams_is_other(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Client:
-        async def get(self, *_a: Any, **_k: Any) -> httpx.Response:
-            return httpx.Response(200, json={})
-
-    async def _client(*_a: Any, **_k: Any) -> _Client:
-        return _Client()
+    # A real client on a mock transport: the fingerprint streams the answer.
+    async def _client(*_a: Any, **_k: Any) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url="https://phpipam.test",
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={})),
+        )
 
     monkeypatch.setattr(PhpipamConnector, "_http_client", _client)
     fp = asyncio.run(PhpipamConnector().fingerprint(_target(extras={"app_id": "meho"})))

@@ -85,11 +85,11 @@ from typing import Any
 
 import httpx
 import structlog
-import yaml
 from kubernetes_asyncio.client.configuration import Configuration
 
 from meho_backplane.connectors._shared.dial_guard import screen_dial_addresses
 from meho_backplane.connectors._shared.pinned_transport import build_pinned_async_transport
+from meho_backplane.connectors._shared.yaml_text import YamlTextError, load_yaml_text
 from meho_backplane.connectors.kubernetes.kubeconfig_schema import load_passive_kubeconfig
 
 __all__ = [
@@ -340,9 +340,10 @@ def _coerce_kube_config(raw: object) -> dict[str, Any] | None:
         return raw
     if isinstance(raw, str):
         try:
-            parsed = yaml.safe_load(raw)
-        except yaml.YAMLError as exc:
-            raise WcpLoginError(f"/wcp/login kube_config failed to parse as YAML: {exc}") from exc
+            _, parsed = load_yaml_text(raw)
+        except YamlTextError as exc:
+            # The message names at most a line: the text can hold a token.
+            raise WcpLoginError(f"/wcp/login kube_config {exc}") from None
         if isinstance(parsed, dict):
             return parsed
     raise WcpLoginError(

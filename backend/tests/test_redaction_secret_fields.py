@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from meho_backplane.redaction import secret_fields
 from meho_backplane.redaction.secret_fields import (
     SECRET_FIELD_MARKER,
     iter_quoted_secret_fields,
@@ -401,3 +402,130 @@ def test_many_value_members_before_the_name_are_scrubbed_quickly() -> None:
     assert time.monotonic() - started < wallclock_limit(2.0)
     assert scrubbed.count(SECRET_FIELD_MARKER) == 1
     assert scrubbed.endswith(f'"value": "{SECRET_FIELD_MARKER}", "name": "PASSWORD"}}')
+
+
+# ---------------------------------------------------------------------------
+# A validation error repeats the refused value in ``input``: hidden when ``loc``
+# names a secret field (the FastAPI and pydantic shape)
+# ---------------------------------------------------------------------------
+
+
+def test_input_of_a_validation_error_on_a_secret_field_is_replaced() -> None:
+    node = {
+        "detail": [
+            {"loc": ["body", "password"], "msg": "too short", "input": "hunter2"},
+            {"loc": ("body", "credentials", 0), "input": {"user": "u", "pw": "x"}},
+            {"loc": ["body", "name"], "msg": "too long", "input": "visible"},
+            {"loc": ["body", "password"], "input": 12345},
+            {"loc": "password", "input": "a loc that is no list"},
+        ]
+    }
+    assert scrub_secret_fields(node) == {
+        "detail": [
+            {"loc": ["body", "password"], "msg": "too short", "input": SECRET_FIELD_MARKER},
+            {"loc": ["body", "credentials", 0], "input": SECRET_FIELD_MARKER},
+            {"loc": ["body", "name"], "msg": "too long", "input": "visible"},
+            {"loc": ["body", "password"], "input": 12345},
+            {"loc": "password", "input": "a loc that is no list"},
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            '{"detail": [{"loc": ["body", "password"], "msg": "too short", "input": "hunter2"}]}',
+            '{"detail": [{"loc": ["body", "password"], "msg": "too short", '
+            f'"input": "{SECRET_FIELD_MARKER}"}}]}}',
+        ),
+        # ``input`` before ``loc``.
+        (
+            '{"input": "hunter2", "type": "string_too_short", "loc": ["body", "api_key"]}',
+            f'{{"input": "{SECRET_FIELD_MARKER}", "type": "string_too_short", '
+            '"loc": ["body", "api_key"]}',
+        ),
+        # Python repr and escaped JSON inside a JSON string.
+        (
+            "{'loc': ['body', 'password'], 'input': 'hunter2'}",
+            f"{{'loc': ['body', 'password'], 'input': '{SECRET_FIELD_MARKER}'}}",
+        ),
+        (
+            '{"message": "{\\"loc\\": [\\"body\\", \\"password\\"], \\"input\\": \\"hunter2\\"}"}',
+            '{"message": "{\\"loc\\": [\\"body\\", \\"password\\"], '
+            f'\\"input\\": \\"{SECRET_FIELD_MARKER}\\"}}"}}',
+        ),
+        # An object as the input: replaced whole.
+        (
+            '{"loc": ["body", "credentials"], "input": {"user": "u", "pw": "x"}}',
+            f'{{"loc": ["body", "credentials"], "input": {_QUOTED_MARKER}}}',
+        ),
+        # An input cut by a length cap: replaced to the end.
+        (
+            '{"loc": ["body", "password"], "input": "hunter2',
+            f'{{"loc": ["body", "password"], "input": "{SECRET_FIELD_MARKER}',
+        ),
+        # Not a secret field: a plain loc, no input, a number, a loc that is no list,
+        # a broken loc list, an input of another object.
+        ('{"loc": ["body", "name"], "input": "visible"}', None),
+        ('{"loc": ["body", "password"], "msg": "missing"}', None),
+        ('{"loc": ["body", "password"], "input": 3}', None),
+        ('{"loc": "password", "input": "x"}', None),
+        ('{"loc": [body, "password"], "input": "x"}', None),
+        ("{'loc': [__import__('os'), 'password'], 'input': 'x'}", None),
+        ('{"items": [{"loc": ["body", "password"]}], "input": "x"}', None),
+        # A loc that does not parse is no loc, and the scrub does not crash:
+        # unhashable members, lists nested past the parser's depth (plain,
+        # Python and escaped), and a list longer than the loc cap.
+        ('{"loc": [{[]}], "input": "x"}', None),
+        ('{"loc": [{{}: 1}], "input": "x"}', None),
+        ('{"loc": ' + "[" * 2000 + '"password"' + "]" * 2000 + ', "input": "x"}', None),
+        ("{'loc': " + "[" * 2000 + "'password'" + "]" * 2000 + ", 'input': 'x'}", None),
+        (
+            '{"m": "{\\"loc\\": ' + "[" * 2000 + "]" * 2000 + ', \\"input\\": \\"x\\"}"}',
+            None,
+        ),
+        ('{"loc": ["' + "a" * 5000 + '", "password"], "input": "x"}', None),
+    ],
+)
+def test_input_of_a_validation_error_in_text(text: str, expected: str | None) -> None:
+    assert scrub_secret_fields_in_text(text) == (text if expected is None else expected)
+
+
+def test_many_unclosed_loc_lists_are_scrubbed_quickly() -> None:
+    text = '{"loc": [' * 2000 + '"password"], "input": "hunter2"'
+    started = time.monotonic()
+    scrubbed = scrub_secret_fields_in_text(text)
+    assert time.monotonic() - started < wallclock_limit(2.0)
+    assert scrubbed.endswith(f'"password"], "input": "{SECRET_FIELD_MARKER}"')
+
+
+def test_loc_list_far_into_the_text_is_read_from_a_short_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Copying the text up to each ``loc`` makes a body with many errors slow.
+    read_lengths: list[int] = []
+    real = secret_fields._bracket_value_end
+
+    def spy(text: str, start: int, *, escaped: bool) -> int:
+        read_lengths.append(len(text))
+        return real(text, start, escaped=escaped)
+
+    monkeypatch.setattr(secret_fields, "_bracket_value_end", spy)
+    errors = ", ".join('{"loc": ["body", "name"], "input": "x"}' for _ in range(500))
+    text = "[" + errors + ', {"loc": ["body", "password"], "input": "hunter2"}]'
+    scrubbed = scrub_secret_fields_in_text(text)
+    assert scrubbed.count(SECRET_FIELD_MARKER) == 1
+    assert "hunter2" not in scrubbed
+    assert read_lengths
+    assert max(read_lengths) <= secret_fields._MAX_LOC_LEN
+
+
+def test_many_input_members_before_the_loc_are_scrubbed_quickly() -> None:
+    members = ", ".join(f'"input": "v{index}"' for index in range(50_000))
+    text = "{" + members + ', "loc": ["body", "password"]}'
+    started = time.monotonic()
+    scrubbed = scrub_secret_fields_in_text(text)
+    assert time.monotonic() - started < wallclock_limit(2.0)
+    assert scrubbed.count(SECRET_FIELD_MARKER) == 1
+    assert scrubbed.endswith(f'"input": "{SECRET_FIELD_MARKER}", "loc": ["body", "password"]}}')

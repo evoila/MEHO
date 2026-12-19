@@ -26,14 +26,19 @@ read the logs of a failed migration step); they are listed in the error
 but never auto-picked.
 
 The 1MB body cap is applied client-side. The k8s API exposes
-``limit_bytes`` for a server-side cap, but it terminates the response
-mid-line (the k8s docs explicitly say "may return slightly more or
-slightly less than the specified limit"). v0.2 wants line-boundary
-truncation -- we fetch the raw body, count UTF-8 bytes line by line
-from the tail, and drop the leading lines that push the response past
-1 MiB. ``truncated_byte_count`` in extras records how much was dropped
-so the operator can decide whether to retry with a smaller ``--tail``
-or a tighter ``--since``.
+``limit_bytes`` for a server-side cap, but it keeps the *first* bytes
+and terminates the response mid-line (the k8s docs explicitly say "may
+return slightly more or slightly less than the specified limit"), and
+this read wants the newest lines. So the handler reads the body as a
+stream (:func:`~.ops_logs_window.open_pod_log`) and holds only its last
+1 MiB and a few bytes in memory (:func:`collect_newest`): ``tail`` caps
+lines, not bytes, and 5000 very long lines would otherwise all be held
+at once. It then drops the leading lines that push the response past
+1 MiB, at a line boundary. ``truncated_byte_count`` in extras records
+how much was dropped so the operator can decide whether to retry with a
+smaller ``--tail`` or a tighter ``--since``. A newest line that is
+larger than 1 MiB by itself cannot be returned: the call fails with
+:class:`NewestLogLineTooLargeError`.
 
 Time windows (#5071): ``since_time`` / ``until_time`` read one window of
 the log, oldest line first, so a caller can page through a log that is
@@ -59,6 +64,7 @@ References
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from kubernetes_asyncio import client
@@ -68,6 +74,7 @@ from meho_backplane.connectors.kubernetes.ops_logs_window import (
     LogLineTooLargeError,
     LogWindowError,
     WindowPage,
+    open_pod_log,
     parse_rfc3339,
     read_pod_log_window,
     window_from_params,
@@ -75,6 +82,8 @@ from meho_backplane.connectors.kubernetes.ops_logs_window import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from meho_backplane.auth.operator import Operator
     from meho_backplane.connectors.kubernetes.connector import KubernetesConnector
     from meho_backplane.connectors.kubernetes.kubeconfig import KubernetesTargetLike
@@ -84,12 +93,17 @@ __all__ = [
     "K8S_LOGS_PARAMETER_SCHEMA",
     "K8S_LOGS_RESPONSE_SCHEMA",
     "MAX_BODY_BYTES",
+    "MAX_STREAM_BYTES",
     "MAX_TAIL_LINES",
     "ContainerNotFoundError",
     "LogLineTooLargeError",
+    "LogStreamTooLargeError",
     "LogWindowError",
     "MultiContainerAmbiguityError",
+    "NewestLogLineTooLargeError",
+    "NewestPage",
     "PodNotFoundError",
+    "collect_newest",
     "k8s_logs",
     "parse_duration",
     "parse_rfc3339",
@@ -534,6 +548,119 @@ def truncate_lines_to_byte_cap(lines: list[str], cap_bytes: int) -> tuple[list[s
     return kept, dropped
 
 
+#: The most bytes the newest-lines read takes from the cluster before it
+#: stops. ``tail`` caps lines and ``since`` caps time, but neither caps bytes,
+#: so a log of very long lines is cut off here instead of read to its end.
+MAX_STREAM_BYTES = 32 * 1024 * 1024
+
+
+class LogStreamTooLargeError(ValueError):
+    """The log answer of the cluster is larger than :data:`MAX_STREAM_BYTES`.
+
+    The newest lines are at the end of the answer, so a read that stops
+    early has none it may return. The message holds no part of the log.
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        mib = max_bytes // (1024 * 1024)
+        super().__init__(
+            f"the log is larger than {mib} MiB for this read, so its newest lines "
+            "cannot be found; ask for fewer lines with tail or a shorter time with since"
+        )
+
+
+class NewestLogLineTooLargeError(ValueError):
+    """The newest log line alone is larger than :data:`MAX_BODY_BYTES`.
+
+    The newest-lines read keeps whole lines only, so it has nothing it
+    may return. The message holds no part of the log.
+    """
+
+    def __init__(self, cap_bytes: int) -> None:
+        mib = cap_bytes // (1024 * 1024)
+        super().__init__(
+            f"the newest log line is larger than {mib} MiB, the most one answer "
+            "may hold, so it cannot be returned"
+        )
+
+
+@dataclass(frozen=True)
+class NewestPage:
+    """The newest lines of a streamed log body that fit in the byte cap.
+
+    ``byte_count`` is the size of the whole body as it was streamed;
+    ``dropped_byte_count`` is what the leading lines that did not fit
+    took (with their joining newlines), the same count
+    :func:`truncate_lines_to_byte_cap` gives.
+    """
+
+    lines: list[str]
+    byte_count: int
+    dropped_byte_count: int
+
+
+async def collect_newest(
+    chunks: AsyncIterator[bytes], *, cap_bytes: int, max_stream_bytes: int = MAX_STREAM_BYTES
+) -> NewestPage:
+    """Keep the newest whole lines of a streamed log that fit in ``cap_bytes``.
+
+    Only the last ``cap_bytes + 2`` bytes are held while the body
+    streams in. Once older bytes were let go, those bytes joined are
+    larger than the cap, so the first line in them -- which may have
+    lost its start -- never fits and is never kept. Each line counts
+    with its size as UTF-8 text after decoding: a byte that is not
+    UTF-8 becomes the 3-byte replacement letter, so the answer may not
+    grow past the cap that way. The lines are counted joined by
+    newlines with no trailing one, like
+    :func:`truncate_lines_to_byte_cap`.
+
+    Raises :class:`NewestLogLineTooLargeError` when the newest line
+    alone does not fit, and :class:`LogStreamTooLargeError` once more
+    than ``max_stream_bytes`` came in.
+    """
+    keep = cap_bytes + 2
+    tail = bytearray()
+    total = 0
+    async for chunk in chunks:
+        total += len(chunk)
+        if total > max_stream_bytes:
+            raise LogStreamTooLargeError(max_stream_bytes)
+        tail += chunk
+        if len(tail) > keep:
+            del tail[: len(tail) - keep]
+    if total == 0:
+        return NewestPage(lines=[], byte_count=0, dropped_byte_count=0)
+
+    raw = bytes(tail)
+    ends_with_newline = raw.endswith(b"\n")
+    if ends_with_newline:
+        raw = raw[:-1]
+    parts = raw.split(b"\n")
+
+    lines: list[str] = []
+    kept_text_bytes = 0
+    kept_raw_bytes = 0
+    for part in reversed(parts):
+        line = part.decode("utf-8", errors="replace")
+        joiner = 1 if lines else 0
+        size = len(line.encode("utf-8")) + joiner
+        if kept_text_bytes + size > cap_bytes:
+            break
+        kept_text_bytes += size
+        kept_raw_bytes += len(part) + joiner
+        lines.append(line)
+    if not lines:
+        raise NewestLogLineTooLargeError(cap_bytes)
+    lines.reverse()
+
+    body_bytes = total - (1 if ends_with_newline else 0)
+    return NewestPage(
+        lines=lines,
+        byte_count=total,
+        dropped_byte_count=body_bytes - kept_raw_bytes,
+    )
+
+
 async def k8s_logs(
     connector: KubernetesConnector,
     target: KubernetesTargetLike,
@@ -565,6 +692,10 @@ async def k8s_logs(
     * :class:`LogLineTooLargeError` -- one line inside the window, or
       the lines at one timestamp together, are larger than
       :data:`MAX_BODY_BYTES`, so they can never be returned.
+    * :class:`NewestLogLineTooLargeError` -- the newest line alone is
+      larger than :data:`MAX_BODY_BYTES`.
+    * :class:`LogStreamTooLargeError` -- the cluster's answer for the
+      newest lines is larger than :data:`MAX_STREAM_BYTES`.
     * :class:`kubernetes_asyncio.client.ApiException` -- API errors
       (RBAC, missing namespace, container not running yet for
       ``previous=true``).
@@ -609,55 +740,39 @@ async def k8s_logs(
         )
         return _window_result(exact_name, namespace, container_name, page)
 
-    # ``kubernetes_asyncio`` accepts every parameter as a kwarg; pass
-    # only the ones with non-default values so the wire request stays
-    # minimal and the server doesn't have to short-circuit None
-    # filters. ``timestamps=False`` is the API default but log lines
-    # often carry their own timestamp via the application -- exposing
-    # the API's RFC3339 prefix is a v0.2.next ergonomics knob.
-    kwargs: dict[str, Any] = {
-        "name": exact_name,
-        "namespace": namespace,
+    # The query of the generated ``read_namespaced_pod_log``, sent by
+    # :func:`open_pod_log` so the body streams instead of loading at
+    # once. ``timestamps=False`` is the API default but log lines often
+    # carry their own timestamp via the application.
+    newest_query: dict[str, Any] = {
         "container": container_name,
-        "tail_lines": tail,
         "previous": previous,
+        "tailLines": tail,
     }
     if since_seconds is not None:
-        kwargs["since_seconds"] = since_seconds
+        newest_query["sinceSeconds"] = since_seconds
 
-    body: str = await v1.read_namespaced_pod_log(**kwargs)
-    return _newest_result(exact_name, namespace, container_name, body)
+    async with open_pod_log(
+        api_client, name=exact_name, namespace=namespace, query=newest_query
+    ) as chunks:
+        newest = await collect_newest(chunks, cap_bytes=MAX_BODY_BYTES)
+    return _newest_result(exact_name, namespace, container_name, newest)
 
 
-def _newest_result(pod: str, namespace: str, container: str, body: str) -> dict[str, Any]:
+def _newest_result(pod: str, namespace: str, container: str, page: NewestPage) -> dict[str, Any]:
     """Build the ``k8s.logs`` answer for the default read (newest lines)."""
-    # ``read_namespaced_pod_log`` returns the body as a single string;
-    # an empty cluster log returns "" (no trailing newline). Split on
-    # \n and drop the trailing empty token the split produces when
-    # the body ends with \n (the common case -- container stdout
-    # always terminates the last line).
-    lines = body.split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-
-    byte_count = len(body.encode("utf-8"))
-    truncated = False
-    truncated_byte_count = 0
-    if byte_count > MAX_BODY_BYTES:
-        lines, truncated_byte_count = truncate_lines_to_byte_cap(lines, MAX_BODY_BYTES)
-        truncated = True
-
+    truncated = page.dropped_byte_count > 0
     result: dict[str, Any] = {
         "pod": pod,
         "namespace": namespace,
         "container": container,
-        "lines": lines,
+        "lines": page.lines,
         "truncated": truncated,
     }
     if truncated:
-        result["line_count"] = len(lines)
-        result["byte_count"] = byte_count
-        result["truncated_byte_count"] = truncated_byte_count
+        result["line_count"] = len(page.lines)
+        result["byte_count"] = page.byte_count
+        result["truncated_byte_count"] = page.dropped_byte_count
     return result
 
 

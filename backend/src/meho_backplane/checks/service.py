@@ -121,7 +121,7 @@ __all__ = [
 
 #: The sentinel ``sub`` a Sensor dispatches under when the creator names no
 #: identity of their own. Mirrors :attr:`SensorCreate.identity_sub`'s default
-#: and the ``sensor.identity_sub`` column default in ``db/models.py``.
+#: and the ``sensor.identity_sub`` column default in ``db/models/checks.py``.
 SENSOR_IDENTITY_SENTINEL: str = "__sensor__"
 
 

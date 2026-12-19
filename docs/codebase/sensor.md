@@ -6,7 +6,7 @@ A **Sensor** is the first persisted entity of the deterministic check
 layer (Initiative #2416, Task #2503). One `sensor` row pins an
 `(op + args + assertion + cadence + severity)` tuple that a runner (#2505)
 evaluates on a schedule and a Dashboard (#2506) rolls up. The entity is
-modelled on `ScheduledTrigger` (`db/models.py`) — the durable-row mould —
+modelled on `ScheduledTrigger` (`db/models/scheduler.py`) — the durable-row mould —
 but is a deliberately separate table: `ScheduledTrigger.agent_definition_id`
 is `NOT NULL` with a real FK, so a trigger row structurally cannot carry an
 op-based check.
@@ -489,7 +489,16 @@ Surfaces: REST (`api/v1/sensors.py`, registered in `main.py`), MCP
 (`mcp/tools/sensors.py`, auto-loaded), Go CLI (`cli/internal/cmd/sensor/`).
 Each surface carries the four verbs — `list` / `create` / `delete` plus the
 `results` trend query (#2756): `GET /api/v1/sensors/{id}/results`, the
-`meho_sensor_results` MCP tool, and `meho sensor results <id>`. REST and
+`meho_sensor_results` MCP tool, and `meho sensor results <id>`. On MCP,
+`meho_sensor_list` and `meho_sensor_results` wrap every string the target
+sent back (`last_value` / `last_evidence`; `value` / `evidence` / `reason`)
+in the untrusted-text envelope and carry `data_notice`. Both stay under
+`RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`: a page that does not fit loses
+its last rows, says `delivery: partial`, and gives `next_offset` (list) or
+`next_cursor` (results) to read on. A list page full at `limit` while more
+sensors remain is also `partial` with `next_offset`, and a results page
+with more rows after it is `partial` with `next_cursor`. One row too large on its own is refused
+with `output_too_large`; the CLI and REST still read it. REST and
 the CLI also carry **edit** (`PATCH /api/v1/sensors/{id}`,
 `meho sensor edit <id>`; see **Edit** below). **Pause and resume** are on
 all three surfaces (see **Pause and resume** below). A client cannot supply
@@ -699,6 +708,25 @@ A Dashboard and its Sensors can move to another site as one JSON file
   Sensor whose identity the import set to `__sensor__`. It carries no
   params.
 
+### Writes are for people
+
+Sensor create / edit / delete / pause / resume / run now, Dashboard create /
+edit / delete, the Dashboard import and a runner's check assignment
+(`PUT /api/v1/checks/assignment/{runner}`) need a person with the
+`tenant_admin` role, on REST and on MCP. The person check runs first: a
+service, agent or runner login gets 403 `human_principal_required` whatever
+its role, also with an empty body, and a person below `tenant_admin` then
+gets `insufficient_role`. A body that is not JSON at all is a 422 from
+FastAPI before any check, and writes nothing. The REST gate is
+`require_admin_person` in `api/v1/_person_writes.py`. The MCP tools
+(`meho_sensor_create` / `_delete` / `_pause` / `_resume`) declare
+`person_only_check` and call `ensure_human_mcp_caller` in the handler. The
+runbook template writes and the run reassign follow the same rule on REST,
+MCP and the console (`require_ui_admin_person`). Reads are unchanged. The
+tests are `tests/test_api_v1_authoring_person_only_writes.py`,
+`tests/test_mcp_authoring_tools_need_a_person.py` and
+`tests/test_ui_runbook_authoring_needs_a_person.py`.
+
 ## Dependencies
 
 - **#2504** `meho_backplane.checks.assertions` — `AssertionSpec` (embedded
@@ -836,5 +864,5 @@ A Dashboard and its Sensors can move to another site as one JSON file
   goal #221. Runner #2505 (see `docs/codebase/checks-runner.md`, which
   also covers the #2763 evaluation-loop watchdog), dashboard/rollup
   #2506, investigator #2507 build on this storage shape.
-- Mould: `ScheduledTrigger` (`db/models.py`), `scheduler/` service/repo/
+- Mould: `ScheduledTrigger` (`db/models/scheduler.py`), `scheduler/` service/repo/
   schemas, `docs/codebase/scheduler.md`.

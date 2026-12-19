@@ -50,7 +50,7 @@ backend/src/meho_backplane/events/
 ```
 
 Plus the persistence shape in
-[backend/src/meho_backplane/db/models.py](../../backend/src/meho_backplane/db/models.py):
+[backend/src/meho_backplane/db/models/broadcast.py](../../backend/src/meho_backplane/db/models/broadcast.py):
 
 - `EventOutbox` — one row per emitted event. Columns: `event_id` (PG
   `BIGSERIAL` / SQLite `Integer`), `tenant_id` (FK), `event_kind`

@@ -47,6 +47,7 @@ from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.resources.retrieve import _compute_query_hash
 from meho_backplane.mcp.schemas import INVALID_PARAMS
 from meho_backplane.retrieval.retriever import RetrievalHit
+from meho_backplane.untrusted_text import DATA_NOTICE, wrap_untrusted_text
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
     isolated_registry,  # noqa: F401 — pytest-discovered autouse fixture
@@ -197,7 +198,9 @@ def test_resources_read_returns_retrieval_hit_shape(
     assert contents[0]["uri"] == _RETRIEVE_URI
     assert contents[0]["mimeType"] == "application/json"
     payload = json.loads(contents[0]["text"])
-    assert list(payload.keys()) == ["hits"]
+    assert list(payload.keys()) == ["hits", "delivery", "data_notice"]
+    assert payload["delivery"] == "complete"
+    assert payload["data_notice"] == DATA_NOTICE
     assert len(payload["hits"]) == 2
     hit = payload["hits"][0]
     # The hit carries the full RetrievalHit projection (same keys the
@@ -218,7 +221,8 @@ def test_resources_read_returns_retrieval_hit_shape(
         "bm25_rank",
         "cosine_rank",
     }
-    assert hit["body"] == "body-A"
+    # The stored text comes back whole, inside the untrusted-text envelope.
+    assert hit["body"] == wrap_untrusted_text("body-A")
     assert hit["fused_score"] == pytest.approx(0.7)
 
     # Tenant from JWT, query decoded from the URI.
@@ -314,7 +318,7 @@ def test_resources_read_operator_and_tenant_admin_get_hits(
     assert response.status_code == 200
     payload = json.loads(response.json()["result"]["contents"][0]["text"])
     assert len(payload["hits"]) == 1
-    assert payload["hits"][0]["body"] == "ok"
+    assert payload["hits"][0]["body"] == wrap_untrusted_text("ok")
 
 
 # ---------------------------------------------------------------------------
@@ -356,8 +360,8 @@ def test_resources_read_tenant_scoped_to_jwt_excludes_other_tenant(
     assert response.status_code == 200
     payload = json.loads(response.json()["result"]["contents"][0]["text"])
     bodies = [h["body"] for h in payload["hits"]]
-    assert bodies == ["tenant-A doc"]
-    assert "tenant-B doc" not in bodies
+    assert bodies == [wrap_untrusted_text("tenant-A doc")]
+    assert not any("tenant-B doc" in body for body in bodies)
 
 
 # ---------------------------------------------------------------------------

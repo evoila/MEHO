@@ -45,7 +45,8 @@ approval is a human decision (v0.1-spec §7). The **REST-transport** half
 lives in :func:`meho_backplane.auth.rbac.ensure_human_principal` /
 :func:`~meho_backplane.auth.rbac.require_human_principal`, which reject a
 machine ``principal_kind`` (agent / service / runner) on the approval
-decision routes and on grant create / elevate + agent-principal register —
+decision routes and on grant create / elevate + agent-principal register
+and revoke —
 closing the seam that an agent principal, minted ``tenant_admin`` with the
 REST audience, would otherwise reach over REST. Both
 halves consult the same
@@ -53,18 +54,24 @@ halves consult the same
 a verb from the agent surface here and refusing the machine kind there are
 one decision, not two.
 
-Two registered operator-plane tools are for people too, while their read
-and revoke siblings stay open to machine logins with the role:
-``meho_agents_grant_create`` and ``meho_agent_principals_register``. Only
-a person creates an agent grant or registers an agent principal, the same
-as on REST. Their handlers call :func:`ensure_human_mcp_caller` first, so
-a service login with ``tenant_admin`` and ``mcp:admin`` is refused.
+Three registered operator-plane tools are for people too, while their
+read siblings stay open to machine logins with the role:
+``meho_agents_grant_create``, ``meho_agent_principals_register`` and
+``meho_agent_principals_revoke``. Only a person creates an agent grant or
+registers or revokes an agent principal, the same as on REST. Their
+handlers call :func:`ensure_human_mcp_caller` first, so a service login
+with ``tenant_admin`` and ``mcp:admin`` is refused.
 ``meho_agents_grant_revoke`` stays open to a machine login for an
 ``auto-execute`` grant only, which narrows the agent. A ``deny`` or
 ``needs-approval`` grant limits the agent, and removing it can let a
 broader grant apply again, so its handler calls
-:func:`ensure_human_mcp_caller` for those rows. The
-login kind comes from the token, also when MEHO infers it (a
+:func:`ensure_human_mcp_caller` for those rows.
+
+The sensor writes (``meho_sensor_create`` / ``_delete`` / ``_pause`` /
+``_resume``), the five runbook template writes and ``meho_runbook_reassign``
+are for people too, the same as their REST routes and console pages: each
+declares :func:`person_only_check` and its handler calls
+:func:`ensure_human_mcp_caller`. The login kind comes from the token, also when MEHO infers it (a
 client-credentials token without a ``principal_kind`` claim is a service
 login).
 """

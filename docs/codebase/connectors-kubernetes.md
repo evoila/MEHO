@@ -1582,6 +1582,31 @@ its own parameters.
   time.
 - No result handle is built here; the result reduction does it.
 
+### Newest lines in `k8s.logs` are streamed
+
+Without `since_time`, `k8s.logs` reads the log through the same streamed
+call as the window read (`open_pod_log` in `ops_logs_window.py`), with the
+query of `read_namespaced_pod_log` (`container`, `previous`, `tailLines`,
+`sinceSeconds`). `collect_newest` holds only the last 1 MiB and two bytes
+while the body comes in, so 5000 very long lines are never held at once.
+It keeps the newest whole lines that fit in 1 MiB and reports
+`truncated_byte_count` for the rest. A newest line that is larger than
+1 MiB by itself cannot be returned: the call fails with
+`NewestLogLineTooLargeError`, whose message holds no log text. A line
+counts with its size after decoding (a byte that is not UTF-8 becomes the
+3-byte replacement letter), so the answer stays under 1 MiB; the window
+read counts the same way. The read stops once the cluster sent more than
+32 MiB (`MAX_STREAM_BYTES`) and fails with `LogStreamTooLargeError`,
+which asks for a smaller `tail` or `since`.
+
+### Kubeconfig YAML is read with limits
+
+`parse_kubeconfig_yaml` and the `/wcp/login` `kube_config` string are read
+with `load_yaml_text` (`connectors/_shared/yaml_text.py`): text over 1 MiB
+and YAML anchors or aliases are refused, and every error, also a value
+YAML cannot convert such as `token: !!int ...`, names at most the line
+number. The parser's own message is never used, since it can quote a token.
+
 ### Init container logs in `k8s.logs` (#3686)
 
 `k8s.logs` passes `include_init_containers=True` to

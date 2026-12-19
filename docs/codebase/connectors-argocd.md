@@ -64,8 +64,11 @@ Source: `backend/src/meho_backplane/connectors/argocd/`.
   `"METHOD:/path"` constants; every handler in `connector.py` /
   `ops_write.py` derives its verb and its concrete request path
   (placeholder filled with the URL-encoded resource name) from the same
-  constant. Template segments carry the vendor's own gRPC-gateway
-  parameter names (`{name}` on most application routes,
+  constant. `route_path` refuses a name that is empty, `.` or `..`,
+  longer than 253 characters, or that holds `/`, `\`, `%`, `?`, `#`, a
+  space or a control character (no Kubernetes name can), so a name cannot
+  walk the call to another endpoint; the call fails before any request.
+  Template segments carry the vendor's own gRPC-gateway parameter names (`{name}` on most application routes,
   `{applicationName}` on `managed-resources` / `resource-tree`,
   `{project.metadata.name}` on the project-update PUT) because the
   spec-reconcile lane
@@ -246,6 +249,14 @@ with the free-form values of every Application source masked
 - `kustomize`: each `patches[].patch`;
 - `jsonnet`: each `extVars[].value` and `tlas[].value`.
 
+It also masks the client private keys of clusters and repositories:
+`keyData` inside any `tlsClientConfig` (`Cluster.config`) and
+`tlsClientCertKey`. The shared filter does not see these names as secret,
+and the key is base64 text with no PEM header to find. `argocd.cluster.list`
+drops `config` from the caller's answer, but the trace sees the raw answer.
+A `tlsClientConfig` that is not an object (a list, or JSON text) cannot be
+checked key by key, so the whole value is left out.
+
 Why a mask and not the `no-trace-body` tag: the hook sees the answer of
 every call through the shared JSON reader, so one rule covers the curated
 reads, the reads inside the write operations and ingested operations. The
@@ -382,8 +393,9 @@ write without this content type with HTTP 415.
 
 ### execute() shim
 
-`execute()` synthesises a system `Operator` with
-`sub="system:argocd-api-connector-shim"` and delegates to
+`execute()` calls the shared `dispatch_as_shim` in
+`connectors/_shared/execute_shim.py`. It runs as a system `Operator` with
+`sub="system:argocd-api-connector-shim"` through
 `meho_backplane.operations.dispatch(connector_id="argocd-api-3.x", ...)`.
 Post-G0.6 callers (CLI verbs, MCP `call_operation`, `/api/v1/operations/call`)
 construct a real `Operator` and call `dispatch` directly — they do not use
@@ -457,6 +469,9 @@ the op through the backplane with `connector_id="argocd-api-3.x"`.
   operationState poll to a terminal phase, the `app.set`/`delete`/`appproject.update`
   `proposed_effect` snapshots, and that the bearer token rides every
   request but never appears in a result.
+- `tests/test_connectors_argocd_route_path.py` — on every named route,
+  `route_path` refuses `..`, `.`, an empty or too long name and any name
+  with `/`, `\`, `%`, `?`, `#`, a space or a control character.
 - `tests/test_connectors_argocd_trace_mask.py` — the trace mask: the hook
   alone for each source kind and for a managed-resource state, and
   `app.get` / `app.list` / `app.diff` dispatched with the recorder on, where

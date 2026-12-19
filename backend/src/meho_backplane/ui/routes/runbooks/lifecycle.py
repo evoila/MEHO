@@ -19,7 +19,7 @@ the row is removed, not transitioned -- so only a ``draft`` is discardable; a
 ``published`` / ``deprecated`` version is retired via deprecate (preserving
 lifecycle history), and discarding one raises ``TemplateNotDraftError`` -> 400.
 
-Route inventory (all ``require_ui_admin``-gated):
+Route inventory (all ``require_ui_admin_person``-gated):
 
 * ``POST /ui/runbooks/{slug}/publish``    -> :meth:`RunbookTemplateService.publish`
   (mirrors REST ``POST /api/v1/runbooks/templates/{slug}/publish`` -- 200
@@ -77,7 +77,7 @@ on the detail render + set as the JS-readable cookie). The
 :class:`~meho_backplane.ui.csrf.CSRFMiddleware` blocks any POST missing the
 double-submit token before the handler runs -- a forged operator POST with no
 token is a 403 at the CSRF gate; a forged operator POST *with* a token is a 403
-at :func:`~meho_backplane.ui.auth.middleware.require_ui_admin` (the role
+at :func:`~meho_backplane.ui.auth.middleware.require_ui_admin_person` (the role
 re-check is the real authority -- the hidden client controls are convenience
 only).
 
@@ -110,7 +110,7 @@ from meho_backplane.runbooks.service import (
     TemplateNotFoundError,
     TemplateNotPublishedError,
 )
-from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_admin
+from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_admin_person
 from meho_backplane.ui.csrf import mint_csrf_token
 from meho_backplane.ui.routes.runbooks.editor import set_csrf_cookie
 from meho_backplane.ui.templating import get_templates
@@ -121,10 +121,10 @@ log = structlog.get_logger(__name__)
 
 #: Module-level ``Depends`` closure for the ``tenant_admin`` gate every
 #: lifecycle route requires (B008 idiom -- no call in a default arg). Mirrors
-#: the editor surface: ``require_ui_admin`` re-verifies the session's access
+#: the editor surface: ``require_ui_admin_person`` re-verifies the session's access
 #: token and raises 403 for ``operator`` / ``read_only`` before the handler
-#: body runs.
-_require_admin = Depends(require_ui_admin)
+#: body runs. A machine login gets 403 ``human_principal_required`` first.
+_require_admin = Depends(require_ui_admin_person)
 
 #: Cap on the ``version`` form field's string length before integer parsing.
 #: A version is a small positive integer; this guards against an unbounded
@@ -337,7 +337,7 @@ def _parse_version(raw: str) -> int:
 
 
 def register_lifecycle_routes(router: APIRouter) -> None:
-    """Register the ``require_ui_admin``-gated publish / deprecate / discard routes.
+    """Register the ``require_ui_admin_person``-gated publish / deprecate / discard routes.
 
     The T3 (#1384) lifecycle surface: the publish + deprecate POST handlers,
     plus the discard (draft close-out) handler added under #2241. Called by

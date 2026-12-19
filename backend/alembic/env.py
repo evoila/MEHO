@@ -43,9 +43,10 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-# The passkey tables live outside db.models; importing them here puts them
-# in Base.metadata however this file is started.
-import meho_backplane.auth.webauthn_models  # noqa: F401
+# The passkey and pending-flow tables live outside db.models; importing them
+# here puts them in Base.metadata however this file is started.
+import meho_backplane.auth.webauthn_models
+import meho_backplane.ui.auth.pending_flow_models  # noqa: F401
 from meho_backplane.db.models import Base
 
 # this is the Alembic Config object, which provides access to values
