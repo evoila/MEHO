@@ -222,7 +222,8 @@ through):
   `remote-write` work rides the one-shot capability-mint path, not this
   document. An operator sets a runner's assignment with
   `PUT /api/v1/checks/assignment/{runner}` (`api/v1/checks.py`), which
-  needs the `tenant_admin` role; a non-`safe` item gets 422
+  needs a person with the `tenant_admin` role (a service, agent or runner
+  login gets 403 `human_principal_required`); a non-`safe` item gets 422
   `assignment_op_not_safe` and nothing is stored.
 - **Edge executor** — `_screen_item` (`runner/executor.py`): re-screens the
   delivered item independently, refusing `EXCLUDED` outright, verifying a
@@ -311,6 +312,10 @@ allowlist — and fail-closed when either is absent.
   birth. A capability requires the **separate human step**
   `RunnerWriteAllowlistService.grant`, reachable only over the operator-gated
   route `POST /api/v1/runner-principals/{name}/write-allowlist` (`tenant_admin`).
+  Only a person may call it: a service or agent login gets 403
+  `human_principal_required`, and with `APPROVAL_PRESENCE_TOUCH=required` the
+  answer is 401 `touch_required`, as for a standing grant. Revoking a runner
+  (`DELETE /api/v1/runner-principals/{name}/revoke`) is person-only too.
   A runner's own read-only, route-caged token cannot reach that path, so a
   runner cannot self-widen its allowlist. Read back with the `GET` sibling.
 - **Shared matcher (single source of truth).**

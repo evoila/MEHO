@@ -138,11 +138,21 @@ type inOrderServer struct {
 
 func runInOrderWithMock(t *testing.T, rows []groupRow, stdin string, jsonOut bool) (*inOrderServer, string, string, error) {
 	t.Helper()
+	return runInOrderWithMockList(t, rows, stdin, jsonOut, false)
+}
+
+// runInOrderWithMockList is runInOrderWithMock; listMore makes the list
+// answer say more requests match than it holds.
+func runInOrderWithMockList(t *testing.T, rows []groupRow, stdin string, jsonOut, listMore bool) (*inOrderServer, string, string, error) {
+	t.Helper()
 	views := groupViews(t, rows)
 	rec := &inOrderServer{reads: map[string]int{}}
 	routes := map[string]mockHandler{
 		"GET /api/v1/approvals": func(w http.ResponseWriter, r *http.Request) {
 			rec.listQ = r.URL.RawQuery
+			if listMore {
+				w.Header().Set(moreResultsHeader, "true")
+			}
 			writeJSON(t, w, http.StatusOK, views)
 		},
 	}

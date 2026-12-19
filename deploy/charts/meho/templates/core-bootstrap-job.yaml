@@ -34,6 +34,7 @@ spec:
         # egress to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: core-bootstrap
+        {{- include "meho.imagePodLabels" . | nindent 8 }}
     spec:
       # `Never`: a failed pod keeps its log, which says what to fix.
       restartPolicy: Never

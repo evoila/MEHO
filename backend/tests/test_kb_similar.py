@@ -45,7 +45,7 @@ from meho_backplane.mcp.tools.knowledge import _similar_check_payload
 from meho_backplane.operations.delivery_budget import measure_delivered_wire_bytes
 from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import get_settings
-from meho_backplane.untrusted_text import BLOCK_START
+from meho_backplane.untrusted_text import BLOCK_START, DATA_NOTICE
 from tests._kb_embedding_stub import fake_embedding_service
 from tests.mcp_test_fixtures import (
     build_operator,
@@ -661,6 +661,7 @@ async def test_mcp_create_next_to_a_similar_entry_is_not_written(
     # Stored text is marked as data, not instructions.
     assert by_slug["snapshot-revert"]["summary"].startswith(BLOCK_START)
     assert by_slug["snapshot-revert"]["snippet"].startswith(BLOCK_START)
+    assert refused["data_notice"] == dry["data_notice"] == DATA_NOTICE
     assert dry["reason"] == "dry_run"
     assert dry["similar"] == refused["similar"]
     assert await KbService().get_entry(tenant, "snapshot-revert-2") is None

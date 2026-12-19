@@ -153,7 +153,7 @@ async def refuse_if_principal_blocked(
 
     *earlier_sent* is true when an earlier step of the same operation was
     sent, also in the run before an approval. *agent_name* is
-    :func:`~meho_backplane.auth.principal_block_agents.agent_name_of_token`
+    :func:`~meho_backplane.auth.principal_block_agents.acting_agent_name`
     of the operator, when the caller has the operator. With *fresh* the
     block list is read from the database, not from this process's copy.
     """

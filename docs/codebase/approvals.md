@@ -43,6 +43,9 @@ Two layers, one source of truth:
   synchronous audit row in the same transaction (the "request" row on
   create; the "decision" row on approve/reject/expire; the
   `approval.withdraw` row when the sender takes the request back).
+  The queue is being split into parts under `operations/_approval_queue/`
+  one part at a time. Its errors and their fixed texts are in
+  `_approval_queue/errors.py`. Import them from `approval_queue`, as before.
 - **T5 wires the operator surfaces on top:** `GET /api/v1/approvals/{id}`
   (inspect), the two read MCP tools `meho_approvals_list` and
   `meho_approvals_get` (see [MCP](#mcp-backendsrcmeho_backplanemcptoolsapprovalspy)), and
@@ -4783,7 +4786,7 @@ later, each with its own builder
 | `sddc.host.validate` | an agent's call | host count; per host: `fqdn`, `username`, `storageType`, `networkPoolId` | the ESXi password and any other spec field |
 | `sddc.host.commission` | every call | the same as `sddc.host.validate` | the same |
 | `holodeck.router.patch` | every call | HoloRouter version, whether the call only checks (`verify_only`, a 9.1 router), the patch ids and the module file each one edits | nothing secret exists; the op takes no params |
-| `secret.handoff.import` | every call | the store target name (the other instance's Vault), the sink `{kind, ref}`, `expect_fingerprint`, the reason | the one-time handoff token (`connectors/secret/handoff_preview.py`) |
+| `secret.handoff.import` | every call | the store target name (the other instance's Vault) and, for a person, the Vault or OpenBao target it points to now (`store`: id, name, host, port, scheme, TLS check; the approved run refuses another one before it uses the handoff; a caller's view leaves `store` out), the sink `{kind, ref}`, `expect_fingerprint`, the reason | the one-time handoff token (`connectors/secret/handoff_preview.py`) |
 | `vmware.composite.vm.guest.file.read` | an agent's call | VM, guest path, whether MEHO downloads the bytes (`fetch_content`, `max_inline_bytes`), the guest login's store path (`guest_secret_ref`) | the guest login |
 
 `k8s.secret.delete` is not a credential write (its params are only the
@@ -4815,6 +4818,28 @@ is empty today. Two credential writes have no builder and are not in the
 sweep: `vmware.composite.vm.guest.env.read` and
 `vmware.composite.vm.guest.process.list`. They are `safe`, so no call of
 theirs waits for approval by default.
+
+**Credential reads and writes: own approval and a preview.**
+`tests/cross/test_credential_ops_own_approval.py` takes each built-in
+`credential_read` and `credential_write` operation whose call waits. A read
+that returns no secret value runs at once and is not in the sweep. Two
+checks:
+
+- The check that grant create and run approval create use
+  (`cover_refusal_by_level`) must refuse every cover, so a person approves
+  each call. Since release 0.50 a cover may run a fully declared credential
+  call up to `dangerous`. The operations that use this today are listed in
+  `_COVERED_BY_LEVEL`, each with its reason: `vault.kv.read`,
+  `pfsense.config.show`, `pfsense.config.history`, `rke2.node.config.get`,
+  `k8s.secret.create` and `keycloak.user.check_login`. A new one fails CI
+  until its connector marks it with `declare_per_call_approval` or someone
+  lists it with a reason. A listed operation that is refused now fails too,
+  so the list stays short.
+- It must have a preview builder. The five credential reads that wait
+  (`vault.kv.read`, `k8s.secret.read_to_ref`, `pfsense.config.show`,
+  `pfsense.config.history`, `rke2.node.config.get`) show a text
+  (`register_effect_sentence`) that names the secret, Secret, section,
+  revision or file the call reads, never a value.
 
 ## Operator overrides and the fresh sign-in check (#4711)
 
@@ -6251,7 +6276,7 @@ no claim recipe for approval.
 
 | Verb | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/api/v1/approvals` | operator **or** approver | List, newest first, filtered by `status` (default: `pending`; `all` = every state, #5129). Optional `limit` (1..500, no limit when omitted) and `offset`. Optional `order=oldest\|newest` (default `newest`, #3596): `oldest` lists `created_at ASC`. |
+| `GET` | `/api/v1/approvals` | operator **or** approver | List, newest first, filtered by `status` (default: `pending`; `all` = every state). Optional `limit` (1..500, default 500) and `offset`; when more requests match than the page holds, the answer carries the header `X-Meho-More-Results: true` (the CLI prints the next `--offset`; `approve --in-order` refuses a cut list). Optional `order=oldest\|newest` (default `newest`): `oldest` lists `created_at ASC`. |
 | `GET` | `/api/v1/approvals/{id}` | operator **or** approver | **Inspect one request** (T5). 404 on cross-tenant. |
 | `GET` | `/api/v1/approvals/{id}/result` | **request owner** (any role) | **Read the approved dispatch's result** (#3209). Principal-scoped: only `principal_sub` reads it; any other principal gets 403 `not_request_owner`. Writes an `approval.result` audit row. |
 | `POST` | `/api/v1/approvals/{id}/approve` | **human** operator **or** approver, **approval client token** | Approve. 401 `approval_sign_in_required` for a token that is not a person's token of the approval client. Requires `params` (hash-verified). Re-hydrates the target by id, then re-dispatches with `dispatch(..., _approved=True)`. 403 `self_approval_forbidden` when the one approve rule refuses the approver's own request or their own agent's; 403 `approval_group_required` when it refuses any other request (by default a Reader, or an Operator for a `destructive` change; the `approvals` part of the policy file can ask for a higher role); 403 `human_principal_required` for a machine `principal_kind`. |

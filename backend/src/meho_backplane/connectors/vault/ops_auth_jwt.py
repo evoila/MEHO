@@ -11,8 +11,9 @@ token from a new login lives (``token_ttl``) and which policies it gets.
 Four ops in the ``auth`` group:
 
 * ``vault.auth.jwt.role.list`` -- ``LIST auth/<mount>/role`` (safe). Vault
-  answers ``404`` both for an empty mount and for a missing mount; both
-  give ``{"keys": []}``.
+  answers ``404`` both for an empty mount and for a missing mount. Only the
+  empty mount (no error in the body) gives ``{"keys": []}``; a missing
+  mount raises ``InvalidPath``.
 * ``vault.auth.jwt.role.read`` -- ``GET auth/<mount>/role/<name>`` (safe).
 * ``vault.auth.jwt.role.write`` -- ``POST auth/<mount>/role/<name>``
   (dangerous, needs approval).
@@ -56,11 +57,11 @@ import hvac.exceptions
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.send_check import to_thread_checked
+from meho_backplane.connectors.vault.list_answer import list_or_empty
 from meho_backplane.connectors.vault.ops import vault_capability_preflight
 from meho_backplane.connectors.vault.ops_auth import (
     AUTH_WHEN_TO_USE,
     _extract_data,
-    _extract_keys,
 )
 from meho_backplane.connectors.vault.ops_auth_jwt_schemas import (
     VAULT_AUTH_JWT_CONFIG_FIELDS,
@@ -132,11 +133,8 @@ async def vault_auth_jwt_role_list(
     """List the login role names on a JWT/OIDC mount (``LIST auth/<mount>/role``)."""
     mount = _mount(params)
     async with vault_client_for_target(operator, target) as client:
-        try:
-            payload = await to_thread_checked(client.adapter.list, f"/v1/auth/{mount}/role")
-        except hvac.exceptions.InvalidPath:
-            return {"mount": mount, "keys": []}
-    return {"mount": mount, "keys": _extract_keys(payload)}
+        keys = await list_or_empty(client.adapter.list, f"/v1/auth/{mount}/role")
+    return {"mount": mount, "keys": keys}
 
 
 async def vault_auth_jwt_role_read(
@@ -252,8 +250,8 @@ AUTH_JWT_OP_SPECS: tuple[dict[str, Any], ...] = (
         "description": (
             "Lists the login role names on one JWT/OIDC login mount (LIST "
             "auth/<mount>/role). Mount is a parameter, default 'jwt'. Names "
-            "only. Read-only; safe, no approval. No roles, or no such mount, "
-            "gives {'keys': []}."
+            "only. Read-only; safe, no approval. No roles gives {'keys': []}; "
+            "no such mount fails with InvalidPath."
         ),
         "parameter_schema": VAULT_AUTH_JWT_ROLE_LIST_PARAMETER_SCHEMA,
         "response_schema": VAULT_AUTH_JWT_ROLE_LIST_RESPONSE_SCHEMA,

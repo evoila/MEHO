@@ -5,7 +5,7 @@
 
 Every command that changes the machine takes the lock right after its root
 check: admin-network, target-networks, log-server, uninstall, certificate,
-keyholder and reset-second-factor. While install.sh or another meho-host
+keyholder, reset-second-factor and keycloak-console. While install.sh or another meho-host
 command holds it, the command stops with one [FAIL] line and changes
 nothing. unseal takes no lock, so a keyholder can unseal OpenBao while an
 update waits for it. check, support-bundle and --help only read. The lock
@@ -33,6 +33,7 @@ from harness import (
     stat_of_another_owner,
 )
 from host_harness import INSTALL_RECORD, HostTestCase, certificate_with_key
+from test_core_install import place_values
 from test_meho_host import RKE2_UNINSTALL, RKE2_UNINSTALL_STUB, RULES, RULES_FIXTURE
 
 # The calls of a run that stops at the lock, all of them read only: bash and
@@ -62,8 +63,9 @@ def machine_state(host: ClusterHost) -> dict[str, Any]:
 class LockTestCase(ClusterTestCase):
     """A machine on which each command below would change something: the
     firewall file of install.sh, the appliance (for log-server), RKE2's
-    uninstall script, the files of a certificate for the host name, and
-    OpenBao that unseals itself."""
+    uninstall script, the files of a certificate for the host name, OpenBao
+    that unseals itself, and the values file of install.sh with the Keycloak
+    admin console closed."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -77,6 +79,7 @@ class LockTestCase(ClusterTestCase):
         self.key_file = self.host.fake / "key.pem"
         self.chain_file.write_text(chain + ca)
         self.key_file.write_text(key)
+        self.host.host_file("/etc/meho/values-place.yaml", place_values())
 
     def calls_besides_the_lock(self) -> list[str]:
         """The calls of this run that are not the root check or the lock."""
@@ -93,7 +96,7 @@ class HeldLockTests(LockTestCase):
         of the lock, exit code 1, no other output, no file and no cluster
         object changed, and no command run besides the lock's own."""
         lock = self.host.host_path(HOST_LOCK)
-        lock.mkdir(mode=0o700, parents=True)
+        lock.mkdir(mode=0o700, parents=True, exist_ok=True)
         before = machine_state(self.host)
         (self.host.fake / "calls.log").write_text("")
 
@@ -129,6 +132,14 @@ class HeldLockTests(LockTestCase):
 
     def test_reset_second_factor_stops_while_the_lock_is_held(self) -> None:
         self.assert_stops_unchanged("reset-second-factor", "admin")
+
+    def test_keycloak_console_on_stops_while_the_lock_is_held(self) -> None:
+        self.assert_stops_unchanged("keycloak-console", "on")
+
+    def test_keycloak_console_off_stops_while_the_lock_is_held(self) -> None:
+        self.assertEqual(0, self.host.run("keycloak-console", "on").returncode)
+
+        self.assert_stops_unchanged("keycloak-console", "off")
 
 
 class UnsafeLockFolderTests(LockTestCase):

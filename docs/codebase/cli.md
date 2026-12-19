@@ -1185,6 +1185,20 @@ lines (indented JSON, an error message) and keeps the line breaks.
   to its width. The `server_text_escape_test.go` file of each package
   lists these renderers and checks that ESC and BEL show as `\x1b` and
   `\x07`.
+- `meho connector review` and `connector groups`, `meho docs search`
+  and `docs read`, `meho targets probe`, `discover` and `list`, the
+  human output of `meho operation result-query` (rows, and a `--path`
+  read, also a text part), and `dispatch.PrintGeneric` (the default
+  output of a vendor verb) escape server text the same way. The
+  `truncate` helper of the connector, docs and targets packages escapes
+  first, so every table cell they print is safe. JSON keeps C1
+  characters (U+0080 to U+009F) and bidi controls as they are, so the
+  pretty-printed JSON goes through `SafeLines` too. The tests also check
+  the one-byte C1 form of ESC [ (U+009B) and the right-to-left override
+  (U+202E). The connector kind, a target's sign-in model and who set
+  its high-risk mark, the result handle id and the `audit receipt:`
+  line are escaped too. `--json` and `targets discover --import-yaml`
+  print the data unchanged.
 - Commands not named here may print text from a server, a target or an
   API description as it is.
 
@@ -1406,7 +1420,10 @@ header, next to `Meho-Work-Ref`, on every backplane request.
   token stored by an older `meho` has no id, so the CLI sends no header
   until the next login.
 - The backplane reads the header in the audit middleware
-  (`audit.py`) and binds it for the whole request. It stores the id as
+  (`audit.py`) and binds it for the whole request. It does not read it
+  on `/mcp`, and it ignores a version-8 id, the shape of a signed MCP
+  session id (B-031): the header is not signed, so it must not put rows
+  in the MCP session of another person. It stores the id as
   `audit_log.agent_session_id` on the rows of the request, but only when
   no agent run or MCP session is bound. Such a row also gets
   `payload.session_from_client = true`. That key tells a CLI login

@@ -4,9 +4,9 @@
 # Backplane container image build + publish pipeline.
 #
 # Locked tag scheme (Goal #11 — artefact-distribution principle):
-#   PR (branch -> main)   : build only, do NOT push (verifies Dockerfile + deps),
-#                           plus a trivy scan of backend/uv.lock (see below).
-#                           Both jobs run on GitHub-hosted runners.
+#   PR (branch -> main)   : build only, do NOT push (verifies Dockerfile + deps).
+#                           The `build-pr` job, on a GitHub-hosted runner, with
+#                           a read-only token (see "Permissions" below).
 #   push to main          : publish :<git-sha> (immutable) + :main (moving target).
 #   push tag v*           : publish :v<x.y.z> (alongside :<sha> + :main from main push).
 #                           A pre-release tag keeps its full name: v1.0.0-rc.1 ->
@@ -22,6 +22,14 @@
 # QEMU + buildx make cross-arch builds work on a single amd64 runner; arm64
 # layers are emulated (3-5x slower than native, accepted per Dockerfile
 # header comment).
+#
+# Permissions: the workflow default is `contents: read`. Only the `build`
+# job, which never runs on a pull request, adds packages:write,
+# id-token:write and security-events:write. A same-repo pull request gets
+# the rights its workflow asks for, so with these rights at workflow level
+# a PR could change the Dockerfile and build with a token that can push
+# to GHCR and mint a signing identity. The PR build needs none of them.
+# Same layout as chart.yml (`validate` vs `publish`).
 #
 # Auth uses GITHUB_TOKEN with packages:write — no PATs. The first time the
 # workflow pushes to ghcr.io/evoila/meho, the GHCR package is created
@@ -47,7 +55,7 @@
 #   attest while the SARIF-upload steps still publish the CVE list.
 #
 # Cosign keyless signing (Task #34, ADR 0006):
-#   - id-token: write (granted in the permissions block) lets the runner mint
+#   - id-token: write (granted to the `build` job only) lets the runner mint
 #     a GitHub Actions OIDC token; cosign exchanges that token at Fulcio for
 #     a short-lived (~10-min) signing certificate, signs the manifest-list
 #     digest, and uploads the signature + certificate to the public Rekor
@@ -75,8 +83,8 @@
 #   - aquasecurity/trivy-action scans the quarantine digest for CVEs and emits
 #     SARIF. It runs BEFORE publish/sign/attest on main/tags with
 #     `exit-code: '1'`, so a fixable CRITICAL/HIGH CVE fails the run and gates
-#     promotion (it is not a PR merge gate — the step is skipped on
-#     pull_request, which never pushes). SARIF results land both on the GitHub
+#     promotion (it is not a PR merge gate — the `build` job does not run
+#     on pull_request, which never pushes). SARIF results land both on the GitHub
 #     Security tab (Code scanning alerts) and as a 30-day workflow artefact —
 #     and, because the two upload steps are guarded on the scan step's outcome
 #     (not the default success() gate), they publish even when the scan FAILS,
@@ -111,9 +119,6 @@ on:
 
 permissions:
   contents: read
-  packages: write          # push to ghcr.io/evoila/meho
-  id-token: write          # cosign keyless OIDC (Task #34, #35)
-  security-events: write   # upload trivy SARIF to the Security tab (Task #35)
 
 concurrency:
   # Pushes to main: one group per commit (the sha suffix), so a newer push
@@ -132,25 +137,84 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-pr:
+    name: Build backplane image (pull request, no push)
+    # Fork-PR guard: never execute arbitrary Dockerfile code from a fork.
+    # `docker/build-push-action` runs the Dockerfile, the canonical fork-PR
+    # compromise vector (GitHub Actions hardening guide, "Hardening for
+    # self-hosted runners"). #4626 keeps every fork guard as it is, also
+    # now that pull requests build on a hosted runner.
+    # Job-level (not step-level) so no step ever starts.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    # A pull request build never logs in, pushes or signs, so it needs
+    # nothing from our network (#4626, step 3) and no write rights.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45  # arm64 emulation under QEMU is 3-5x slower than native
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up QEMU (arm64 emulation for cross-build)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Compute image labels
+        # Same labels and created date as the `build` job, so the PR build
+        # runs the Dockerfile with the same build-args. No tag is used.
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        with:
+          images: ghcr.io/evoila/meho
+          tags: |
+            type=sha,format=long
+          flavor: |
+            latest=false
+
+      - name: Stage the Tailwind CLI for the image build
+        uses: ./.github/actions/stage-tailwind
+        with:
+          archs: amd64 arm64
+
+      - name: Build image (no push)
+        # The Dockerfile + dep-resolution gate. push=false: no registry
+        # write, and this job has no token that could do one.
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: backend
+          platforms: linux/amd64,linux/arm64
+          outputs: type=image,name=ghcr.io/evoila/meho,push=false
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            BUILD_DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+      - name: Show free disk space
+        # A hosted runner has less disk than our own machines. This line in
+        # the log shows how close a two-platform pull request build comes to
+        # the limit (#4626, step 3).
+        if: ${{ !cancelled() }}
+        run: df -h /
+
   build:
-    name: Build (and conditionally push) backplane image
-    # Fork-PR guard: never execute arbitrary Dockerfile code from a fork on the
-    # self-hosted runner pool. `docker/build-push-action` runs the Dockerfile,
-    # which on a self-hosted runner is the canonical fork-PR compromise vector
-    # (GitHub Actions hardening guide, "Hardening for self-hosted runners").
-    #   - push events (main, v*) -> github.event_name != 'pull_request' -> run.
-    #   - same-repo PRs (internal branches) -> head.repo.full_name == github.repository -> run.
-    #   - fork PRs -> head.repo.full_name != github.repository -> skip entirely.
-    # The OR short-circuits on push events, so the missing pull_request context
-    # on push is irrelevant. Job-level (not step-level) so no step ever starts.
-    # The guard stays now that pull requests build on a hosted runner (below):
-    # #4626 keeps every fork guard as it is.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # Pull requests build on a GitHub-hosted runner (#4626, step 3). A pull
-    # request build never logs in, pushes or signs, so it needs nothing from
-    # our network, and it no longer waits for a free slot on our own pool.
-    # Pushes to main and v* tags publish and sign, so they stay on our pool.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'meho-runners-ci' }}
+    name: Build, scan, publish and sign backplane image
+    # Push to main and v* tags only. Pull requests use `build-pr` above, so
+    # the write rights below are never given to a pull request run.
+    if: github.event_name == 'push'
+    # These runs publish and sign, so they stay on our pool.
+    runs-on: meho-runners-ci
+    permissions:
+      contents: read
+      packages: write          # push to ghcr.io/evoila/meho
+      id-token: write          # cosign keyless OIDC (Task #34, #35)
+      security-events: write   # upload trivy SARIF to the Security tab (Task #35)
     timeout-minutes: 45  # arm64 emulation under QEMU is 3-5x slower than native
     steps:
       - name: Checkout
@@ -177,9 +241,6 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GHCR
-        # PRs build only; no login needed and no GHCR credential available
-        # to the workflow on PRs from forks anyway.
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
@@ -242,17 +303,16 @@ jobs:
           # covering amd64 + arm64. Dockerfile is digest-pinned so the base
           # image resolves per-arch automatically.
           platforms: linux/amd64,linux/arm64
-          # Quarantine push (#284 / F15b). On push events, publish the
+          # Quarantine push (#284 / F15b). Publish the
           # manifest list to GHCR BY DIGEST ONLY — `push-by-digest=true`
           # writes the blobs and the index but creates NO tag, so nothing yet
           # advertises these bytes as a release. `steps.build.outputs.digest`
           # is the manifest-list digest the scan + promote + sign + attest
-          # steps below all reference. On PRs `push=false` keeps the old
-          # build-only verification (no registry write). Replaces the former
+          # steps below all reference. Replaces the former
           # `push:` + `tags:` inputs: those pushed the release aliases at build
           # time, before the scan, which is exactly the ordering this task
           # removes.
-          outputs: type=image,name=ghcr.io/evoila/meho,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+          outputs: type=image,name=ghcr.io/evoila/meho,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           # Build-identity stamps surfaced via GET /version (#631). The
           # Dockerfile already declares `ARG GIT_SHA` / `ARG BUILD_DATE`
@@ -278,22 +338,14 @@ jobs:
           provenance: true
           sbom: true
 
-      - name: Show free disk space
-        # A hosted runner has less disk than our own machines. This line in
-        # the log shows how close a two-platform pull request build comes to
-        # the limit (#4626, step 3).
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: df -h /
-
       - name: Echo and guard the quarantine digest
         # Surfaces the immutable manifest-list digest in workflow logs and
-        # fails loud if the build produced no digest on a push event. The
+        # fails loud if the build produced no digest. The
         # scan / promote / sign / attest steps all key off this exact digest;
         # an empty value would silently no-op the gate (e.g. if a future
         # buildx change stopped emitting the digest for push-by-digest), so
         # catching it here keeps the pipeline fail-closed rather than shipping
         # an unscanned, unsigned image.
-        if: github.event_name != 'pull_request'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         shell: bash
@@ -312,7 +364,6 @@ jobs:
         # sha256 (scripts/ci/install_tool.sh), and puts it on the PATH. The
         # scan step below runs with skip-setup-trivy, so it uses this file.
         # The version and the sha256 are in scripts/ci/tool-versions.env.
-        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
@@ -340,7 +391,7 @@ jobs:
         #     promote / sign / attest steps below all carry the implicit
         #     success() guard, so a red scan skips them and the scanned digest
         #     is never tagged as a release, signed, or attested. It is NOT a
-        #     PR merge gate — the `if:` below skips it on pull_request, which
+        #     PR merge gate — this job does not run on pull_request, which
         #     never pushes an image to scan; the "Python dependency scan" job in
         #     security-scan.yml checks the Python packages in backend/uv.lock
         #     on pull requests instead.
@@ -358,7 +409,6 @@ jobs:
         #     the trivy of the step before. Its vulnerability database comes
         #     from the action's cache, and trivy tries a second registry
         #     when the first one answers with an error.
-        if: github.event_name != 'pull_request'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           skip-setup-trivy: true
@@ -373,15 +423,15 @@ jobs:
 
       - name: Upload trivy SARIF to GitHub Security tab
         # SARIF upload surfaces findings under repo -> Security -> Code
-        # scanning alerts. Requires `security-events: write` at the job or
-        # workflow level — granted in the top-level permissions block.
+        # scanning alerts. Requires `security-events: write` — granted in
+        # this job's permissions block.
         #
         # Publish on a FAILED scan too — a red scan is exactly when the CVE
         # list must reach the Security tab — but stay skipped when the scan
-        # step was SKIPPED (the pull_request path, where it never ran). A bare
-        # `if:` is implicitly success()-gated, so the previous condition
+        # step was SKIPPED (an earlier step failed, so there is no SARIF). A
+        # bare `if:` is implicitly success()-gated, so the previous condition
         # dropped this upload on every red scan; the explicit `!cancelled()`
-        # opts out of that default and the outcome check restores the PR skip.
+        # opts out of that default and the outcome check keeps that skip.
         if: ${{ !cancelled() && steps.trivy.outcome != 'skipped' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
@@ -395,8 +445,8 @@ jobs:
         # Mirrors the SARIF upload as a downloadable artefact (30-day
         # retention) so operators can pull it via `gh run download` without
         # needing Security-tab access. Same fail-visible guard as the
-        # Security-tab upload above: publishes on a red scan, skips on the
-        # pull_request path where the scan step never ran.
+        # Security-tab upload above: publishes on a red scan, skips when the
+        # scan step never ran.
         if: ${{ !cancelled() && steps.trivy.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -421,7 +471,6 @@ jobs:
         # step; reading the tags from it (rather than interpolating a
         # `${{ }}` value into the shell) keeps the run block free of
         # expression-injected content.
-        if: github.event_name != 'pull_request'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         shell: bash
@@ -438,9 +487,7 @@ jobs:
           docker buildx imagetools create "${args[@]}" "ghcr.io/evoila/meho@${DIGEST}"
 
       - name: Ensure envsubst (gettext-base) — cosign-installer dep
-        # See chart.yml for context. Same PR-skip gate as the cosign step
-        # so PR-only builds don't burn apt time on a package they won't use.
-        if: github.event_name != 'pull_request'
+        # See chart.yml for context.
         shell: bash
         run: |
           if command -v envsubst >/dev/null 2>&1; then exit 0; fi
@@ -452,7 +499,6 @@ jobs:
         # has keyless-by-default semantics — no COSIGN_EXPERIMENTAL=1 needed.
         # SHA pinned per repo policy (every third-party action pins to a SHA;
         # the trailing comment carries the human-readable tag).
-        if: github.event_name != 'pull_request'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
 
       - name: Sign image with cosign (keyless OIDC)
@@ -475,7 +521,6 @@ jobs:
         # list digest, so this one invocation covers every per-arch child
         # manifest and every tag alias pointing at this digest (`:sha-<long>`,
         # `:main`, `:v<x.y.z>`).
-        if: github.event_name != 'pull_request'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
@@ -494,7 +539,6 @@ jobs:
         # scripts/ci/tool-versions.env.
         # When this step fails after three tries, the run fails: there is no
         # SBOM without Syft.
-        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
@@ -534,7 +578,6 @@ jobs:
         # `syft-version` is the version of the step before, so the action
         # finds that Syft in the tool cache and downloads nothing. A failure
         # of this step still fails the run.
-        if: github.event_name != 'pull_request'
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
           syft-version: ${{ steps.syft.outputs.version }}
@@ -559,7 +602,6 @@ jobs:
         #
         # Attest by digest (immutable) — the attestation binds to the manifest
         # list, so every tag alias and per-arch child is covered by one call.
-        if: github.event_name != 'pull_request'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
