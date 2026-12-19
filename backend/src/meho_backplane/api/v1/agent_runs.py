@@ -65,6 +65,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from fastapi import status as http_status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.types import Send
 
 from meho_backplane.agent.invocation import (
     RUN_INPUT_MAX_CHARS,
@@ -601,7 +602,10 @@ async def _events_generator(
     A client disconnect propagates as :class:`asyncio.CancelledError` into
     the pending iteration; the underlying loop's ``async with agent.iter``
     cleanup cancels the run, and the cancellation re-raises so the task tree
-    unwinds per asyncio's contract (Sonar S7497).
+    unwinds per asyncio's contract (Sonar S7497). A client that goes away
+    while a frame is sent leaves this generator at its ``yield``;
+    :class:`_ClosingStreamingResponse` then closes it, and the close reaches
+    the invoker's stream, which ends the run as cancelled.
 
     The work_ref binding (#1662) is held for the whole stream so the run row
     the stream creates inherits the change ticket; it resets when the
@@ -609,8 +613,32 @@ async def _events_generator(
     """
     invoker = get_agent_invoker()
     with _bound_work_ref(work_ref):
-        async for run_id, event in invoker.stream_events(operator, name, inputs):
-            yield _format_event(run_id, event)
+        async with contextlib.aclosing(invoker.stream_events(operator, name, inputs)) as events:
+            async for run_id, event in events:
+                yield _format_event(run_id, event)
+
+
+class _ClosingStreamingResponse(StreamingResponse):
+    """A :class:`StreamingResponse` that closes its event stream itself.
+
+    Starlette stops reading the stream when the client goes away while an
+    event is sent, but it does not close it. The run's cleanup (end the run,
+    store its cost) would then run later, by the garbage collector, in
+    another task, and fail there. This response closes the stream in its own
+    task, also when that task is cancelled.
+
+    The close enters no cancel scope of its own: the model's stream holds a
+    scope across its events, and it must leave that scope as the task's
+    current one. The run's final accounting does not stop at a cancel.
+    """
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            aclose = getattr(self.body_iterator, "aclose", None)
+            if aclose is not None:
+                await aclose()
 
 
 @router.post("/{name}/run/events")
@@ -663,7 +691,7 @@ async def run_agent_events(
             status_code=http_status.HTTP_429_TOO_MANY_REQUESTS,
             detail={"error": "budget_exceeded", "reason": exc.reason},
         ) from exc
-    return StreamingResponse(
+    return _ClosingStreamingResponse(
         _events_generator(operator, name, body.input, _header_work_ref(meho_work_ref)),
         media_type="text/event-stream",
         headers={
