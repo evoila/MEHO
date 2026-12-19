@@ -7,7 +7,9 @@ Two targets in one tenant that use the same secret against the same login
 address get the same key, so they share one token. A different secret, login
 address (scheme, host, port), tenant or login input gives a different key.
 An unset port is the scheme's default port. A target with no secret
-reference keeps a key of its own.
+reference keeps a key of its own. Two targets with one secret but different
+``secret_field_map`` values sign in as different users, so they get
+different keys.
 
 Fixture values are made up.
 """
@@ -36,6 +38,7 @@ class _Target:
     fqdn: str | None = None
     secret_ref: str | None = "targets/shared/svc-login"
     extras: Any = None
+    secret_field_map: Any = None
 
 
 def _target(**changes: Any) -> _Target:
@@ -146,3 +149,55 @@ def test_a_target_with_no_secret_reference_keeps_its_own_key() -> None:
     assert credential_cache_key(first) == target_cache_key(first)
     assert credential_cache_key(second) == target_cache_key(second)
     assert credential_cache_key(first) != credential_cache_key(_target(secret_ref=None))
+
+
+def test_a_different_secret_field_map_gives_a_different_key() -> None:
+    """One secret, two maps: the targets sign in as different users."""
+    plain = _target()
+    admin = _target(secret_field_map={"username": "admin_user", "password": "admin_pass"})
+    reader = _target(secret_field_map={"username": "read_user", "password": "read_pass"})
+    keys = {credential_cache_key(t) for t in (plain, admin, reader)}
+    assert len(keys) == 3
+
+
+def test_the_same_secret_field_map_shares_one_key() -> None:
+    """Order of the map entries does not matter; an empty map is the same as no map."""
+    first = _target(secret_field_map={"username": "u", "password": "p"})
+    second = _target(secret_field_map={"password": "p", "username": "u"})
+    assert credential_cache_key(first) == credential_cache_key(second)
+    assert credential_cache_key(_target(secret_field_map={})) == credential_cache_key(_target())
+
+
+def test_a_field_map_of_the_wrong_type_counts_as_no_map() -> None:
+    """Only a mapping is a field map, the same rule the secret read uses."""
+    for wrong in ("username=u", ["username", "u"], 0):
+        assert credential_cache_key(_target(secret_field_map=wrong)) == credential_cache_key(
+            _target()
+        ), wrong
+
+
+def test_the_field_map_does_not_count_for_another_secret() -> None:
+    """The map applies only to the target's own secret, never to a secret reference override."""
+    shared = "targets/shared/provider"
+    mapped = _target(secret_field_map={"username": "other_user"})
+    assert credential_cache_key(mapped, secret_ref=shared) == credential_cache_key(
+        _target(), secret_ref=shared
+    )
+    own = mapped.secret_ref
+    assert credential_cache_key(mapped, secret_ref=own) == credential_cache_key(mapped)
+    assert credential_cache_key(mapped, secret_ref=own) != credential_cache_key(
+        _target(), secret_ref=own
+    )
+
+
+def test_one_field_map_in_two_tenants_stays_apart() -> None:
+    field_map = {"username": "admin_user"}
+    in_a = _target(secret_field_map=field_map)
+    in_b = _target(tenant_id=_TENANT_B, secret_field_map=field_map)
+    assert credential_cache_key(in_a) != credential_cache_key(in_b)
+
+
+def test_the_field_map_sits_before_the_login_inputs() -> None:
+    key = credential_cache_key(_target(secret_field_map={"username": "u"}), "domain-a")
+    assert key[5] == '[["username", "u"]]'
+    assert key[6] == "domain-a"

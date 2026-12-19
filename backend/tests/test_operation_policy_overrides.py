@@ -48,7 +48,6 @@ from meho_backplane.auth.fresh_sign_in import fresh_sign_in_challenge, has_fresh
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.policy.op_edit import (
-    EDIT_NEEDS_PERSON,
     OTHER_TENANT_REFUSAL,
     register_policy_op_edit_operations,
 )
@@ -72,6 +71,7 @@ from meho_backplane.operations.ingest import (
     ReviewService,
     register_ingested_operations,
 )
+from meho_backplane.operations.ingest.person_only import CONNECTOR_SETUP_PERSON_ONLY
 from meho_backplane.operations.op_policy import OpPolicyEditError, OverrideNotFoundError
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import get_settings
@@ -1090,7 +1090,8 @@ async def test_rest_service_login_cannot_ask_to_turn_approval_off(embedding: Asy
     await _register_for_rest(embedding, requires_approval=True)
     response, report = _patch(_SERVICE, _OFF)
     assert response.status_code == 403, response.text
-    assert response.json()["detail"] == EDIT_NEEDS_PERSON
+    # The route lets only a person edit an operation, before the edit is checked.
+    assert response.json()["detail"] == f"human_principal_required: {CONNECTOR_SETUP_PERSON_ONLY}"
     assert report.json() == {"overrides": []}
     assert await _waiting() == []
 

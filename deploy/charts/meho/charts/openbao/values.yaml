@@ -12,7 +12,7 @@
 # - two Services, both reaching a locked ("sealed") pod: `<release>-vault`
 #   on port 8200 (plain HTTP inside the namespace) and the headless
 #   `<release>-vault-internal` for the pod's own DNS name;
-# - a NetworkPolicy, off by default;
+# - a NetworkPolicy, on by default;
 # - a ClusterRoleBinding to `system:auth-delegator`, only with
 #   `authDelegator: true`.
 #
@@ -112,11 +112,11 @@ service:
   # -- Service port. Pods reach OpenBao at `http://<release>-vault:<port>`.
   port: 8200
 
-# -- The subchart's own ingress NetworkPolicy. Off by default. It selects the
-# OpenBao pod and admits port 8200 only from the backplane pods and the
-# peers in `extraFrom`.
+# -- The subchart's own ingress NetworkPolicy. On by default. It selects the
+# OpenBao pod and admits port 8200 only from the backplane pods, the
+# `vault-init` Job and the peers in `extraFrom`. Every other pod is refused.
 networkPolicy:
-  enabled: false
+  enabled: true
   # -- Labels of the backplane pods (the parent chart's selector labels).
   # The release's `app.kubernetes.io/instance` label is added.
   backplanePodLabels:

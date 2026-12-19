@@ -437,10 +437,14 @@ func pathEscape(segment string) string {
 // cut. Same shape as the operation-package helper; kept here to
 // avoid the import-cycle the cmd → cmd/operation → cmd path would
 // create.
+// It first escapes characters a terminal does not print as text
+// (output.SafeText), so a server value in a table cell cannot move the
+// cursor or change the reading order.
 func truncate(s string, maxLen int) string {
 	if maxLen < 1 {
 		return ""
 	}
+	s = output.SafeText(s)
 	runes := []rune(s)
 	if len(runes) <= maxLen {
 		return s

@@ -34,6 +34,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Sensor, SensorCadenceKind, Target
 from meho_backplane.scheduler.cron import next_fire_after
 from meho_backplane.spaces.models import ResourceAssignment, Space, SpaceMember
+from meho_backplane.targets.caller_view import rows_in_view, view_hides_rows
 
 __all__ = ["check_is_fresh", "health_state", "spaces_overview"]
 
@@ -156,19 +157,21 @@ async def _load(
 
 async def _targets_and_sensors(
     session: AsyncSession, tenant_id: uuid.UUID, target_ids: set[uuid.UUID]
-) -> tuple[dict[uuid.UUID, Target], dict[str, list[Sensor]]]:
+) -> tuple[dict[uuid.UUID, Target], set[uuid.UUID], dict[str, list[Sensor]]]:
+    """The live targets in the caller's view, the live ones outside it, and their checks."""
     if not target_ids:
-        return {}, {}
-    targets = {
-        t.id: t
-        for t in await session.scalars(
+        return {}, set(), {}
+    live = list(
+        await session.scalars(
             select(Target).where(
                 Target.tenant_id == tenant_id,
                 Target.id.in_(target_ids),
                 Target.deleted_at.is_(None),
             )
         )
-    }
+    )
+    targets = {t.id: t for t in await rows_in_view(live)}
+    hidden = {t.id for t in live} - set(targets)
     names = {t.name for t in targets.values()}
     by_name: dict[str, list[Sensor]] = defaultdict(list)
     if names:
@@ -179,7 +182,28 @@ async def _targets_and_sensors(
             name = sensor.target.get("name") if isinstance(sensor.target, dict) else None
             if isinstance(name, str) and name in names:
                 by_name[name].append(sensor)
-    return targets, by_name
+    return targets, hidden, by_name
+
+
+def _in_view(
+    row: ResourceAssignment,
+    targets: dict[uuid.UUID, Target],
+    hidden: set[uuid.UUID],
+    hides_rows: bool,
+) -> bool:
+    """Whether the caller may see the assignment *row*.
+
+    The rule of ``spaces.drift``: when the view can leave out rows, only an
+    assignment of a target in the view, or one that names no target (a
+    service or a fact), is shown. So a removed target, whose connector is
+    not known, is left out. With the view of the whole tenant, only a live
+    target outside it is left out.
+    """
+    if hides_rows:
+        return row.target_id in targets or (
+            row.target_id is None and row.kind not in ("target", "object")
+        )
+    return row.target_id not in hidden
 
 
 async def spaces_overview(
@@ -188,7 +212,9 @@ async def spaces_overview(
     """Show spaces with owner, members, assigned systems, versions and health.
 
     Op-id: ``spaces.overview``. Targetless and read-only. The tenant comes
-    from *operator*. A space of another tenant is never shown.
+    from *operator*. A space of another tenant is never shown. An assignment
+    of a target outside the caller's view (an MCP profile or a hosted
+    agent's connector list) is left out, the same as in ``spaces.drift``.
     """
     require_enabled()
     space_id = parse_uuid(params, "space_id") if params.get("space_id") else None
@@ -199,15 +225,18 @@ async def spaces_overview(
         target_ids = {
             a.target_id for rows in assignments.values() for a in rows if a.target_id is not None
         }
-        targets, sensors_by_name = await _targets_and_sensors(
+        targets, hidden, sensors_by_name = await _targets_and_sensors(
             session, operator.tenant_id, target_ids
         )
+    hides_rows = view_hides_rows()
     out: list[dict[str, Any]] = []
     for space in spaces:
         current = members.get(space.id, [])
         left = owner_left(current)
         entries: list[dict[str, Any]] = []
         for row in assignments.get(space.id, []):
+            if not _in_view(row, targets, hidden, hides_rows):
+                continue
             entry = assignment_dict(row)
             found = targets.get(row.target_id) if row.target_id is not None else None
             entry.update(

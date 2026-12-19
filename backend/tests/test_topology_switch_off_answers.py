@@ -100,7 +100,7 @@ def _connector_returning(hints: TopologyHints) -> Iterator[None]:
             "meho_backplane.topology.refresh.get_or_create_connector_instance",
             return_value=_Connector(),
         ),
-        patch("meho_backplane.topology.refresh.ensure_refresh_in_read_scope", new=AsyncMock()),
+        patch("meho_backplane.topology.refresh.ensure_live_read_allowed", new=AsyncMock()),
         patch("meho_backplane.topology.refresh.forget_target_if_changed", new=AsyncMock()),
     ):
         yield

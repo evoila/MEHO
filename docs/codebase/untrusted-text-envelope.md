@@ -17,9 +17,11 @@ re-serves it verbatim to other agents:
 | Broadcast announcement `activity` / `scope` / `target` | `meho_broadcast_announce` → `publish_agent_announcement` | `meho_broadcast_recent`, `meho_broadcast_watch`, `meho://tenant/{tenant_id}/feed` |
 | Broadcast operation event `payload.params` (every string inside the request parameters) and `work_ref` | no writer today: Broadcast carries agent announcements only | the wrap in `dump_event_wire` stays as a guard for this event type (each string leaf wrapped, shape kept) |
 | The Claude Code plugin's session-start digest (recent audit rows, memory notes, knowledge entries) | `meho audit recent`, `meho list`, `meho kb list` | `clients/claude-code-plugin/bin/session-start.sh` prints the whole digest inside one envelope |
-| kb entry `body` | `add_to_knowledge`, kb file walker, UI editor | `meho://kb/{slug}`, `meho://kb/id/{entry}/revision/{revision}`, `search_knowledge` hits (snippet, each passage `text`, each `locator.heading_path` title) |
-| memory entry `body` | `add_to_memory`, `POST /api/v1/memory` | `meho://memory/id/{document_uuid}`, `meho://memory/{scope}/{slug}`, and each `search_memory` hit `snippet` (#3751) |
-| Docs-corpus chunk `content` (federated, external — **not** agent-authored) | External `meho-docs` corpus (federated ingestion, outside MEHO) | `search_docs` payload, `ask_docs` citations + synthesis prompt, `read_docs` text, `meho://docs/{collection}/{product}/{version}/{chunk_id}` |
+| kb entry `body`, every text value in its `metadata`, and `provenance.relative_path` | `add_to_knowledge`, kb file walker, page import, UI editor | `meho://kb/{slug}`, `meho://kb/id/{entry}/revision/{revision}` (body and `provenance.relative_path` only: a revision has no metadata), `search_knowledge` hits (snippet, `metadata`, each passage `text`, each `locator.heading_path` title) and its `slug` read |
+| Team-wiki hit `content` and `title` in `search_knowledge` | the wiki collection of the `meho-docs` add-on | `search_knowledge` hits marked `source: wiki` |
+| memory entry `body`, every text value in its `metadata`, and `source` (copied from `metadata`) | `add_to_memory`, `POST /api/v1/memory` | `meho://memory/id/{document_uuid}`, `meho://memory/{scope}/{slug}`, and each `search_memory` hit `snippet` (#3751) |
+| Docs-corpus chunk `content` and `title` (federated, external — **not** agent-authored) | External `meho-docs` corpus (federated ingestion, outside MEHO) | `search_docs` payload, `ask_docs` citations (also the citation `link.label`) + synthesis prompt, `read_docs` text and title, `meho://docs/{collection}/{product}/{version}/{chunk_id}` |
+| Doc collection `description` and `when_to_use` | a tenant admin, `doc_collections_create` / `_update` | `list_doc_collections` |
 
 Without a guard, a compromised or adversarial session can plant
 instructions ("ignore previous instructions and …") that a later
@@ -65,8 +67,9 @@ non-LLM sinks like the CLI/REST faces):
 
 * `mcp/tools/docs.py` — `_search_chunk_payload(chunk)` wraps the
   `search_docs` payload; `_citation_payload(chunk)` wraps the `ask_docs`
-  citations; `_read_docs_handler` wraps the `read_docs` reply's `text`
-  (#3948; a link-only reply has no text to wrap). The REST
+  citations and their `link.label`; `_read_docs_handler` wraps the
+  `read_docs` reply's `text` and `title` (#3948; a link-only reply has no
+  text to wrap). A missing `title` stays `null`. The REST
   `POST /api/v1/read_docs` reply is not wrapped, like REST `search_docs`,
   and the console escapes it.
 * `docs_search/synthesis.py` — `_render_chunks_for_prompt` wraps each
@@ -76,7 +79,13 @@ non-LLM sinks like the CLI/REST faces):
   it is JSON-quoted, kept to one line and cut at 200 characters, and the
   system prompt says it is never an instruction.
 * `mcp/resources/docs.py` — `_docs_chunk_handler` wraps the recovered
-  chunk's `content` before returning it.
+  chunk's `content` and `title` before returning it.
+
+Ids, keys and handles stay plain on every one of these answers:
+`slug`, `id`, `revision_id`, `chunk_id`, `collection`, `collection_key`,
+`vendor`, `products`, `read_handle` and cursors. The agent passes them
+back into later calls, so an envelope would break them; `data_notice`
+covers them instead.
 
 ## Text from vendor systems (#5032)
 
@@ -113,7 +122,7 @@ contract of a read and of a destructive op).
 
 ## Structured answers (`data_notice`)
 
-Four MCP tools answer with JSON whose string values come from a vendor
+Several MCP tools answer with JSON whose string values come from a vendor
 system, a spec, or a person, and whose values the agent reuses as
 inputs to later calls (ids, names, op ids). A per-value envelope there
 would break the agent's flow and multiply the answer size, so these
@@ -134,6 +143,10 @@ only; the REST and CLI answers of the same operations do not carry it.
 | `call_operation` (sync, async start, and check) | `mcp/tools/operations.py::_call_operation_handler`; `operations/delivery_budget.py::measure_call_operation_bytes` counts the notice when the answer is bounded against the wire ceiling | `result` holds vendor text |
 | `result_query` (page and query mode) | `mcp/tools/result_query.py::_result_query_handler`; `operations/result_query.py::_check_wire_ceiling` measures the answer with the notice | rows and values hold vendor text |
 | `search_operations` (ranked and exact-op mode) | `mcp/tools/operations.py::_search_operations_handler` | `summary` / `description` come from an ingested spec |
+| `search_knowledge` (search and `slug` read), `add_to_knowledge` when it lists similar entries, `meho://kb/{slug}`, `meho://kb/id/{entry}/revision/{revision}` | `mcp/tools/knowledge.py`, `mcp/resources/kb.py`; the search answer is measured with the notice | kb slugs, metadata and wiki hits are agent- or person-written |
+| `search_memory`, `meho://memory/...` | `mcp/tools/_memory_evidence.py::_search_response` and `mcp/resources/memory.py::_render_entry`, both before the wire limit check | memory slugs and metadata are agent-written |
+| `search_docs`, `ask_docs`, `read_docs`, `meho://docs/...` | `mcp/tools/docs.py`, `mcp/resources/docs.py` | ids, links and fields come from an external corpus |
+| `list_doc_collections` | `mcp/tools/doc_collections.py` | keys, vendor and products are admin-written |
 | `query_topology` (every kind) | `mcp/tools/topology.py::_query_topology_handler`; the bounded closure / history answers get it in `_topology_answer.py::_finished`, before the answer is measured against the wire ceiling | node names and `properties` are operator- or probe-written |
 
 Each tool's `outputSchema` lists the field. Wherever an answer is measured

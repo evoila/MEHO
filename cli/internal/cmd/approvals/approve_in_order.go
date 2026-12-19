@@ -148,13 +148,23 @@ func runInOrder(cmd *cobra.Command, opts inOrderOpts) error {
 	if cerr != nil {
 		return cerr
 	}
-	items, err := fetchList(cmd.Context(), client, listOpts{
+	items, more, err := fetchList(cmd.Context(), client, listOpts{
 		StatusFilter: "all",
 		WorkRef:      opts.WorkRef,
 		Order:        "oldest",
 	})
 	if err != nil {
 		return routeRequestError(cmd, backplaneURL, err, opts.JSONOut)
+	}
+	if more {
+		// The steps are approved in order; a cut list would end the run
+		// early and report it as complete.
+		return output.RenderError(cmd.ErrOrStderr(),
+			output.Unexpected(fmt.Sprintf(
+				"change ticket %q has more approval requests than one list call returns (%d); "+
+					"approve them by id instead", opts.WorkRef, len(items))),
+			opts.JSONOut,
+		)
 	}
 	if len(items) == 0 {
 		return output.RenderError(cmd.ErrOrStderr(),

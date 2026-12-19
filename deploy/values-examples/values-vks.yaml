@@ -37,7 +37,7 @@ ingress:
     # use your name if you changed it.
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
 networkPolicy:
-  # Only Traefik may reach the backplane.
+  # Only Traefik may reach the backplane and the Keycloak login page.
   ingressControllerNamespace: traefik
 # The web console at https://<host>/ui/. Off by default in the chart. The
 # install makes its Secret `<release>-core-ui-auth`. With a release name
@@ -54,19 +54,7 @@ corePostgres:
   persistence:
     # Empty = the cluster's default StorageClass.
     storageClass: ""
-coreKeycloak:
-  # Off by default. On: only the backplane, OpenBao, the setup Jobs and
-  # Traefik (for browser and CLI logins) reach Keycloak.
-  networkPolicy:
-    enabled: true
-    extraFrom:
-      - namespaceSelector:
-          matchLabels:
-            kubernetes.io/metadata.name: traefik
 coreVault:
   persistence:
     # Empty = the cluster's default StorageClass.
     storageClass: ""
-  # Off by default. On: only the backplane and its setup Job reach OpenBao.
-  networkPolicy:
-    enabled: true

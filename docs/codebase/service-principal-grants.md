@@ -711,11 +711,15 @@ call without a target is refused unless the scope has the "no target"
 entry. The check reads one row and writes nothing, so `preview_operation`
 reports the same verdict (`policy_verdict=deny`).
 
-**A topology refresh** follows the scope too. `POST /api/v1/topology/refresh/{target_name}`
-and the console refresh read the target through its connector without the
-policy gate, so the refresh service checks the scope itself
-(`topology/refresh_read_scope.py`). A target outside the scope gets 403
-`read_scope_denied`, and MEHO does not call the connector.
+**A topology refresh and a target discovery** follow the scope too.
+`POST /api/v1/topology/refresh/{target_name}`, the console refresh and
+`GET /api/v1/targets/discover` read through a connector without the policy
+gate, so they check the scope themselves (`operations/live_read_gate.py`).
+A target outside the scope gets 403 `read_scope_denied`, and MEHO does not
+call the connector. A discovery without a seed target needs the scope's
+"no target" entry. The same check refuses an agent whose grants do not let
+it run `topology.refresh` or `targets.discover` at once (also the agent of
+a hosted agent run), a revoked agent login and a runner login.
 
 What the scope does not change:
 

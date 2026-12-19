@@ -180,7 +180,11 @@ surfaces. Under the hit rate and the precision it prints two more lines:
 `authorize_tenant_scope` (own tenant, or a `platform_admin` filter →
 403 otherwise), parses `since` / `until` (relative `<N>d`/`<N>h` or
 ISO-8601, reusing `retrieval.usage.parse_since`; `until` defaults to
-now; malformed → 400), binds the audit overrides
+now; malformed → 400). A window wider than 90 days (`MAX_WINDOW`), or one
+where `until` is not later than `since`, is refused with 400: each fetch
+loads the matching rows of the window into memory, so the window is the
+bound on what one call reads. The earliest announcement per session is
+picked in SQL (`GROUP BY run_id`), so one row per session comes back. It then binds the audit overrides
 (`audit_op_id="meho.audit.reflex"`, `audit_op_class="audit_query"`)
 so the audit row is tagged as an audit query (locked decision 3), then calls
 `compute_reflex_report`. `audit_row_count` is bound to the total

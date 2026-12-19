@@ -3,9 +3,11 @@
 
 """``meho_agents_grant_create`` and ``meho_agent_principals_register`` are for people.
 
+So is ``meho_agent_principals_revoke``.
+
 * A service or runner login with ``tenant_admin`` and ``mcp:admin`` gets
-  ``-32602`` with ``human_principal_required`` on both tools, and nothing
-  is written.
+  ``-32602`` with ``human_principal_required`` on these tools, and nothing
+  is written: no grant, no new agent, and the agent stays active.
 * The same holds when MEHO infers the kind from the token: a
   client-credentials token without a ``principal_kind`` claim.
 * A person with ``tenant_admin`` still creates a grant.
@@ -56,6 +58,7 @@ _CALLS: dict[str, dict[str, Any]] = {
         "expires_at": "2099-01-01T00:00:00Z",
     },
     "meho_agent_principals_register": {"name": "new-agent"},
+    "meho_agent_principals_revoke": {"name": "inventory"},
 }
 
 
@@ -112,6 +115,12 @@ async def _seed_agent_principal() -> None:
         )
 
 
+async def _revoked_agents() -> int:
+    async with get_sessionmaker()() as session:
+        query = select(func.count()).select_from(AgentPrincipal).where(AgentPrincipal.revoked)
+        return int((await session.execute(query)).scalar_one())
+
+
 async def _count(model: type[AgentPermission] | type[AgentPrincipal]) -> int:
     async with get_sessionmaker()() as session:
         return int((await session.execute(select(func.count()).select_from(model))).scalar_one())
@@ -135,6 +144,7 @@ async def test_a_machine_login_with_tenant_admin_is_refused(kind: PrincipalKind,
     _assert_refused(body, tool)
     assert await _count(AgentPermission) == 0
     assert await _count(AgentPrincipal) == 1
+    assert await _revoked_agents() == 0
 
 
 @pytest.mark.asyncio

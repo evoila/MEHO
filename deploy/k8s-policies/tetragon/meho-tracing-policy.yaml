@@ -13,9 +13,12 @@
 #     list below.
 #
 # The policy only reports events (action Post); it blocks nothing. It
-# holds for pods with the label app.kubernetes.io/name=meho in every
-# namespace: the backplane and its jobs. If you set nameOverride in the
-# chart values, change the label below to match. See ../README.md.
+# holds for pods with the label app.kubernetes.io/part-of=meho in every
+# namespace: every pod that runs the MEHO image, so the backplane, the
+# database migration, the core's setup Jobs and the update Job. The setup
+# and update Jobs have no app.kubernetes.io/name label. If you set
+# nameOverride in the chart values, change the label below to match. See
+# ../README.md.
 
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
@@ -24,7 +27,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: meho
+      app.kubernetes.io/part-of: meho
   kprobes:
     # A program starts. Reports it when the program is a shell.
     - call: security_bprm_creds_for_exec

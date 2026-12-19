@@ -67,7 +67,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.settings import get_settings
 
-from ._vault_fakes import _FakeClient, install_fake_vault
+from ._vault_fakes import _FakeClient, empty_list_404, install_fake_vault
 
 _OP_ID = "vault.kv.folder.delete"
 _CONNECTOR_ID = "vault-1.x"
@@ -130,7 +130,7 @@ class _Tree:
                 head, sep, _tail = rest.partition("/")
                 names.add(head + sep)
         if not names:
-            raise hvac.exceptions.InvalidPath("no keys")
+            raise empty_list_404()
         return {"data": {"keys": sorted(names)}}
 
     def read_secret_metadata(

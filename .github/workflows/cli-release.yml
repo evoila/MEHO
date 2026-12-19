@@ -155,7 +155,7 @@ jobs:
           cache-dependency-path: cli/go.sum
 
       - name: Set up Node (Claude Desktop .mcpb bundle)
-        # Node provides `npx` for the pinned `@anthropic-ai/mcpb` CLI that
+        # Node provides `npm` for the pinned `@anthropic-ai/mcpb` CLI that
         # packs the Claude Desktop bundle (see the build/attach step after
         # GoReleaser). Same pin as dependency-license-check.yml so one
         # supply-chain audit covers both Node setups.

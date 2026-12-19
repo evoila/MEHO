@@ -64,7 +64,9 @@ properties. Two helpers cover them:
   stay usable as inputs to later calls (ids, names), so a per-value
   envelope would break the agent's flow. ``call_operation``,
   ``result_query``, ``search_operations`` and ``query_topology`` carry
-  it.
+  it. The kb, memory, docs and doc-collection reads carry it too, next
+  to the envelopes on their free-text fields (metadata, titles,
+  collection texts); their ids and keys stay plain.
 
 Why wrap at the read boundary (not at publish/write time)
 =========================================================
