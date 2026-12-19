@@ -11,13 +11,13 @@ tools that mirror the REST surface (``/api/v1/agent-principals``):
 * ``meho_agent_principals_register`` — register a new agent principal
   (create Keycloak client + DB row). Role: ``tenant_admin``.
 * ``meho_agent_principals_revoke`` — revoke an agent principal (kill
-  switch). Role: ``tenant_admin``.
+  switch). Role: ``tenant_admin``, and only a person.
 
 RBAC is enforced at two layers: the registry filter hides write tools
 from non-admins in ``tools/list``, and the dispatcher re-checks at
 call time.
-``meho_agent_principals_register`` also needs a person, as on REST:
-its handler calls
+``meho_agent_principals_register`` and ``meho_agent_principals_revoke``
+also need a person, as on REST: their handlers call
 :func:`~meho_backplane.mcp.human_only.ensure_human_mcp_caller` first, so
 an agent, service or runner login gets ``human_principal_required``.
 
@@ -292,10 +292,21 @@ register_mcp_tool(
 # ---------------------------------------------------------------------------
 
 
+def _revoke_caller_check(operator: Operator) -> None:
+    """Refuse a machine login on the revoke tool, before the input check."""
+    ensure_human_mcp_caller(
+        operator,
+        "meho_agent_principals_revoke",
+        "A person revokes an agent principal in the operator console, or with the "
+        "CLI: `meho agent-principal revoke <name>`.",
+    )
+
+
 async def _revoke_handler(
     operator: Operator,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
+    _revoke_caller_check(operator)
     name = _require_name(arguments)
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["revoke"],
@@ -331,7 +342,7 @@ register_mcp_tool(
             "and marks the DB row revoked. "
             "In-flight tokens remain valid until their exp. "
             "Returns the updated principal record. "
-            "Requires tenant_admin."
+            "Requires tenant_admin, and only a person may call it."
         ),
         inputSchema={
             "type": "object",
@@ -346,6 +357,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=_revoke_caller_check,
     ),
     handler=_revoke_handler,
 )

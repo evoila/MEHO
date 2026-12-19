@@ -75,7 +75,7 @@ from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.operations.delivery_budget import measure_delivered_wire_bytes
 from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import Settings, get_settings
-from meho_backplane.untrusted_text import BLOCK_START
+from meho_backplane.untrusted_text import BLOCK_START, wrap_untrusted_text
 from tests._kb_embedding_stub import fake_embedding_service
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
@@ -299,7 +299,7 @@ async def test_wiki_hits_come_next_to_the_store_hits() -> None:
     assert wiki_hit["source"] == "wiki"
     assert wiki_hit["collection"] == _WIKI
     assert wiki_hit["source_url"].endswith(f"/blob/abc123/{_PAGE_PATH}")
-    assert wiki_hit["title"] == "Snapshot limits"
+    assert wiki_hit["title"] == wrap_untrusted_text("Snapshot limits")
     assert wiki_hit["content"].startswith(BLOCK_START)
     assert response["wiki"] == {
         "collection": _WIKI,

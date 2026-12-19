@@ -233,8 +233,8 @@ def test_logout_with_two_values_revokes_no_session_and_clears_the_cookie(
     with respx.mock(assert_all_called=False) as mock_router:
         mock_router.get(f"{DEFAULT_ISSUER}/.well-known/openid-configuration").respond(404)
         client = TestClient(_session_app(), follow_redirects=False)
-        response = client.get("/ui/auth/logout", headers={"cookie": _two_values(*pair)})
-    assert response.status_code == 302
+        response = client.post("/ui/auth/logout", headers={"cookie": _two_values(*pair)})
+    assert response.status_code == 303
     assert not _is_revoked(valid)
     set_cookie = response.headers["set-cookie"].lower()
     assert set_cookie.startswith(f"{SESSION_COOKIE_NAME.lower()}=")
@@ -246,8 +246,8 @@ def test_logout_with_one_value_revokes_the_session() -> None:
     with respx.mock(assert_all_called=False) as mock_router:
         mock_router.get(f"{DEFAULT_ISSUER}/.well-known/openid-configuration").respond(404)
         client = TestClient(_session_app(), follow_redirects=False)
-        response = client.get(
+        response = client.post(
             "/ui/auth/logout", headers={"cookie": f"{SESSION_COOKIE_NAME}={session_id}"}
         )
-    assert response.status_code == 302
+    assert response.status_code == 303
     assert _is_revoked(session_id)

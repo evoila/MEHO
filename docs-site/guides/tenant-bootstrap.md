@@ -98,9 +98,11 @@ each change is approved and stored in the audit log.
 
 !!! note "On a Linux server (install form 2)"
 
-    You cannot follow this guide yourself yet. The Keycloak target needs
-    a Keycloak admin login, and on this form that login is inside the
-    built-in Kubernetes. See
+    This guide works through a Keycloak target: MEHO's own Keycloak,
+    registered in MEHO with a Keycloak admin login. The install of this
+    form registers no such target. To add people to your tenant, open the
+    Keycloak admin console with `sudo meho-host keycloak-console on`, and
+    follow
     [Add more people](../install/form-2-linux-server.md#add-more-people).
 
 ## Step 1: Make the tenant UUID

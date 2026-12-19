@@ -1076,3 +1076,75 @@ def test_human_admin_passes_kind_gate_on_register(client: TestClient) -> None:
         headers = {"Authorization": f"Bearer {_token(key)}"}
         response = client.post("/api/v1/agent-principals", json={}, headers=headers)
     assert response.status_code == 422, response.text
+
+
+async def _seed_agent_row(name: str) -> None:
+    async with get_sessionmaker()() as session:
+        session.add(
+            AgentPrincipal(
+                tenant_id=_TENANT_A,
+                name=name,
+                keycloak_client_id=f"agent-{name}",
+                keycloak_internal_id=_KC_INTERNAL_ID,
+                owner_sub="owner-sub",
+                created_by_sub="creator-sub",
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", _MACHINE_KINDS)
+@pytest.mark.parametrize("tenant_id", [_TENANT_A, _TENANT_B], ids=["same-tenant", "other-tenant"])
+async def test_machine_principal_denied_on_revoke(
+    client: TestClient, kind: str, tenant_id: uuid.UUID
+) -> None:
+    """A machine tenant_admin cannot revoke an agent: 403, Keycloak untouched, row active.
+
+    A machine login of another tenant gets the same 403 before any lookup.
+    """
+    await _seed_tenants()
+    await _seed_agent_row("inventory")
+    key = make_rsa_keypair(f"kid-machine-revoke-{kind}")
+    token = mint_token(
+        key,
+        sub="machine-admin",
+        tenant_role=TenantRole.TENANT_ADMIN.value,
+        tenant_id=str(tenant_id),
+        principal_kind=kind,
+    )
+    factory = _mock_kc_ok()
+    with (
+        patch("meho_backplane.auth.agent_principals.KeycloakAdminClient.from_settings", factory),
+        respx.mock as r,
+    ):
+        mock_discovery_and_jwks(r, public_jwks(key))
+        response = client.delete(
+            "/api/v1/agent-principals/inventory/revoke",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert response.status_code == 403, response.text
+    detail = response.json()["detail"]
+    assert detail.startswith("human_principal_required"), detail
+    assert "meho agent-principal revoke" in detail
+    factory.return_value.disable_client.assert_not_awaited()
+    (row,) = await _fetch_principals(_TENANT_A)
+    assert row.revoked is False
+
+
+@pytest.mark.asyncio
+async def test_operator_person_still_gets_insufficient_role_on_revoke(client: TestClient) -> None:
+    """A person below tenant_admin passes the person check and gets the role answer."""
+    await _seed_tenants()
+    await _seed_agent_row("inventory")
+    key = make_rsa_keypair("kid-operator-revoke")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        response = client.delete(
+            "/api/v1/agent-principals/inventory/revoke",
+            headers={"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"},
+        )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "insufficient_role"
+    (row,) = await _fetch_principals(_TENANT_A)
+    assert row.revoked is False

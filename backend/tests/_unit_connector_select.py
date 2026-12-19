@@ -90,6 +90,7 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_typed_connectors_metadata.py",
     "tests/cross/test_destructive_builder_conformance.py",
     "tests/cross/test_credential_write_preview_conformance.py",
+    "tests/cross/test_credential_ops_own_approval.py",
     "tests/cross/test_blast_radius_preview_marks.py",
     "tests/cross/test_operations_jsonflux_conformance.py",
     "tests/cross/test_broadcast_classifier_coverage.py",

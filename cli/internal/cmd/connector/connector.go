@@ -627,10 +627,14 @@ func loadTextFlag(cmd *cobra.Command, name string) (value string, present bool, 
 // UTF-8 in group names / when_to_use strings survives without
 // producing an invalid UTF-8 cut. Same implementation as the
 // operation sibling — duplicated to avoid an import cycle.
+// It first escapes characters a terminal does not print as text
+// (output.SafeText), so a server value in a table cell cannot move the
+// cursor or change the reading order.
 func truncate(s string, maxLen int) string {
 	if maxLen < 1 {
 		return ""
 	}
+	s = output.SafeText(s)
 	runes := []rune(s)
 	if len(runes) <= maxLen {
 		return s

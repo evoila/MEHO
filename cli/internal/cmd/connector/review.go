@@ -154,7 +154,7 @@ func printReviewTable(w io.Writer, r *api.ConnectorReviewPayload) {
 	}
 	dispatchable := r.Dispatchable != nil && *r.Dispatchable
 	fmt.Fprintf(w, "%s (%s/%s/%s) — %s — %s — %d group(s), %d op(s)\n",
-		r.ConnectorId, r.Product, r.Version, r.ImplId,
+		output.SafeText(r.ConnectorId), output.SafeText(r.Product), output.SafeText(r.Version), output.SafeText(r.ImplId),
 		rollup, kindCell(kind, dispatchable),
 		len(r.Groups), r.TotalOpCount,
 	)
@@ -199,10 +199,10 @@ func printReviewTable(w io.Writer, r *api.ConnectorReviewPayload) {
 	}
 	for _, g := range r.Groups {
 		fmt.Fprintf(w, "\n[%s] %s — review_status=%s — %d op(s)\n",
-			g.GroupKey, g.Name, g.ReviewStatus, g.OpCount,
+			output.SafeText(g.GroupKey), output.SafeText(g.Name), output.SafeText(g.ReviewStatus), g.OpCount,
 		)
 		if g.WhenToUse != "" {
-			fmt.Fprintf(w, "  when_to_use: %s\n", g.WhenToUse)
+			fmt.Fprintf(w, "  when_to_use: %s\n", output.SafeLines(g.WhenToUse))
 		}
 		printReviewOps(w, g.Ops)
 	}
@@ -230,7 +230,7 @@ func printReviewOps(w io.Writer, ops []api.ConnectorReviewOp) {
 	for _, op := range ops {
 		fmt.Fprintf(w, "  %-42s %-9s %3s %3s %3s %3s  %s\n",
 			truncate(op.OpId, 42),
-			op.SafetyLevel,
+			output.SafeText(op.SafetyLevel),
 			boolFlag(op.RequiresApproval),
 			tenantFlag(op.TokenCallWaits), // - when the server sent no answer
 			boolFlag(op.IsEnabled),
@@ -293,12 +293,12 @@ func printDeleteReview(w io.Writer, r *api.ConnectorReviewPayload) {
 		}
 		fmt.Fprintf(w, "  %-60s %-9s %3s  %-11s %3s\n",
 			truncate(op.OpId, 60),
-			op.SafetyLevel,
+			output.SafeText(op.SafetyLevel),
 			boolFlag(op.RequiresApproval),
-			op.ExpectedSafetyLevel,
+			output.SafeText(op.ExpectedSafetyLevel),
 			boolFlag(op.ExpectedRequiresApproval),
 		)
-		fmt.Fprintf(w, "      %s\n", op.Reason)
+		fmt.Fprintf(w, "      %s\n", output.SafeText(op.Reason))
 	}
 }
 
@@ -321,10 +321,10 @@ func printProvenance(w io.Writer, provenance *[]api.ConnectorReviewProvenance) {
 			operator = *p.OperatorSub
 		}
 		fmt.Fprintf(w, "  %-8s %-19s %-14s %s\n",
-			p.Origin,
+			output.SafeText(p.Origin),
 			truncate(p.Sha256, 19),
 			truncate(operator, 14),
-			p.Uri,
+			output.SafeText(p.Uri),
 		)
 	}
 }

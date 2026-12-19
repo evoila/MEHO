@@ -315,7 +315,7 @@ from meho_backplane.auth.principal_block import (
     PrincipalBlockUnavailableError,
     raise_if_send_refused,
 )
-from meho_backplane.auth.principal_block_agents import agent_name_of_token
+from meho_backplane.auth.principal_block_agents import acting_agent_name
 from meho_backplane.auth.principal_block_run import (
     mark_request_sent,
     mark_step_refused,
@@ -1162,7 +1162,7 @@ async def _execute_and_audit(
                 is_step=composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL,
                 login=(operator.sub, operator.tenant_id),
                 op_id=op_id,
-                agent_name=agent_name_of_token(operator),
+                agent_name=acting_agent_name(operator),
             ),
         ):
             result = await _execute_and_audit_inner(
@@ -4324,7 +4324,7 @@ async def _handle_needs_approval(
         is_step=composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL,
         login=(operator.sub, operator.tenant_id),
         op_id=op_id,
-        agent_name=agent_name_of_token(operator),
+        agent_name=acting_agent_name(operator),
     ):
         # An op can turn on a check that runs before its call waits for
         # approval (``_park_check.register_park_check``). It refuses a param
@@ -4609,7 +4609,7 @@ async def new_call_refusal(
         operator.tenant_id,
         # After an approval: what the run that waited had sent.
         earlier_sent=earlier_run_sent_a_request(op_id),
-        agent_name=agent_name_of_token(operator),
+        agent_name=acting_agent_name(operator),
     )
     if blocked_result is not None:
         _log.info("dispatch_refused_principal_blocked", op_id=op_id, operator_sub=operator.sub)

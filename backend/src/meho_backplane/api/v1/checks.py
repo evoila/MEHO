@@ -12,10 +12,11 @@ long-poll gateway plane):
 * ``PUT /api/v1/checks/assignment/{runner}`` — **tenant-admin**-authenticated
   (:func:`~meho_backplane.auth.rbac.require_role` at ``TENANT_ADMIN``: a
   person decides what a runner checks, the same tier as sensor and dashboard
-  authoring). Full-document replace of a runner's assignment. Each item is
-  validated at create time (target resolves, op resolves to an enabled
-  ``safety_level == 'safe'`` descriptor); a failing item is a structured
-  422 and nothing is stored.
+  authoring). The caller must be a person: a service, agent or runner login
+  gets 403 ``human_principal_required``. Full-document replace of a
+  runner's assignment. Each item is validated at create time (target
+  resolves, op resolves to an enabled ``safety_level == 'safe'``
+  descriptor); a failing item is a structured 422 and nothing is stored.
 
 * ``GET /api/v1/checks/assignment?runner=…[&known_version=…]`` —
   **runner**-authenticated (:func:`~meho_backplane.auth.runner_guard.require_runner`
@@ -49,7 +50,7 @@ from fastapi.responses import Response
 
 from meho_backplane.api.v1._errors import http_for, register_error
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import ensure_human_principal, require_role
 from meho_backplane.auth.runner_guard import (
     assert_runner_scope,
     require_runner,
@@ -79,6 +80,7 @@ from meho_backplane.gateway.schemas import (
     AssignmentDocumentResponse,
     ResultIngestResponse,
 )
+from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.runner import wire
 from meho_backplane.settings import get_settings
 
@@ -95,6 +97,18 @@ _require_tenant_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
 _require_runner = Depends(require_runner())
 _runner_wire_version = Depends(runner_wire_version)
 _runner_package_set = Depends(runner_package_set)
+
+_ASSIGNMENT_NEEDS_PERSON: Final[str] = (
+    "only a person decides what a runner checks. A person with the tenant_admin "
+    "role sends the assignment with their own sign-in."
+)
+
+
+def _require_person(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
+    """Refuse a service, agent or runner login before an assignment is stored."""
+    ensure_human_principal(operator, remediation=_ASSIGNMENT_NEEDS_PERSON)
+    return operator
+
 
 #: Canonical op ids bound into ``audit_op_id`` per route (greppable; a typo
 #: surfaces as a mis-classified broadcast rather than a silent 500).
@@ -128,13 +142,20 @@ register_error(
 )
 
 
-@router.put("/assignment/{runner}", response_model=AssignmentDocumentResponse)
+@router.put(
+    "/assignment/{runner}",
+    response_model=AssignmentDocumentResponse,
+    dependencies=[Depends(_require_person)],
+)
 async def put_assignment(
     runner: Annotated[str, Path(min_length=1)],
     body: AssignmentDocument,
     operator: Annotated[Operator, _require_tenant_admin],
 ) -> AssignmentDocumentResponse:
-    """Replace runner *runner*'s assignment document (tenant-admin-authenticated).
+    """Replace runner *runner*'s assignment document (a person with tenant_admin).
+
+    A service, agent or runner login gets 403 ``human_principal_required``
+    and nothing is stored.
 
     Validates every authored item before storing; a failing item is a
     structured 422 (``assignment_target_unknown`` / ``assignment_op_unknown``

@@ -1942,7 +1942,7 @@ fuzz = [{ name = "schemathesis", specifier = ">=4.35" }]
 
 [[package]]
 name = "meho-connector-kit"
-version = "1.18"
+version = "1.19"
 source = { editable = "connector-kit" }
 
 [[package]]

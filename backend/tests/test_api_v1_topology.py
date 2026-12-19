@@ -1863,7 +1863,7 @@ async def test_annotate_answer_shows_the_link_owner_record_only_with_the_switch_
             "meho_backplane.topology.refresh.get_or_create_connector_instance",
             return_value=_Connector(),
         ),
-        patch("meho_backplane.topology.refresh.ensure_refresh_in_read_scope", new=AsyncMock()),
+        patch("meho_backplane.topology.refresh.ensure_live_read_allowed", new=AsyncMock()),
         patch("meho_backplane.topology.refresh.forget_target_if_changed", new=AsyncMock()),
     ):
         from meho_backplane.auth.operator import Operator

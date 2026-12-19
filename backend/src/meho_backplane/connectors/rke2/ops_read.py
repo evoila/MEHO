@@ -78,8 +78,11 @@ import yaml
 
 from meho_backplane.connectors.rke2.ops import SSH_TRANSPORT_NOTE, Rke2Op
 from meho_backplane.operations import register_plain_fields
+from meho_backplane.operations.effect_sentence import register_effect_sentence
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from meho_backplane.auth.operator import Operator
     from meho_backplane.connectors.rke2.connector import Rke2SshConnector, Target
 
@@ -1254,3 +1257,19 @@ READ_OPS: tuple[Rke2Op, ...] = (
 # The ``token`` entry of the posture read holds the mode and owner of the token
 # file (``redacted: true``), never its content.
 register_plain_fields(_RKE2_POSTURE_OP.op_id, ("token",))
+
+
+def _config_get_sentence(params: Mapping[str, Any]) -> str:
+    return (
+        f"MEHO reads the RKE2 config file {params.get('path')} on the node over SSH and "
+        "returns it with the join tokens and the etcd S3 keys hidden. Another key can "
+        "still hold a secret that a person typed in."
+    )
+
+
+# The approver sees which config file the call reads.
+register_effect_sentence(
+    _RKE2_CONFIG_GET_OP.op_id,
+    _config_get_sentence,
+    defaults=lambda _params: {"path": _READ_CONFIG_PATH},
+)

@@ -1,5 +1,5 @@
 {
-  "kit_version": "1.18",
+  "kit_version": "1.19",
   "names": {
     "AUTH_REASON_MISSING_RIGHT": {
       "kind": "value",
@@ -7,6 +7,19 @@
     },
     "AuthModel": {
       "kind": "class"
+    },
+    "AuthenticatedTls": {
+      "kind": "class",
+      "parts": {
+        "server_name": {
+          "kind": "field",
+          "type": "str"
+        },
+        "ssl_context": {
+          "kind": "field",
+          "type": "ssl.SSLContext"
+        }
+      }
     },
     "CALLER_ADDRESS_MARKER": {
       "kind": "value",
@@ -147,6 +160,9 @@
           "returns": "Any"
         }
       }
+    },
+    "InsecureTransportError": {
+      "kind": "class"
     },
     "OperationResult": {
       "kind": "class"
@@ -452,6 +468,13 @@
       ],
       "kind": "function",
       "returns": "None"
+    },
+    "require_authenticated_tls": {
+      "inputs": [
+        "target: object"
+      ],
+      "kind": "function",
+      "returns": "AuthenticatedTls"
     },
     "send_login_request": {
       "inputs": [

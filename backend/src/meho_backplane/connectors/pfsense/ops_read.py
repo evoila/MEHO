@@ -84,9 +84,12 @@ from meho_backplane.connectors.pfsense.redaction import (
     ConfigRedactionError,
     redact_config_sections,
 )
+from meho_backplane.operations.effect_sentence import register_effect_sentence
 from meho_backplane.settings import get_settings
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from meho_backplane.auth.operator import Operator
     from meho_backplane.connectors.pfsense.connector import PfSenseConnector
 
@@ -1720,3 +1723,17 @@ READ_OPS: tuple[PfSenseOp, ...] = (
         caller_address=False,
     ),
 )
+
+
+def _config_show_sentence(params: Mapping[str, Any]) -> str:
+    section = params.get("section")
+    part = f"the section {section!r} of " if section else ""
+    return (
+        f"MEHO reads {part}the firewall configuration file over SSH and returns it "
+        "with the known secret fields hidden. A free-text field can still hold a "
+        "secret that a person typed in."
+    )
+
+
+# The approver sees what part of the configuration the call reads.
+register_effect_sentence("pfsense.config.show", _config_show_sentence)

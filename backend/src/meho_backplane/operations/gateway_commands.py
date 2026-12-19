@@ -71,7 +71,7 @@ from meho_backplane.auth.principal_block import (
     PrincipalBlockUnavailableError,
     is_principal_blocked,
 )
-from meho_backplane.auth.principal_block_agents import agent_name_of_token
+from meho_backplane.auth.principal_block_agents import acting_agent_name
 from meho_backplane.auth.runner_write_allowlist import load_runner_allowlist
 from meho_backplane.db.models import (
     ApprovalRequest,
@@ -724,7 +724,7 @@ async def _asker_block_refusal(
         blocked = await is_principal_blocked(
             operator.sub,
             operator.tenant_id,
-            agent_name=agent_name_of_token(operator),
+            agent_name=acting_agent_name(operator),
             max_age=0.0,
         )
     except PrincipalBlockUnavailableError:
