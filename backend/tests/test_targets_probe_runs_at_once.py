@@ -167,7 +167,12 @@ async def test_a_target_whose_registration_still_waits_is_not_probed() -> None:
         connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
         op_id=TARGETS_REGISTER_OP_ID,
         target=None,
-        params={"name": "not-approved-yet", "product": "keycloak", "host": "kc.example"},
+        params={
+            "name": "not-approved-yet",
+            "product": "keycloak",
+            "host": "kc.example",
+            "extras": {"managed_realm": "example"},
+        },
     )
     assert waiting.status == "awaiting_approval", waiting
     agent = _operator("bot-too-early")
