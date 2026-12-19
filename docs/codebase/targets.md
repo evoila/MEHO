@@ -1146,6 +1146,22 @@ An agent runs detection on a target with
 params={"name": "<target-name>"})`. So a target the agent registered with
 `targets.register` gets its detected product and version without a person.
 
+- **Risk level `safe`, no approval.** The op declares the effect `read`:
+  it only reads the system, at the address a person approved when the
+  target was registered and with the target's own stored login. What it
+  stores is MEHO's own record of the system's answer, which the next probe
+  replaces. So after a person approved `targets.register`, the probe runs
+  at once, with no second approval. Release 0.50 had it at `caution` with
+  approval on; registration never lowers a stored level, so the first start
+  of a newer release sets that one stored row to `safe`
+  (`operations/targets_probe_upgrade.py`, only when the row holds exactly
+  the values 0.50 wrote and is turned on). Its class is `write` (for the
+  audit row and the feed), and it is declared a safe write
+  (`declare_safe_writes`): a health check never runs it, a satellite runner
+  never takes it as a read, and the role check counts a Reader's call as a
+  change, also after an admin raises its level. The handler refuses a
+  Reader too.
+
 Registration itself does not contact the system: its login is often
 stored only after the target exists. So a new target has no fingerprint,
 and each register path says so and names the probe:

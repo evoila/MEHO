@@ -437,7 +437,8 @@ def _probe_next_step(name: str) -> str:
         f"Target {name!r} is not probed yet, so MEHO does not know its product "
         f"version. Probe it next: call_operation with connector_id "
         f"{TARGETS_REGISTRY_CONNECTOR_ID!r}, op_id 'targets.probe' and params "
-        f"{{'name': {name!r}}}, or `{cli_command}` in the CLI."
+        f"{{'name': {name!r}}}, or `{cli_command}` in the CLI. The probe "
+        "runs at once, with no approval."
     )
 
 

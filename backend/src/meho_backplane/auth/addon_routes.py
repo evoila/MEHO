@@ -93,6 +93,7 @@ ADDON_OPERATIONS_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
         ("GET", "/api/v1/topology/diff"),
         ("POST", "/api/v1/topology/refresh/{target_name}"),
         ("GET", "/api/v1/connectors"),
+        ("GET", "/api/v1/connectors/{connector_id}"),
         # Its own requests only.
         ("POST", "/api/v1/service-principals/run-approvals"),
         ("GET", "/api/v1/service-principals/run-approvals/{run_approval_id}"),

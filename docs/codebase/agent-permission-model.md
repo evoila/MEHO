@@ -403,7 +403,9 @@ with the platform admin claim keeps its own role.
   read (`step_as_stored` in `operations/call_level.py`);
 - a write, also at level `safe`: an operation of class `write`
   (`resolve_op_class`), or one that its connector marks as a safe write
-  (`declare_safe_writes`, `is_safe_write`);
+  (`declare_safe_writes`, `is_safe_write`). A safe write is a change at
+  every level, also when it declares the effect `read` (`targets.probe`,
+  raised by an admin), and it is never a declared read step;
 - a credential write or mint;
 - a change of rights;
 - an operation whose stored facts say it changes rights

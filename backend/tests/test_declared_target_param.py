@@ -66,6 +66,7 @@ from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
 from ._people_behind_helpers import GRANT_GIVER, give_service_a_known_person
+from ._probe_waits import make_the_probe_wait
 from ._targets_helpers import _insert_target
 
 _TENANT_ID = uuid.UUID(DEFAULT_TENANT_ID)
@@ -135,6 +136,8 @@ async def _registered(_settings_env: None) -> AsyncIterator[None]:
     service.dimension = 384
     await register_targets_probe_operation(embedding_service=service)
     register_connector_v2(product=_PRODUCT, version="3.0", impl_id=_IMPL, cls=_BoxConnector)
+    # These tests run the approved run: the probe waits, as an admin can make it.
+    await make_the_probe_wait()
     yield
 
 

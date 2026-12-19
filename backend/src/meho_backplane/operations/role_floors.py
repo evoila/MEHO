@@ -203,7 +203,7 @@ async def asks_for_change(
 
     A ``safe`` read is not a change. An operation that declares the effect
     ``read`` is no change at any level (also a credential read), unless it
-    changes rights or its params write a credential, by the code's rules or
+    is a safe write, changes rights or its params write a credential, by the code's rules or
     by the row's stored facts: a Reader's call of it gets the answer of its
     level. Every other operation is judged as above, by its level and its
     class.
@@ -221,9 +221,12 @@ async def asks_for_change(
     op_id = descriptor.op_id
     if descriptor.safety_level != "safe" or descriptor.requires_approval:
         if getattr(descriptor, "effect", None) == "read":
-            # A declared read above safe (a credential read, for example) asks for no change.
+            # A declared read above safe (a credential read, for example) asks for no
+            # change, unless its connector marked it a safe write (targets.probe raised
+            # by an admin): that stores something, so it stays a change.
             return (
-                is_rights_change_op(op_id)
+                is_safe_write(op_id)
+                or is_rights_change_op(op_id)
                 or params_write_credential(op_id, params)
                 or _stored_facts_change(descriptor)
                 or await _steps_ask_for_change(tenant_id, descriptor)

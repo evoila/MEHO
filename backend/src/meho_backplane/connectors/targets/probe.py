@@ -12,8 +12,15 @@ the system for its product and version, and store the answer in
 stored answer, so a target an agent registered with ``targets.register``
 is ready to use after one ``targets.probe``.
 
-Risk level ``caution``: the op reads the system and writes the detected
-fields of MEHO's own target row, so the rule table counts it as a change.
+Risk level ``safe``, with no approval: the op only reads the system, at
+the address a person approved when the target was registered and with the
+target's own stored login. The only thing it writes is MEHO's own record of what the
+system answered (the detected fields of the target row), and the next
+probe replaces it. So an agent probes a registered target at once, with no
+second approval. It is declared a safe write
+(:func:`~meho_backplane.op_classes.declare_safe_writes`), so a health check
+or a satellite runner never runs it as a plain read, and the role check of
+a Reader counts it as a change.
 Role: like the REST route, it needs the ``operator`` or ``tenant_admin``
 role; a ``read_only`` login is refused
 before the target is looked up. The result holds the detected fields only,
@@ -67,6 +74,7 @@ from meho_backplane.connectors.targets.ops import (
     TARGETS_REGISTRY_CONNECTOR_ID,
 )
 from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.op_classes import declare_op_classes, declare_safe_writes
 from meho_backplane.operations.secondary_target_policy import (
     SecondaryTargetWrite,
     secondary_target_refusal,
@@ -420,7 +428,8 @@ async def register_targets_probe_operation(
         version="1.x",
         impl_id="targets-registry",
         op_id=TARGETS_PROBE_OP_ID,
-        effect="change",
+        # A read of the system: the stored answer is MEHO's own record of it.
+        effect="read",
         deletes=False,
         cannot_be_undone=False,
         runs_caller_code=False,
@@ -441,8 +450,8 @@ async def register_targets_probe_operation(
             else TARGETS_PROBE_RESPONSE_SCHEMA
         ),
         tags=["targets", "registry", "fingerprint"],
-        safety_level="caution",
-        requires_approval=True,
+        safety_level="safe",
+        requires_approval=False,
         llm_instructions=_LLM_INSTRUCTIONS_WITH_REASON if probe_reason_on() else _LLM_INSTRUCTIONS,
         embedding_service=embedding_service,
     )
@@ -450,3 +459,7 @@ async def register_targets_probe_operation(
 
 # The dispatcher finds the target that ``name`` names before its policy check.
 register_target_param(TARGETS_PROBE_OP_ID, "name", ids_only=False)
+# It stores what it found: its class is ``write`` (for the audit row and the
+# feed), and a health check or a satellite runner never runs it as a read.
+declare_op_classes(write=(TARGETS_PROBE_OP_ID,))
+declare_safe_writes((TARGETS_PROBE_OP_ID,))

@@ -2865,6 +2865,22 @@ truth, and the `SPEC_ERROR_TYPES` tuple co-located with
 the isinstance dispatch in lockstep — adding a sibling means
 touching both, so the two surfaces can't drift.
 
+### One connector: `GET /api/v1/connectors/{connector_id}` (`api/v1/connector_detail.py`)
+
+Returns the `ConnectorListItem` of one id: the row the list above gives
+for it, built by the same function, so the fields and counts are the same.
+It sees what the list sees: the install's connectors and the caller's own
+tenant's. A connector of another tenant, or an id with no connector, is a
+404 with one text (`connector '<id>' not found`). When one id has more
+than one copy, the answer is the copy a call reaches
+(`_the_copy_calls_reach`): first one the tenant's own copy does not
+shadow, then one stored under the product the id names, then one that can
+be called. The list shows every copy. Role: Operator, like the list. The
+router is mounted after every other `/api/v1/connectors` router in
+`main.py`, so `/{connector_id}` never takes a fixed path such as
+`/operation-overrides`; `tests/test_api_v1_connector_detail.py` checks
+the order on the real app.
+
 ### `list_ingested_connectors()` (`ingest/list_connectors.py`)
 
 Aggregate query for `GET /api/v1/connectors`. Returns one

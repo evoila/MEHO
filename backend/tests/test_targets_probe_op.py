@@ -196,7 +196,7 @@ async def _stored_fingerprint(target_id: uuid.UUID) -> dict[str, Any] | None:
 
 
 def _person() -> Operator:
-    """A person in the web console: a ``caution`` probe runs at once (release 0.50)."""
+    """A person in the web console: a probe runs at once."""
     return _operator("person-1", kind=PrincipalKind.USER, web_session=True)
 
 
@@ -226,7 +226,7 @@ def _error_text(result: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def test_registered_as_a_caution_op() -> None:
+async def test_registered_as_a_safe_op_with_no_approval() -> None:
     async with get_sessionmaker()() as session:
         row = (
             await session.execute(
@@ -235,8 +235,8 @@ async def test_registered_as_a_caution_op() -> None:
         ).scalar_one()
     assert row.source_kind == "typed"
     assert (row.product, row.version, row.impl_id) == ("targets", "1.x", "targets-registry")
-    assert row.safety_level == "caution"
-    assert row.requires_approval is True
+    assert row.safety_level == "safe"
+    assert row.requires_approval is False
     assert "extras" not in row.response_schema["properties"]
 
 
@@ -650,7 +650,7 @@ async def test_a_read_only_login_is_refused() -> None:
         params={"name": "read-only-asks"},
         _approved=True,
     )
-    # A probe is a change (``caution``), so a Reader may not even ask for it.
+    # A probe stores what it found (a safe write), so a Reader may not even ask for it.
     assert run.status == "denied", run
     assert "Reader" in str(run.error)
     assert await _stored_fingerprint(row.id) is None
@@ -688,7 +688,7 @@ async def _grant(agent_sub: str, verdict: PermissionVerdict, target_scope: str) 
 
 
 async def _approved_probe(name: str, agent: Operator) -> dict[str, Any]:
-    """The run of an approved probe of *agent*: an agent's ``caution`` call waits first."""
+    """The run of an approved probe of *agent*, as after a wait."""
     run = await dispatch(
         operator=agent,
         connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
