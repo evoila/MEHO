@@ -17,6 +17,14 @@ hands the trace Argo CD's JSON with these values replaced by
 * ``kustomize``: the ``patch`` of each entry in ``patches``;
 * ``jsonnet``: the ``value`` of each entry in ``extVars`` and ``tlas``.
 
+An answer about clusters or repositories can hold a client private key:
+the ``keyData`` of a ``tlsClientConfig`` (``Cluster.config``) and the
+``tlsClientCertKey`` of a repository. Their names do not look secret to the
+shared filter, and the key is base64 text with no PEM header to find, so
+the mask replaces them by :data:`LEFT_OUT` too, wherever they appear. A
+``tlsClientConfig`` that is not an object (a list, or JSON text) cannot be
+checked key by key, so the whole value is left out.
+
 The rule goes by the source block, not by the place of the block, so it
 covers ``spec.source``, ``spec.sources``, the sources in ``status`` and
 ``operation``, and the template of an ApplicationSet alike. A string that
@@ -82,6 +90,14 @@ _SOURCE_BLOCKS: Final = {
 }
 
 
+#: Client private keys whose names the shared filter does not see as secret.
+#: ``keyData`` is masked inside a ``tlsClientConfig`` object only, since the
+#: name alone is too common to mask everywhere.
+_TLS_CLIENT_CONFIG_KEY: Final = "tlsClientConfig"
+_TLS_PRIVATE_KEY_FIELD: Final = "keyData"
+_REPO_PRIVATE_KEY_FIELD: Final = "tlsClientCertKey"
+
+
 #: The keys of a managed resource that hold its state as JSON text.
 _RESOURCE_STATE_KEYS: Final = frozenset(
     {"liveState", "targetState", "normalizedLiveState", "predictedLiveState"}
@@ -115,7 +131,7 @@ def _mask_json_text(text: str, *, resource_state: bool = False) -> str:
 
 
 def mask_answer(body: Any) -> Any:
-    """*body* with the free-form source values replaced by :data:`LEFT_OUT`.
+    """*body* with source values and client private keys replaced by :data:`LEFT_OUT`.
 
     Walks objects and lists at any depth and changes them in place (a freshly
     parsed answer). A string that holds a JSON object or list is masked too
@@ -129,6 +145,14 @@ def mask_answer(body: Any) -> Any:
                 body[key] = _mask_json_text(value, resource_state=True)
             else:
                 body[key] = mask_answer(value)
+        if _REPO_PRIVATE_KEY_FIELD in body:
+            body[_REPO_PRIVATE_KEY_FIELD] = LEFT_OUT
+        tls = body.get(_TLS_CLIENT_CONFIG_KEY)
+        if isinstance(tls, dict):
+            if _TLS_PRIVATE_KEY_FIELD in tls:
+                tls[_TLS_PRIVATE_KEY_FIELD] = LEFT_OUT
+        elif tls is not None:
+            body[_TLS_CLIENT_CONFIG_KEY] = LEFT_OUT
         for key, mask in _SOURCE_BLOCKS.items():
             block = body.get(key)
             if isinstance(block, dict):

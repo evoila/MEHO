@@ -555,6 +555,8 @@ async def argocd_appproject_update(
     """
     project = dict(params["project"])
     name = _project_name(project)
+    # Build the path first, so a bad name fails before the snapshot read.
+    path = route_path(PROJECT_UPDATE_ROUTE, name=name)
 
     before_spec = await _read_project_spec(self, operator, target, name=name)
 
@@ -562,7 +564,7 @@ async def argocd_appproject_update(
     updated = await self._write_json(
         target,
         route_method(PROJECT_UPDATE_ROUTE),
-        route_path(PROJECT_UPDATE_ROUTE, name=name),
+        path,
         operator=operator,
         json=body,
     )
