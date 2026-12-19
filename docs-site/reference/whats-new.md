@@ -9,6 +9,36 @@ for each breaking one.
 MEHO is under active development. Each release below links to its full
 notes.
 
+## [v0.52.0](https://github.com/evoila/meho/releases/tag/v0.52.0) — 2026-12-18
+
+- **Approval passkeys on your account page.** Add a passkey (Touch ID,
+  Windows Hello, a phone or a security key), see your passkeys and remove
+  one. Approvals do not use them yet; that comes in a later release.
+- **Open the Keycloak console on the Linux server.** `sudo meho-host
+  keycloak-console on` opens the Keycloak admin console, where you add
+  people and connect AD or LDAP. `off` closes it again.
+- **Policies for Kubernetes.** `deploy/k8s-policies/` has ready-made
+  Kyverno and Sigstore policies that let only signed MEHO release images
+  run.
+- **More steps need a person.** Setting up agent definitions and triggers,
+  pairing an add-on, and giving a runner a write capability now need a
+  person, not a service or agent login.
+- **Tighter access.** An MCP session id works only for its own login. A
+  service login's read scope also holds under a standing grant or run
+  approval. Connector values can no longer reach another endpoint, or act
+  on every Windows service, VM or checkpoint at once.
+- **Clearer console.** The review drawer shows the risk level and approval
+  read-only and links to the Policy page. An expired sign-in or touch link
+  shows a page with a way back. Signing out takes two clicks.
+- **The appliance image can be published again.** An appliance update keeps
+  apt's log files closed, so the release test passes.
+- **A hardening guide for security teams.** One page covers the choices
+  that decide how safe an install is.
+- **Before the upgrade.** A service login with a read scope that reads under
+  a standing grant or run approval needs the target in its read scope (see
+  the upgrade table). MCP clients start a new session once after the
+  upgrade. One new database migration, `0212`.
+
 ## [v0.51.1](https://github.com/evoila/meho/releases/tag/v0.51.1) — 2026-12-17
 
 - **Patch a Linux host.** Four new `linux-ssh` operations work with `apt`,
