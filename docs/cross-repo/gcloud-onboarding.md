@@ -121,6 +121,24 @@ export GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/gcp-wif-config.json
 Workload Identity is picked up automatically by `google.auth.default()`
 from the GCE metadata server — no additional configuration is needed.
 
+### Allowing the service account for the tenant
+
+Every tenant's gcloud target uses the same MEHO server Google identity. So
+MEHO lets a target act only as a service account that the MEHO admin listed
+for the target's tenant. Set the server setting
+`GCLOUD_IMPERSONATION_BY_TENANT` (through the chart's `extraEnv`) to
+comma-separated `<tenant-uuid>=<sa-email>` pairs, and restart MEHO:
+
+```yaml
+extraEnv:
+  - name: GCLOUD_IMPERSONATION_BY_TENANT
+    value: "00000000-0000-0000-0000-000000000001=meho-reader@my-project-123456.iam.gserviceaccount.com"
+```
+
+A tenant may have several pairs. When the setting is empty, every gcloud
+call is refused with `GcloudImpersonationNotAllowedError`. A wrong entry
+stops MEHO from starting.
+
 ### Granting the impersonation permission
 
 The backplane's ADC principal (service account or user) needs:

@@ -20,8 +20,16 @@ import respx
 
 from meho_backplane.connectors.gcloud import GcloudConnector
 from meho_backplane.connectors.gcloud.workload_identity import _send_json_abs
+from tests._gcloud_impersonation import allow_every_service_account
 from tests.test_connectors_gcloud_workload_identity import _OPERATOR, _TARGET, connector
 from tests.test_connectors_http_change_redirect import _real_capture
+
+
+@pytest.fixture(autouse=True)
+def _allow_every_service_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are not about the tenant check; see the helper."""
+    allow_every_service_account(monkeypatch)
+
 
 __all__ = ["connector"]
 

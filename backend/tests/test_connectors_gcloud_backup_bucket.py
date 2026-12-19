@@ -38,6 +38,7 @@ from meho_backplane.connectors.gcloud import GcloudConnector
 from meho_backplane.connectors.gcloud.ops import GCLOUD_OPS
 from meho_backplane.connectors.gcloud.workload_identity import GcloudPolicyChangedError
 from meho_backplane.operations._validate import validate_params
+from tests._gcloud_impersonation import allow_every_service_account
 from tests.test_connectors_gcloud_workload_identity import (
     _IAM,
     _OPERATOR,
@@ -46,6 +47,13 @@ from tests.test_connectors_gcloud_workload_identity import (
     connector,
     no_wait,
 )
+
+
+@pytest.fixture(autouse=True)
+def _allow_every_service_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are not about the tenant check; see the helper."""
+    allow_every_service_account(monkeypatch)
+
 
 __all__ = ["connector", "no_wait"]
 
@@ -446,6 +454,23 @@ async def test_access_add_adds_only_the_member_and_sends_the_etag(
         "members_with_role": 2,
         "etag": "CAI=",
     }
+
+
+@pytest.mark.parametrize("bindings", [False, 0, "x", {}, ["x"], [None]])
+async def test_access_add_refuses_an_odd_policy_and_writes_nothing(
+    connector: GcloudConnector, bindings: object
+) -> None:
+    # Read as an empty list, the new policy would hold only the new binding
+    # and drop every other binding on the bucket.
+    with respx.mock(assert_all_called=False) as mock:
+        _in_project(mock)
+        mock.get(_IAM_URL).respond(200, json={"etag": "CAE=", "bindings": bindings})
+        put = mock.put(_IAM_URL).respond(200, json={"etag": "CAI="})
+        with pytest.raises(ValueError, match="odd 'bindings' field"):
+            await connector.gcloud_bucket_access_add(
+                _OPERATOR, _TARGET, params={"bucket": _BUCKET, "role": _ROLE, "member": _WRITER}
+            )
+    assert not put.called
 
 
 async def test_access_add_makes_a_new_binding_when_the_role_has_none(

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 import httpx
 
 from meho_backplane.connectors.base import ConnectorResourceNotFoundError
+from meho_backplane.connectors.gcloud.paging import page_items
 from meho_backplane.connectors.gcloud.session import GcloudTargetLike
 from meho_backplane.connectors.gcloud.workload_identity import (
     _IAM_API,
@@ -466,7 +467,7 @@ async def sa_binding_add(
 
     policy = await _get_sa_policy(connector, target, account, operator=operator)
     _refuse_hidden_conditions(policy)
-    bindings = list(policy.get("bindings") or [])
+    bindings = page_items(policy, "bindings")
     plain = [b for b in bindings if b.get("role") == role and not b.get("condition")]
     present = any(member in (b.get("members") or []) for b in plain)
     result: dict[str, Any] = {
