@@ -246,7 +246,7 @@ The last block of the file, `config`, is for the target guard
 [The target networks](#the-target-networks)). It holds the target
 networks, when the install has a list: `config.targetSsrfAllowlist`,
 which the chart writes to `MEHO_TARGET_SSRF_ALLOWLIST` in the ConfigMap
-`meho-config`. Without a list there is no such line, and the chart's
+`meho-settings`. Without a list there is no such line, and the chart's
 default `""` keeps the target guard fully on. It always holds the pod
 range and the service range of the install:
 `config.targetSsrfProtectedRanges`, which the chart writes to
@@ -767,15 +767,15 @@ Where the list goes:
   `lib/targets.sh`), only with a list. The same block always holds
   `config.targetSsrfProtectedRanges`, the pod range and the service range
   of the install (#6869). The chart writes both to the ConfigMap
-  `meho-config`, which the `meho` pod reads with `envFrom`.
+  `meho-settings`, which the `meho` pod reads with `envFrom`.
 - The result line `Target networks:` of the install and of the update
   (#6859).
 
 `meho-host target-networks` writes the same two files, then patches the
-key in `meho-config` and restarts the `meho` Deployment, because a pod
+key in `meho-settings` and restarts the `meho` Deployment, because a pod
 reads its environment from a ConfigMap only when it starts
 ([linux-server-meho-host.md](linux-server-meho-host.md#target-networks)).
-Helm owns `meho-config`, and its next upgrade (an update) renders the same
+Helm owns `meho-settings`, and its next upgrade (an update) renders the same
 list from `install.json`, so the patched value stays. Helm 3 compares the
 old manifest, the live object and the new manifest when it upgrades; the
 new manifest holds the list.
@@ -1359,7 +1359,7 @@ with a list, with an empty list and without the key (#6859); and
 `helm template` with the
 two values files, which puts the list into `MEHO_TARGET_SSRF_ALLOWLIST`
 and the two ranges into `MEHO_TARGET_SSRF_PROTECTED_RANGES` of
-`meho-config`.
+`meho-settings`.
 
 `tests/test_os_packages.py` covers `--os-packages` with a stub `apt-get`:
 the sources list, the apt settings, the order (after the backup, before

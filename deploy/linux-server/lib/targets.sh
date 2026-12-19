@@ -174,7 +174,7 @@ parse_target_networks() {
 # render_target_values <target networks> <pod range> <service range>: the
 # last block of values-place.yaml (render_place_values in lib/core.sh;
 # meho-host target-networks writes it again). The chart puts its two keys
-# into the ConfigMap meho-config:
+# into the ConfigMap meho-settings:
 # - config.targetSsrfAllowlist, only when there is a list, becomes
 #   MEHO_TARGET_SSRF_ALLOWLIST. With no list the chart's default "" keeps
 #   the target guard fully on;

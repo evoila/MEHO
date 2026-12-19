@@ -8,7 +8,7 @@ Resources deployed:
 {{- if .Values.ingress.enabled }}
   - Ingress    / {{ include "meho.fullname" . }} (host={{ .Values.ingress.host }})
 {{- end }}
-  - ConfigMap  / {{ include "meho.fullname" . }}-config
+  - ConfigMap  / {{ include "meho.fullname" . }}-settings
 {{- if .Values.serviceAccount.create }}
   - ServiceAccount / {{ include "meho.serviceAccountName" . }}
 {{- end }}

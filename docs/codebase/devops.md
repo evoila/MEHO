@@ -541,12 +541,22 @@ the same image as the backplane (`{{ .Values.image.repository }}:{{ .Values.imag
 so the migrations applied match exactly the revision the rolling-out
 Deployment expects — a separate migration image would drift.
 
+The backplane pod reads its settings from `<release>-settings`
+(`templates/configmap.yaml`), a normal release object, so
+`helm upgrade --no-hooks` changes it too and `helm uninstall` deletes it.
+The Job runs before Helm creates or changes release objects, so it reads
+`<release>-config` (`templates/migrate-configmap.yaml`): a hook with the
+same data (`meho.configData` in `templates/_config.tpl`), made just before
+the Job. The pod's ConfigMap has a new name because Helm checks who owns
+an object before it runs any hook, and refuses to take over the hook
+`<release>-config` that an older chart made.
+
 Hook semantics:
 
 | Annotation | Value | Meaning |
 | --- | --- | --- |
 | `helm.sh/hook` | `pre-install,pre-upgrade` | Runs the Job both on a fresh `helm install` and every `helm upgrade` |
-| `helm.sh/hook-weight` | `"-10"` | Runs after the backplane ConfigMap hook (weight `-20`), which the Job reads, and after the core secrets hooks |
+| `helm.sh/hook-weight` | `"-10"` | Runs after the hook ConfigMap `<release>-config` (weight `-20`), which the Job reads, and after the core secrets hooks |
 | `helm.sh/hook-delete-policy` | `before-hook-creation,hook-succeeded` | Overwrites the previous Job on retry; GCs the Job once it exits 0. `hook-failed` is **intentionally absent** — failed Jobs stay in the namespace for `kubectl logs` forensics |
 
 Pod spec:
