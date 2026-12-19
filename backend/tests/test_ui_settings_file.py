@@ -425,7 +425,7 @@ def test_a_refusal_for_another_tenant_leaves_a_refusal_record() -> None:
 def test_the_preview_shows_the_warnings_next_to_the_mistakes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("CHART_VERSION", "0.1.0")
+    monkeypatch.setenv("MEHO_VERSION", "v0.1.0")
     _seed_tenants()
     content = _file(
         {"announce_gate_enabled": True},

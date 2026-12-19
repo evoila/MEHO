@@ -180,11 +180,11 @@ def test_initialize_serverinfo_version_reports_deployed_build(
     ``docs/cross-repo/mcp-client-setup.md`` could not read the live build
     off it. It is now wired to
     :func:`~meho_backplane.version.deployed_version_label`, which renders
-    ``CHART_VERSION`` (``v``-prefixed) exactly as the UI footer does
-    (#1698). Setting ``CHART_VERSION`` and observing it on the wire proves
+    the image's ``MEHO_VERSION`` (``v``-prefixed) exactly as the UI footer
+    does (#1698, #8359). Setting it and observing it on the wire proves
     the handshake reports the deployed build rather than the dev stub.
     """
-    monkeypatch.setenv("CHART_VERSION", "0.27.0")
+    monkeypatch.setenv("MEHO_VERSION", "0.27.0")
     response = _post_mcp(
         client,
         {
