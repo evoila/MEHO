@@ -146,10 +146,8 @@ async def test_register_names_a_custom_admin_realm_from_the_new_extras() -> None
     [
         _register_params(managed_realm="example"),
         {"name": "ssh-new", "product": "ssh", "host": _KC_HOST},
-        _register_params(managed_realm="../master"),
-        _register_params(),
     ],
-    ids=["plain-realm", "other-product", "bad-realm-name", "no-realm"],
+    ids=["plain-realm", "other-product"],
 )
 async def test_register_with_no_warning_has_a_card_without_the_part(
     params: dict[str, Any],
@@ -159,6 +157,29 @@ async def test_register_with_no_warning_has_a_card_without_the_part(
     card = await _card()
     assert "target_warnings" not in card
     assert card["preview"]["action"] == TARGETS_REGISTER_OP_ID
+
+
+@pytest.mark.parametrize(
+    "params",
+    [_register_params(managed_realm="../master"), _register_params()],
+    ids=["bad-realm-name", "no-realm"],
+)
+async def test_register_with_a_realm_that_would_fail_makes_no_card(
+    params: dict[str, Any],
+) -> None:
+    """The check before the wait refuses the call, so no card is made."""
+    call = await call_operation(
+        _token_admin(),
+        {
+            "connector_id": TARGETS_REGISTRY_CONNECTOR_ID,
+            "op_id": TARGETS_REGISTER_OP_ID,
+            "params": params,
+        },
+    )
+
+    assert call["status"] == "error", call
+    async with get_sessionmaker()() as session:
+        assert (await session.execute(select(ApprovalRequest))).scalars().all() == []
 
 
 async def test_update_that_changes_only_the_managed_realm_shows_the_warning() -> None:

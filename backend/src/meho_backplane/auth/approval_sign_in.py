@@ -128,19 +128,35 @@ WEB_FRESH_SIGN_IN_REMEDIATION: Final[str] = (
 
 @dataclass(frozen=True)
 class TouchPresence:
-    """What Keycloak said about one passkey touch (from the touch's ID token).
+    """What one passkey touch proved.
 
     ``acr`` is the sign-in level, ``amr`` the list of methods, ``auth_time``
-    when the person touched the passkey.
+    when the person touched the passkey. For a touch through Keycloak they
+    come from the touch's ID token.
+
+    ``touch_method`` is ``webauthn`` for a touch MEHO checked itself, right
+    on the approvals page, and ``passkey_id`` is then MEHO's id of the
+    passkey that signed (never the credential id of the device). Both are
+    ``None`` for a touch through Keycloak.
     """
 
     acr: str
     amr: tuple[str, ...]
     auth_time: int
+    touch_method: str | None = None
+    passkey_id: str | None = None
 
     def audit_payload(self) -> dict[str, Any]:
         """The ``presence`` block of the audit row."""
-        return {"acr": self.acr, "amr": list(self.amr), "auth_time": self.auth_time}
+        payload: dict[str, Any] = {
+            "acr": self.acr,
+            "amr": list(self.amr),
+            "auth_time": self.auth_time,
+        }
+        if self.touch_method is not None:
+            payload["touch_method"] = self.touch_method
+            payload["passkey_id"] = self.passkey_id
+        return payload
 
 
 @dataclass(frozen=True)

@@ -209,7 +209,7 @@ well-known set* — prefer one when it fits, reach for a novel slug
 [docs/architecture/topology.md](../architecture/topology.md) for the
 slug grammar and the `same-as` identity-stitching convention).
 Widening the *well-known* set is a docs + enum change (a new
-[`GraphEdgeKind`](../../backend/src/meho_backplane/db/models.py)
+[`GraphEdgeKind`](../../backend/src/meho_backplane/db/models/topology.py)
 member — no migration needed). The same table is rendered by
 `meho topology annotate --help` and echoed in the MCP tool's `kind`
 description as suggestions.

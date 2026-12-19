@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "meho.fullname" . }}-config
+  labels:
+    {{- include "meho.labels" . | nindent 4 }}
+  # The settings for the migration Job (templates/migration-job.yaml), the
+  # same data as <release>-settings, which the backplane pod reads. The Job
+  # runs before Helm creates or changes the release objects, so this copy
+  # is a hook and comes first (weight -20 before the Job's -10). Rendered
+  # with the built-in PostgreSQL too, so the copy an older chart made under
+  # this name never keeps old settings. Hook objects are not part of the
+  # release: `helm uninstall` leaves it, and
+  # `kubectl delete cm <release>-config` removes it.
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+{{- include "meho.configData" . }}

@@ -1336,14 +1336,17 @@ class PydanticAgentRun:
         The tool is built when a :attr:`child_agent_resolver` is injected and
         *parent*'s toolset spec names ``invoke_agent``. Its
         :class:`~meho_backplane.agent.invoke.ChildRunner` gives each child the
-        toolset spec both specs allow, then calls :meth:`run_child`, so the
-        child loop shares the parent's usage budget and the framework stays
-        confined here. The child's own ``invoke_agent`` tool is built from the
-        limited spec, so a grandchild is limited by it in turn.
+        toolset spec both specs allow and the smaller of the two turn limits,
+        then calls :meth:`run_child`, so the child loop shares the parent's
+        usage budget and cannot spend past the parent's limit, and the
+        framework stays confined here. The child's own ``invoke_agent`` tool
+        is built from the limited definition, so a grandchild is limited by
+        it in turn.
         """
         if self.child_agent_resolver is None or not toolset_admits_invoke_agent(parent.toolset):
             return None
         parent_toolset = parent.toolset
+        parent_limit = parent.request_limit
 
         async def _run_limited_child(
             *,
@@ -1353,7 +1356,10 @@ class PydanticAgentRun:
             usage: RunUsage,
         ) -> ChildRunResult:
             limited = definition.model_copy(
-                update={"toolset": narrow_child_toolset(parent_toolset, definition.toolset)},
+                update={
+                    "toolset": narrow_child_toolset(parent_toolset, definition.toolset),
+                    "request_limit": min(definition.request_limit, parent_limit),
+                },
             )
             return await self.run_child(
                 definition=limited, operator=operator, inputs=inputs, usage=usage
@@ -1468,8 +1474,8 @@ class PydanticAgentRun:
         :class:`~pydantic_ai.usage.RunUsage` accumulator -- so the child's turns
         count against the parent's running total. The shared
         ``UsageLimits(request_limit=...)`` (the child's own
-        :attr:`AgentDefinition.request_limit`) is enforced against that shared
-        total, so a cascade that would exceed the budget trips
+        :attr:`AgentDefinition.request_limit`, never above the parent's) is
+        enforced against that shared total, so a cascade that would exceed the budget trips
         :class:`~pydantic_ai.exceptions.UsageLimitExceeded` -- surfaced here as
         :class:`AgentRunError`, the seam's uniform failure type.
 
@@ -1668,6 +1674,10 @@ class PydanticAgentRun:
         request_usages: list[TokenUsage] = []
         sink = usage_sink if usage_sink is not None else []
         usages_token = _run_request_usages_var.set(request_usages)
+        # Set when the consumer closes the stream mid-run. The loop is then
+        # ended as a cancel (the framework ends a run cleanly on a cancel, not
+        # on a GeneratorExit), and the stream ends without another event.
+        closed = False
         try:
             agent = self._build_agent(definition, operator, run_id, model=model)
             limits = UsageLimits(request_limit=definition.request_limit)
@@ -1677,7 +1687,11 @@ class PydanticAgentRun:
                         sink[:] = _usages_so_far(run, request_usages)
                         events, emitted_tool_returns = _node_events(node, run, emitted_tool_returns)
                         for event in events:
-                            yield event
+                            try:
+                                yield event
+                            except GeneratorExit:
+                                closed = True
+                                raise asyncio.CancelledError from None
                 finally:
                     sink[:] = _usages_so_far(run, request_usages)
                 result = run.result
@@ -1701,6 +1715,10 @@ class PydanticAgentRun:
                 kind=AgentRunEventKind.ERROR,
                 data={"error": f"turn budget exhausted: {exc}"},
             )
+        except asyncio.CancelledError:
+            if closed:
+                return
+            raise
         except Exception as exc:
             _log.warning(
                 "agent_run_stream_failed",

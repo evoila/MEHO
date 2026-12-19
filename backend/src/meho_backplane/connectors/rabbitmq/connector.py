@@ -59,6 +59,7 @@ from meho_backplane.connectors._shared.cache_key import (
     target_entry_keys,
     target_secret_cache_key,
 )
+from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
 from meho_backplane.connectors._shared.secret_readers import SecretReaders
 from meho_backplane.connectors._shared.system_operator import (
@@ -605,35 +606,11 @@ class RabbitMqConnector(HttpConnector):
         op_id: str,
         params: dict[str, Any],
     ) -> OperationResult:
-        """Legacy shim — delegates to the G0.6 dispatcher.
+        """Old shim: run the operation through the dispatcher as a system operator.
 
-        Mirrors :meth:`HarborConnector.execute`. Post-G0.6 callers
-        (``/api/v1/operations/call``, MCP ``call_operation``) construct a
-        real :class:`Operator` and call
-        :func:`meho_backplane.operations.dispatch` directly.
+        See :func:`~meho_backplane.connectors._shared.execute_shim.dispatch_as_shim`.
         """
-        from uuid import UUID
-
-        from meho_backplane.auth.operator import TenantRole
-        from meho_backplane.operations import dispatch
-
-        operator = Operator(
-            sub="system:rabbitmq-management-connector-shim",
-            name=None,
-            email=None,
-            raw_jwt="",
-            tenant_id=UUID(int=0),
-            tenant_role=TenantRole.OPERATOR,
-            in_code_kind="system",
-        )
-        connector_id = f"{self.impl_id}-{self.version}"
-        return await dispatch(
-            operator=operator,
-            connector_id=connector_id,
-            op_id=op_id,
-            target=target,
-            params=params,
-        )
+        return await dispatch_as_shim(self, target, op_id, params)
 
     async def invalidate_credentials(self, target: RabbitMqTargetLike) -> None:
         """Duck-typed credential-eviction hook for the dispatch path (#2396).

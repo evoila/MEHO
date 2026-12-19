@@ -541,12 +541,22 @@ the same image as the backplane (`{{ .Values.image.repository }}:{{ .Values.imag
 so the migrations applied match exactly the revision the rolling-out
 Deployment expects — a separate migration image would drift.
 
+The backplane pod reads its settings from `<release>-settings`
+(`templates/configmap.yaml`), a normal release object, so
+`helm upgrade --no-hooks` changes it too and `helm uninstall` deletes it.
+The Job runs before Helm creates or changes release objects, so it reads
+`<release>-config` (`templates/migrate-configmap.yaml`): a hook with the
+same data (`meho.configData` in `templates/_config.tpl`), made just before
+the Job. The pod's ConfigMap has a new name because Helm checks who owns
+an object before it runs any hook, and refuses to take over the hook
+`<release>-config` that an older chart made.
+
 Hook semantics:
 
 | Annotation | Value | Meaning |
 | --- | --- | --- |
 | `helm.sh/hook` | `pre-install,pre-upgrade` | Runs the Job both on a fresh `helm install` and every `helm upgrade` |
-| `helm.sh/hook-weight` | `"-10"` | Runs after the backplane ConfigMap hook (weight `-20`), which the Job reads, and after the core secrets hooks |
+| `helm.sh/hook-weight` | `"-10"` | Runs after the hook ConfigMap `<release>-config` (weight `-20`), which the Job reads, and after the core secrets hooks |
 | `helm.sh/hook-delete-policy` | `before-hook-creation,hook-succeeded` | Overwrites the previous Job on retry; GCs the Job once it exits 0. `hook-failed` is **intentionally absent** — failed Jobs stay in the namespace for `kubectl logs` forensics |
 
 Pod spec:
@@ -4358,9 +4368,10 @@ their isolation posture:
 | `linux-server-test.yml` | yes (shellcheck, and the unit tests run `deploy/linux-server/install.sh` against stub commands) | **route**: fork PR → disposable GitHub-hosted runner |
 | `k8s-policies.yml` | yes (runs `scripts/ci/check_k8s_policies.sh`: kubeconform, `kyverno test`, the Policy Controller tester and `falco -V` over `deploy/k8s-policies/`) | **hosted runner** for every event; path-scoped and advisory; reads no secret. See [k8s-policy-bundle.md](k8s-policy-bundle.md) |
 | `secret-scan.yml` | yes (`docker run` TruffleHog and a second scanner binary over PR content) | **hosted runner** for pull requests; both scanner jobs are skipped in the merge queue (#6350) |
-| `security-scan.yml` | yes (Semgrep over PR content) | **fork guard** on the Semgrep job (skip on fork PR — the job pulls its scan image from the internal image proxy, which a GitHub-hosted runner cannot reach; the required context still runs on `merge_group` + `push`); the `python-deps` job runs on GitHub-hosted `ubuntu-latest` for pull requests, is skipped in the merge queue (#6350), and only reads `backend/uv.lock` |
+| `security-scan.yml` | yes (Semgrep over PR content) | **fork guard** on the Semgrep job (skip on fork PR — the job pulls its scan image from the internal image proxy, which a GitHub-hosted runner cannot reach; the required context still runs on `merge_group` + `push`); the `python-deps` job runs on GitHub-hosted `ubuntu-latest` for pull requests, is skipped in the merge queue, reads `backend/uv.lock`, and runs `scripts/ci/vex_filter.py` (drops the findings `.vex.json` marks as not affecting MEHO, fails on a kept fixable CRITICAL or HIGH) and `scripts/ci/cve_patch_plan.py` (prints the patch pull request; dry run, pushes nothing) |
 | `private-names-check.yml` | yes (runs `scripts/ci/check_private_names.py` from the checkout of the pull request over its added lines) | **hosted runner** for every event, also the merge queue; a fork pull request gets no secrets, so the job prints a note and skips the checkout |
-| `security-weekly.yml` | no (`schedule` and `workflow_dispatch` only; trivy reads the lock files of `main`) | GitHub-hosted `ubuntu-latest`; built-in token is `contents: read`; the findings go to a private repo with a separate token (repository secrets `SECURITY_FINDINGS_REPO` and `SECURITY_FINDINGS_TOKEN`, so the log masks the repo name), so a finding is never public before its fix. all severities are reported. `scripts/ci/security_weekly_issue.py` opens one issue or comments only the new findings |
+| `security-weekly.yml` | no (`schedule` and `workflow_dispatch` only; trivy reads the lock files of `main`) | GitHub-hosted `ubuntu-latest`; built-in token is `contents: read`; the findings go to a private repo with a separate token (repository secrets `SECURITY_FINDINGS_REPO` and `SECURITY_FINDINGS_TOKEN`, so the log masks the repo name), so a finding is never public before its fix. all severities are reported. `scripts/ci/vex_filter.py` drops the findings `.vex.json` marks as not affecting MEHO, then `scripts/ci/security_weekly_issue.py` opens one issue or comments only the new findings |
+| `base-image-compare.yml` | yes (on a pull request it runs `scripts/ci/base_image_compare.py` from the pull request checkout, and trivy pulls public base images from their registries; no secrets, read-only token) | GitHub-hosted `ubuntu-latest`; built-in token is `contents: read`; runs only for a pull request that changes the workflow or the script, and by hand. It compares the advisories of the runtime base image of `backend/Dockerfile` with minimal images, see `docs/security/base-image-comparison.md` |
 | `fuzz-nightly.yml` | no (`schedule` and `workflow_dispatch` only; fuzzes the code of `main`) | GitHub-hosted `ubuntu-latest`; built-in token is `contents: read`; the log shows only counts, and the crash report is kept only encrypted with the repository secret `FUZZ_REPORT_KEY`, so a crash input is never public before its fix. See "Nightly fuzz run" |
 | `unit-test-map-check.yml` | no (`workflow_run` after a nightly CI run; checks out nothing and only reads the API) | GitHub-hosted `ubuntu-latest`; job token `actions: read` only (the job's own `permissions` list replaces the workflow's `contents: read`) |
 | `docs-site.yml`, `quality-gate.yml` | n/a | already on GitHub-hosted `ubuntu-latest` / `workflow_run` (trusted); `docs-site.yml` `build` stays in the merge queue on a hosted runner (#6350) |

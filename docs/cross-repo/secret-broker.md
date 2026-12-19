@@ -313,7 +313,7 @@ login, are listed in [`connector-vault-policy.md`](./connector-vault-policy.md)
 
 4. **Time-boxed grant + approval `expires_at`.** The scope is the
    existing
-   [`AgentPermission`](../../backend/src/meho_backplane/db/models.py)
+   [`AgentPermission`](../../backend/src/meho_backplane/db/models/grants.py)
    row — an `op_pattern` glob (e.g. `secret.*`), a `target_scope`, a
    `verdict`, and a bounded `expires_at` — **not** a bearer token an
    operator passes on the command line. An expired grant is excluded by

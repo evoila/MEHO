@@ -10,6 +10,7 @@ Documentation addresses and made-up names only.
 
 from __future__ import annotations
 
+import gzip
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -21,6 +22,8 @@ import respx
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors._shared.vcf_auth import ConnectorAuthError
+from meho_backplane.connectors.adapters import http as http_adapter
+from meho_backplane.connectors.adapters.http import ResponseTooLargeError
 from meho_backplane.connectors.phpipam import PhpipamConnector, PhpipamCredentials
 from meho_backplane.connectors.phpipam._common import PhpipamRefusedError
 from meho_backplane.connectors.phpipam._errors import PhpipamAddressTakenError, PhpipamApiError
@@ -515,6 +518,54 @@ async def test_fingerprint_is_reachable_on_a_phpipam_answer() -> None:
     assert result.product == "phpipam"
     assert result.extras["api_code"] == 401
     assert wrong.extras["api_message"] == "Invalid application id"
+
+
+async def test_login_answer_over_the_cap_raises_and_keeps_no_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 128)
+    fake = _user_fake()
+    conn = _connector(fake)
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.post(f"/api/{APP_ID}/user/").respond(
+            200, json={"code": 200, "success": True, "data": {"token": "t" * 512}}
+        )
+        with pytest.raises(ResponseTooLargeError):
+            await conn.subnet_list(_operator(), _Target(), {})
+    assert conn._tokens == {}
+    assert conn._credentials == {}
+
+
+async def test_login_answer_with_stacked_codings_is_refused() -> None:
+    fake = _user_fake()
+    conn = _connector(fake)
+    body = gzip.compress(gzip.compress(b'{"code": 200, "data": {"token": "tok"}}'))
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.post(f"/api/{APP_ID}/user/").respond(
+            200, content=body, headers={"content-encoding": "gzip, gzip"}
+        )
+        with pytest.raises(ResponseTooLargeError, match="content codings"):
+            await conn.subnet_list(_operator(), _Target(), {})
+    assert conn._tokens == {}
+
+
+@pytest.mark.parametrize("stacked", [False, True])
+async def test_fingerprint_over_the_cap_or_stacked_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch, stacked: bool
+) -> None:
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    conn = _connector(_fake())
+    if stacked:
+        body = gzip.compress(gzip.compress(b'{"code": 401, "success": false}'))
+        headers = {"content-encoding": "gzip, gzip"}
+    else:
+        body = gzip.compress(b'{"code": 401, "success": false, "m": "' + b"x" * 100_000 + b'"}')
+        headers = {"content-encoding": "gzip"}
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.get(f"/api/{APP_ID}/user/").respond(401, content=body, headers=headers)
+        result = await conn.fingerprint(_Target())
+    assert result.reachable is False
+    assert "api_code" not in result.extras
 
 
 def test_trace_body_masks_tokens_and_passwords() -> None:

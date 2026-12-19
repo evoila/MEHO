@@ -7,7 +7,7 @@ ingested catalog row.**
 ## Overview
 
 `endpoint_descriptor.source_kind` partitions every operation into three
-kinds (DB CHECK, `db/models.py`):
+kinds (DB CHECK, `db/models/`):
 
 - `ingested` — raw L1 primitives from a spec (`GET:/vcenter/datastore`),
   landed only after an operator runs `meho connector ingest`.

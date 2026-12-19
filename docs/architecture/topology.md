@@ -116,7 +116,7 @@ Enforcement layers:
 
 - **Python (authoritative)** — the full slug pattern is validated at
   every write boundary, single-sourced from
-  [`KIND_SLUG_PATTERN`](../../backend/src/meho_backplane/db/models.py)
+  [`KIND_SLUG_PATTERN`](../../backend/src/meho_backplane/db/models/topology.py)
   (`is_valid_kind_slug`): the service primitives
   (`topology/nodes.py`, `topology/annotate.py`), the REST body
   models (Pydantic `StringConstraints`), and the MCP inputSchemas
@@ -131,11 +131,11 @@ Enforcement layers:
 
 The old members survive as the **well-known set** — a documentation
 convention, not a gate.
-[`WELL_KNOWN_NODE_KINDS`](../../backend/src/meho_backplane/db/models.py)
+[`WELL_KNOWN_NODE_KINDS`](../../backend/src/meho_backplane/db/models/topology.py)
 carries the 14 node kinds (`target`, `vm`, `host`, `network`,
 `datastore`, `namespace`, `pod`, `service`, `ingress`, `node`,
 `principal`, `vault-role`, `vault-mount`, `volume`);
-[`GraphEdgeKind`](../../backend/src/meho_backplane/db/models.py)
+[`GraphEdgeKind`](../../backend/src/meho_backplane/db/models/topology.py)
 carries the ten edge kinds tabulated below. **Prefer a well-known
 kind when one fits** — shared vocabulary keeps traversal answers and
 cross-operator conventions legible; reach for a novel slug when no

@@ -30,6 +30,7 @@ from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.vault import VaultClientError
 from meho_backplane.connectors._shared.vault_creds import CredentialsReadError
 from meho_backplane.connectors.adapters.http import follow_no_redirect
+from meho_backplane.connectors.prometheus.answer import PrometheusAnswerError
 
 if TYPE_CHECKING:
     # These attributes are provided by the concrete PrometheusConnector the
@@ -152,6 +153,15 @@ def _augment_numeric_samples(payload: dict[str, Any]) -> dict[str, Any]:
 
 _TARGET_HEALTH_STATES = ("up", "down", "unknown")
 
+#: Errors that leave a best-effort fingerprint count at ``None`` (unknown).
+_BEST_EFFORT_ERRORS = (
+    httpx.HTTPError,
+    OSError,
+    VaultClientError,
+    CredentialsReadError,
+    PrometheusAnswerError,
+)
+
 
 def _target_health_row(entry: dict[str, Any]) -> dict[str, Any]:
     """Flatten one raw ``activeTargets`` entry into a queryable row."""
@@ -172,7 +182,7 @@ def _target_health_row(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _augment_target_health(payload: dict[str, Any]) -> dict[str, Any]:
+def _augment_target_health(payload: dict[str, Any], state: str | None = None) -> dict[str, Any]:
     """Attach flat target-health rows and totals to a ``targets`` envelope.
 
     The raw ``data.activeTargets`` list sits one level deep, and result
@@ -194,16 +204,24 @@ def _augment_target_health(payload: dict[str, Any]) -> dict[str, Any]:
     * ``target_health_totals`` -- ``{"up": N, "down": M, "unknown": K}``,
       always present.
 
+    The totals are only given for a real list: without ``data.activeTargets``
+    the call raises :class:`PrometheusAnswerError`, so a broken answer never
+    reads as zero targets down. Only a ``state="dropped"`` read, which asks
+    for no active targets, may leave the list out.
+
     Mutates *payload* in place (the freshly parsed body ``_api_get`` owns per
     call) and returns it.
     """
     data = payload.get("data")
     active = data.get("activeTargets") if isinstance(data, dict) else None
-    rows = (
-        [_target_health_row(entry) for entry in active if isinstance(entry, dict)]
-        if isinstance(active, list)
-        else []
-    )
+    if isinstance(active, list):
+        rows = [_target_health_row(entry) for entry in active if isinstance(entry, dict)]
+    elif state == "dropped" and isinstance(data, dict) and active is None:
+        rows = []
+    else:
+        raise PrometheusAnswerError(
+            "prometheus targets answer has no activeTargets list; the target health is unknown"
+        )
     totals = dict.fromkeys(_TARGET_HEALTH_STATES, 0)
     for row in rows:
         totals[row["health"]] += 1
@@ -232,7 +250,7 @@ class PrometheusReadOps(_Base):
             payload = await self._api_get(
                 target, "/api/v1/targets", operator=operator, params={"state": "active"}
             )
-        except (httpx.HTTPError, OSError, VaultClientError, CredentialsReadError):
+        except _BEST_EFFORT_ERRORS:
             return None
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
         active = data.get("activeTargets") if isinstance(data, dict) else None
@@ -242,7 +260,7 @@ class PrometheusReadOps(_Base):
         """Count firing alerts from ``/api/v1/alerts`` -- ``None`` on any error."""
         try:
             payload = await self._api_get(target, "/api/v1/alerts", operator=operator)
-        except (httpx.HTTPError, OSError, VaultClientError, CredentialsReadError):
+        except _BEST_EFFORT_ERRORS:
             return None
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
         alerts = data.get("alerts") if isinstance(data, dict) else None
@@ -254,7 +272,7 @@ class PrometheusReadOps(_Base):
         """Count rule groups from ``/api/v1/rules`` -- ``None`` on any error."""
         try:
             payload = await self._api_get(target, "/api/v1/rules", operator=operator)
-        except (httpx.HTTPError, OSError, VaultClientError, CredentialsReadError):
+        except _BEST_EFFORT_ERRORS:
             return None
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
         groups = data.get("groups") if isinstance(data, dict) else None
@@ -351,7 +369,7 @@ class PrometheusReadOps(_Base):
         payload = await self._api_get(
             target, "/api/v1/targets", operator=operator, params=query or None
         )
-        return _augment_target_health(payload)
+        return _augment_target_health(payload, state)
 
     async def rules(
         self, operator: Operator, target: Any, params: dict[str, Any]

@@ -174,13 +174,14 @@ def _rest_client(operator: Operator) -> TestClient:
 
 @pytest.mark.parametrize("kind", [PrincipalKind.SERVICE, PrincipalKind.AGENT])
 def test_machine_login_body_tenant_id_is_403(kind: PrincipalKind) -> None:
+    """A dashboard write is for people, so a machine login is refused before the body tenant."""
     client = _rest_client(_operator(platform_admin=True, principal_kind=kind))
     response = client.post(
         "/api/v1/checks/dashboards",
         json={"name": "d", "tenant_id": str(_TENANT_C)},
     )
     assert response.status_code == 403
-    assert response.json()["detail"] == "cross_tenant_requires_platform_admin"
+    assert response.json()["detail"].startswith("human_principal_required:")
 
 
 @pytest.mark.parametrize("kind", [PrincipalKind.SERVICE, PrincipalKind.AGENT])

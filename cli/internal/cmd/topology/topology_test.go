@@ -416,7 +416,7 @@ func TestAnnotateHelpEmitsTenKindVocabulary(t *testing.T) {
 // TestEdgeKindVocabularyMatchesEnum — the in-help table must stay in
 // lock-step with the well-known enum on the backend side. Both lists are
 // declared in source; this test fails noisily when the count drifts
-// (the actual enum lives in backend/src/meho_backplane/db/models.py
+// (the actual enum lives in backend/src/meho_backplane/db/models/
 // and is asserted from the Python side; here we lock the CLI mirror).
 func TestEdgeKindVocabularyMatchesEnum(t *testing.T) {
 	if got := len(edgeKindVocabulary); got != 10 {

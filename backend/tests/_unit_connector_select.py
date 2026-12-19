@@ -128,6 +128,8 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_op_class_readers.py",
     # Direct requests that are not a read, read from every connector module.
     "tests/cross/test_connectors_direct_requests_named.py",
+    # Error texts that read a raw answer body, read from every connector module.
+    "tests/cross/test_connector_error_secret_hiding.py",
     # Every function in the package that writes an approval decision.
     "tests/cross/test_people_behind_doors_guard.py",
     # Every call in the package that asks the gateway for a run command.
@@ -190,6 +192,8 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_redaction_exceptions_reviewed.py",
     # Cache keys of every connector class name the tenant.
     "tests/cross/test_connector_cache_keys_tenant_scoped.py",
+    # The db/models package: names, sibling imports and the one metadata.
+    "tests/cross/test_db_models_package.py",
 )
 
 _DOTTED = re.compile(r"\bmeho_backplane(?:\.[A-Za-z0-9_]+)+")

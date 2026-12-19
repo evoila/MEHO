@@ -7,8 +7,14 @@
   Swapped into ``#meho-approvals-modal-container`` when a person confirms
   the approve of a ``dangerous`` or ``destructive`` request and
   ``APPROVAL_PRESENCE_TOUCH`` is ``observe``. It shows the request, the
-  match code of the touch challenge, and the "Touch to approve" button,
-  which sends the person to Keycloak for the passkey touch.
+  match code of the touch challenge, and the "Touch to approve" button.
+
+  A person with a MEHO passkey (added on ``/ui/account``) touches it right
+  here: ``approval-passkey-touch.js`` asks the browser for the passkey and
+  posts the answer to ``/ui/approvals/{id}/passkey/finish``. The way
+  through Keycloak shows only when the browser cannot ask for a passkey.
+  Everyone else gets the button that sends them to Keycloak, and a link to
+  the account page to add a MEHO passkey.
 
   A person with no passkey reads how to add one. With ``observe`` they
   approve as before: the second form posts the normal approve, and the
@@ -24,6 +30,13 @@
 
   Context:
     approval      -- ApprovalRequest: the stored request
+    asked_by      -- str: who asked, by name (the login id only without one)
+    part_of       -- str | None: the composite operation the request is a step of
+    passkeys_ready -- bool: ``BACKPLANE_URL`` lets this console use passkeys
+    inline_touch  -- bool: the person has a MEHO passkey; the touch runs here
+    no_way_to_approve -- bool: MEHO could not tell whether the person has a
+                     MEHO passkey; the card shows ``refused`` and no button
+                     that approves (fail closed)
     risk_level    -- str: ``dangerous`` or ``destructive``
     target_name   -- str | None: the name of the request's target
     match_code    -- str: the 6 characters of the touch challenge
@@ -40,12 +53,38 @@
                      with the approval id, not by fetching the value
     account_url   -- str: the person's account page in Keycloak
     touch_required -- bool: ``APPROVAL_PRESENCE_TOUCH`` is ``required``
-    csrf_token    -- str: double-submit token for the two POSTs
+    csrf_token    -- str: double-submit token for the POSTs (a field of the
+                     passkey form too, for a submit without the script)
     as_page       -- bool: the page of a link from the command line
                      (#6217): the card is open, and the person types the
                      reason on it
 -#}
 {% from "_icons.html" import icon %}
+{#- The way through Keycloak: the sign-in page asks for the passkey. -#}
+{%- macro keycloak_form(button_class, action, label) -%}
+      <form
+        method="post"
+        hx-post="/ui/approvals/{{ approval.id }}/touch/start"
+        hx-target="#meho-approvals-modal-container"
+        hx-swap="innerHTML"
+        hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
+        hx-disabled-elt="find button"
+      >
+        <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
+        {% if as_page %}
+        <label class="mb-2 block w-full text-sm">
+          <span class="text-subtle">Reason (optional)</span>
+          <textarea name="reason" class="textarea textarea-bordered mt-1 w-full" rows="2" maxlength="2000" data-testid="approval-touch-reason"></textarea>
+        </label>
+        {% else %}
+        <input type="hidden" name="reason" value="{{ reason }}">
+        {% endif %}
+        <button type="submit" class="btn btn-sm {{ button_class }} gap-1" data-action="{{ action }}">
+          {{ icon("key-round", class="size-4") }}
+          {{ label }}
+        </button>
+      </form>
+{%- endmacro -%}
 <dialog id="meho-approvals-modal" class="modal modal-bottom sm:modal-middle" aria-label="Confirm with your passkey"{% if as_page %} open{% endif %}>
   <div class="modal-box max-w-md" data-testid="approval-touch-card">
     <h3 class="flex items-center gap-2 text-lg font-semibold">
@@ -63,8 +102,14 @@
     <dl class="mt-4 space-y-1 text-sm">
       <div class="flex items-baseline justify-between gap-4">
         <dt class="shrink-0 text-subtle">Operation</dt>
-        <dd class="font-mono text-right [overflow-wrap:anywhere]">{{ approval.op_id }}</dd>
+        <dd class="font-mono text-right [overflow-wrap:anywhere]" data-testid="approval-touch-operation">{{ part_of or approval.op_id }}</dd>
       </div>
+      {% if part_of %}
+      <div class="flex items-baseline justify-between gap-4">
+        <dt class="shrink-0 text-subtle">Step</dt>
+        <dd class="font-mono text-right [overflow-wrap:anywhere]" data-testid="approval-touch-step">{{ approval.op_id }}</dd>
+      </div>
+      {% endif %}
       <div class="flex items-baseline justify-between gap-4">
         <dt class="shrink-0 text-subtle">Connector</dt>
         <dd class="font-mono text-right [overflow-wrap:anywhere]">{{ approval.connector_id }}</dd>
@@ -81,7 +126,7 @@
       </div>
       <div class="flex items-baseline justify-between gap-4">
         <dt class="shrink-0 text-subtle">Asked by</dt>
-        <dd class="font-mono text-right [overflow-wrap:anywhere]">{{ approval.principal_sub }}</dd>
+        <dd class="text-right [overflow-wrap:anywhere]" title="{{ approval.principal_sub }}" data-testid="approval-touch-asked-by">{{ asked_by }}</dd>
       </div>
     </dl>
     <div class="mt-4 rounded-box border border-base-300 bg-base-200/40 p-3 text-center">
@@ -91,10 +136,18 @@
         This code names this request. It is good for {{ valid_seconds }} seconds.
       </p>
     </div>
+    {% if not no_way_to_approve %}
     <p class="mt-3 text-sm text-muted">
+      {% if inline_touch %}
+      Your browser asks for your passkey right here: Face ID, Touch ID,
+      Windows Hello or a security key.
+      <span data-testid="approval-touch-cancel">If you cancel, MEHO does not approve.</span>
+      {% else %}
       The button opens the sign-in page, which asks for your passkey: Face ID,
       Touch ID, Windows Hello or a security key. Then you come back here.
-      {% if touch_required %}
+      {% endif %}
+      {% if inline_touch %}
+      {% elif touch_required %}
       <span data-testid="approval-touch-cancel">If you cancel on the sign-in page, MEHO does not approve.</span>
       {% else %}
       <span data-testid="approval-touch-cancel">If you cancel on the sign-in page, MEHO approves with the sign-in check.</span>
@@ -114,6 +167,7 @@
         Approving runs the operation at once.
       {% endif %}
     </p>
+    {% endif %}
     <div class="mt-4 flex flex-wrap items-center justify-end gap-2">
       <button
         type="button"
@@ -124,14 +178,15 @@
       >
         Back
       </button>
+      {% if inline_touch %}
       <form
         method="post"
-        hx-post="/ui/approvals/{{ approval.id }}/touch/start"
-        hx-target="#meho-approvals-modal-container"
-        hx-swap="innerHTML"
-        hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
-        hx-disabled-elt="find button"
+        action="/ui/approvals/{{ approval.id }}/passkey/finish"
+        data-passkey-touch
+        data-begin-url="/ui/approvals/{{ approval.id }}/passkey/begin"
+        data-testid="approval-passkey-touch"
       >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
         {% if as_page %}
         <label class="mb-2 block w-full text-sm">
@@ -146,14 +201,35 @@
           Touch to approve
         </button>
       </form>
+      {% elif not no_way_to_approve %}
+      {{ keycloak_form("btn-primary", "touch-to-approve", "Touch to approve") }}
+      {% endif %}
     </div>
+    {% if inline_touch %}
+    <p class="mt-2 text-right text-sm" data-passkey-touch-status role="status" aria-live="polite"></p>
+    <div class="mt-4 border-t border-base-300 pt-3 text-sm" data-passkey-fallback data-testid="approval-touch-fallback" hidden>
+      <p class="text-muted">This browser cannot ask for a passkey here. Use the sign-in page instead.</p>
+      <div class="mt-2 flex justify-end">
+        {{ keycloak_form("btn-outline", "touch-on-sign-in-page", "Use the sign-in page") }}
+      </div>
+    </div>
+    {% endif %}
+    {% if not no_way_to_approve and not (inline_touch and touch_required) %}
     <div class="mt-4 border-t border-base-300 pt-3 text-sm" data-testid="approval-touch-no-passkey">
+      {% if not inline_touch %}
       <p class="text-muted">
         No passkey yet? Add one on
         <a class="link" href="{{ account_url }}" target="_blank" rel="noopener noreferrer">your account page</a>,
         under the sign-in settings.
         {% if touch_required %}This approval needs one.{% else %}Until then you can approve as before.{% endif %}
       </p>
+      {% if passkeys_ready %}
+      <p class="mt-2 text-muted" data-testid="approval-touch-add-meho-passkey">
+        To approve right here, without the sign-in page, add a passkey on
+        <a class="link" href="/ui/account">your MEHO account page</a>.
+      </p>
+      {% endif %}
+      {% endif %}
       {% if not touch_required %}
       <form
         class="mt-2 flex justify-end"
@@ -172,6 +248,7 @@
       </form>
       {% endif %}
     </div>
+    {% endif %}
   </div>
   <form method="dialog" class="modal-backdrop">
     <button aria-label="Close">close</button>

@@ -40,7 +40,7 @@ from referencing.exceptions import Unresolvable
 from sqlalchemy import select
 
 from meho_backplane.auth.delegation import resolve_actor_sub
-from meho_backplane.auth.operator import Operator, PrincipalKind, is_human_principal
+from meho_backplane.auth.operator import Operator, is_human_principal
 from meho_backplane.broadcast.events import scrub_secret_named_values
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
@@ -955,14 +955,15 @@ async def _revoked_agent_denial(operator: Operator) -> str | None:
 
     Read from the agent's row (``DELETE /api/v1/agent-principals/{name}/revoke``),
     so a token that has not ended yet is refused too. Both logins are
-    checked: the caller, when it is an agent login, and the acting agent of
-    a hosted agent run (:func:`resolve_actor_sub`). A login with no row is
-    left to the other checks.
+    checked: the caller, when it is a machine login (an agent or a service
+    account token), and the acting agent of a hosted agent run
+    (:func:`resolve_actor_sub`). A login with no row is left to the other
+    checks.
     """
     from meho_backplane.db.models import AgentPrincipal
 
     client_ids = []
-    if operator.principal_kind is PrincipalKind.AGENT and operator.client_id:
+    if not is_human_principal(operator) and operator.client_id:
         client_ids.append(operator.client_id)
     actor_sub = resolve_actor_sub()
     if actor_sub is not None:

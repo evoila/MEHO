@@ -57,6 +57,14 @@ _CONVENTION: dict[str, Any] = {
 
 #: One or more tenant-admin write routes per route family:
 #: (case id, method, path, JSON body or None).
+#: Sensor, dashboard, check assignment and runbook writes check for a person
+#: before the role, so an agent login gets ``human_principal_required`` there.
+_PERSON_FIRST_PREFIXES: tuple[str, ...] = (
+    "/api/v1/sensors",
+    "/api/v1/checks/",
+    "/api/v1/runbooks/",
+)
+
 _ADMIN_WRITES: list[tuple[str, str, str, dict[str, Any] | None]] = [
     (
         "operation-edit",
@@ -255,8 +263,8 @@ async def test_agent_token_is_refused_on_tenant_admin_writes(
     response = await _send(ac, method, path, body, _admin_token(key, principal_kind="agent"))
 
     assert response.status_code == 403, response.text
-    if path in _PERSON_ONLY_PATHS:
-        # Only a person may make these changes; that check runs first.
+    if path.startswith(_PERSON_FIRST_PREFIXES) or path in _PERSON_ONLY_PATHS:
+        # Only a person may do these writes; that check runs before the role check.
         assert response.json()["detail"].startswith("human_principal_required")
     else:
         assert response.json()["detail"] == "insufficient_role"

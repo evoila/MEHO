@@ -11,10 +11,12 @@ import threading
 import time
 import tracemalloc
 import uuid
+from collections.abc import Iterator
 from typing import Any, ClassVar
 
 import pytest
 import yaml
+from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
 from meho_backplane.connectors.net import tls as net_tls
@@ -25,6 +27,7 @@ from meho_backplane.connectors.net.probe_pool import (
     run_blocking_probe,
 )
 from meho_backplane.operations._errors import is_probe_pool_busy, result_probe_pool_busy
+from meho_backplane.settings import get_settings
 from meho_backplane.targets.extras_limits import (
     EXTRAS_MAX_DEPTH,
     EXTRAS_MAX_NODES,
@@ -32,6 +35,7 @@ from meho_backplane.targets.extras_limits import (
 )
 from meho_backplane.targets.schemas import TargetCreate, TargetUpdate
 from meho_backplane.ui.auth import routes as auth_routes
+from meho_backplane.ui.auth.session_store import reset_fernet_cache_for_testing
 from meho_backplane.ui.auth.verifier_store import MAX_PENDING_FLOWS, PKCEVerifierStore
 from meho_backplane.ui.routes.connectors.import_view import ImportParseError, _parse_targets_yaml
 from meho_backplane.ui.routes.topology.batch_parse import BulkParseError, parse_bulk_rows
@@ -506,19 +510,35 @@ def test_normal_extras_are_accepted() -> None:
 # --- login flows -----------------------------------------------------------
 
 
+@pytest.fixture
+def _flow_store_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The settings the database-backed flow store needs: a session key."""
+    monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
+    monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
+    monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
+    monkeypatch.setenv("UI_SESSION_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    get_settings.cache_clear()
+    reset_fernet_cache_for_testing()
+    yield
+    get_settings.cache_clear()
+    reset_fernet_cache_for_testing()
+
+
+@pytest.mark.usefixtures("_flow_store_env")
 async def test_pending_login_flows_never_exceed_the_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("meho_backplane.ui.auth.verifier_store.MAX_PENDING_FLOWS", 5)
     store = PKCEVerifierStore()
     for n in range(12):
         await store.put(f"s{n}", code_verifier="v", return_to="/ui/", browser_binding="b")
-        assert store.size() <= 5
-    assert store.size() == 5
+        assert await store.size() <= 5
+    assert await store.size() == 5
     oldest = await store.pop("s0")
     newest = await store.pop("s11")
     assert oldest is None
     assert newest is not None
 
 
+@pytest.mark.usefixtures("_flow_store_env")
 async def test_a_flow_kept_again_after_a_pop_holds_the_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -531,18 +551,19 @@ async def test_a_flow_kept_again_after_a_pop_holds_the_cap(
     assert taken is not None
     await store.put("s5", code_verifier="v", return_to="/ui/", browser_binding="b")
     await store.put_back("s2", taken)
-    assert store.size() == 5
+    assert await store.size() == 5
     oldest = await store.pop("s0")
     kept = await store.pop("s2")
     assert oldest is None
     assert kept == taken
 
 
+@pytest.mark.usefixtures("_flow_store_env")
 async def test_repeated_state_does_not_grow_the_store() -> None:
     store = PKCEVerifierStore()
     for _ in range(3):
         await store.put("same", code_verifier="v", return_to="/ui/", browser_binding="b")
-    assert store.size() == 1
+    assert await store.size() == 1
 
 
 def test_cap_constant_is_ten_thousand() -> None:

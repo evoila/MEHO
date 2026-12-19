@@ -22,7 +22,7 @@ Three connector kinds share the substrate:
 
 ### `endpoint_descriptor`
 
-One row per `(product, version, impl_id, op_id)` — covers every operation the dispatcher might route to, regardless of source kind. Source: [`db/models.py::EndpointDescriptor`](../../backend/src/meho_backplane/db/models.py).
+One row per `(product, version, impl_id, op_id)` — covers every operation the dispatcher might route to, regardless of source kind. Source: [`db/models/operations.py::EndpointDescriptor`](../../backend/src/meho_backplane/db/models/operations.py).
 
 | Column                | Type       | Notes                                                                                                                                |
 |-----------------------|------------|--------------------------------------------------------------------------------------------------------------------------------------|
@@ -59,7 +59,7 @@ One row per `(product, version, impl_id, op_id)` — covers every operation the 
 
 ### `operation_group`
 
-Named groupings within one connector implementation — `vmware-rest/9.0` → `vm-lifecycle` / `cluster` / `network`; `vault/1.x` → `kv` / `sys` / `auth`. Source: [`db/models.py::OperationGroup`](../../backend/src/meho_backplane/db/models.py).
+Named groupings within one connector implementation — `vmware-rest/9.0` → `vm-lifecycle` / `cluster` / `network`; `vault/1.x` → `kv` / `sys` / `auth`. Source: [`db/models/operations.py::OperationGroup`](../../backend/src/meho_backplane/db/models/operations.py).
 
 Each row carries an LLM-summarised `when_to_use` blurb that `list_operation_groups` returns verbatim so the agent picks the right group before calling `search_operations` against it.
 
