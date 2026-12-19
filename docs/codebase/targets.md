@@ -1142,7 +1142,8 @@ params={"name": "<target-name>"})`. So a target the agent registered with
   audit row and the feed), and it is declared a safe write
   (`declare_safe_writes`): a health check never runs it, a satellite runner
   never takes it as a read, and the role check counts a Reader's call as a
-  change. The handler refuses a Reader too.
+  change, also after an admin raises its level. The handler refuses a
+  Reader too.
 
 Registration itself does not contact the system: its login is often
 stored only after the target exists. So a new target has no fingerprint,

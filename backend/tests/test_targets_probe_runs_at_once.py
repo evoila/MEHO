@@ -21,19 +21,25 @@ import pytest
 from sqlalchemy import select
 
 from meho_backplane.auth.operator import PrincipalKind, TenantRole
-from meho_backplane.connectors.targets.ops import TARGETS_REGISTRY_CONNECTOR_ID
+from meho_backplane.connectors.targets.ops import (
+    TARGETS_REGISTER_OP_ID,
+    TARGETS_REGISTRY_CONNECTOR_ID,
+    register_targets_registry_operations,
+)
 from meho_backplane.connectors.targets.probe import (
     TARGETS_PROBE_OP_ID,
     register_targets_probe_operation,
 )
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
+from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.op_classes import is_safe_write
 from meho_backplane.operations import dispatch
 from meho_backplane.operations.targets_probe_upgrade import restore_targets_probe_defaults
 from meho_backplane.runner.satellite_tier import SatelliteMintTier, classify_satellite_tier
 
 from ._agent_grants import give_read_everything
+from ._probe_waits import make_the_probe_wait
 from .test_targets_probe_op import (
     _TENANT_ID,
     _fingerprint,
@@ -131,6 +137,49 @@ async def test_a_reader_is_still_refused_and_nothing_is_stored() -> None:
     assert asked == []
     assert await _stored_fingerprint(row.id) is None
     assert await _approval_requests() == []
+
+
+@pytest.mark.parametrize("level", ["caution", None])
+async def test_a_reader_is_refused_when_an_admin_makes_the_probe_wait(level: str | None) -> None:
+    # The probe declares a read, but it stores what it found: at a raised
+    # level a Reader is refused, and no request waits for a person.
+    if level is not None:
+        await make_the_probe_wait()
+    asked = _use_connector(_fingerprint())
+    row = await _seed("reader-raised")
+    reader = _operator("reader-raised-bot", role=TenantRole.READ_ONLY)
+    await give_read_everything(_TENANT_ID, reader.sub)
+
+    result = await _dispatch("reader-raised", reader)
+
+    assert result.status == "denied", result
+    assert asked == []
+    assert await _stored_fingerprint(row.id) is None
+    assert await _approval_requests() == []
+
+
+async def test_a_target_whose_registration_still_waits_is_not_probed() -> None:
+    await register_targets_registry_operations(embedding_service=_embedding_service())
+    asked = _use_connector(_fingerprint())
+    person = _operator("person-registers", kind=PrincipalKind.USER, role=TenantRole.TENANT_ADMIN)
+    waiting = await dispatch(
+        operator=person,
+        connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
+        op_id=TARGETS_REGISTER_OP_ID,
+        target=None,
+        params={"name": "not-approved-yet", "product": "keycloak", "host": "kc.example"},
+    )
+    assert waiting.status == "awaiting_approval", waiting
+    agent = _operator("bot-too-early")
+    await give_read_everything(_TENANT_ID, agent.sub)
+
+    result = await _dispatch("not-approved-yet", agent)
+
+    assert result.status == "error", result
+    assert result.extras["error_code"] == "no_target"
+    assert asked == []
+    async with get_sessionmaker()() as session:
+        assert (await session.execute(select(TargetORM))).scalars().all() == []
 
 
 async def test_a_target_of_a_second_tenant_is_not_probed() -> None:

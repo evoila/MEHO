@@ -63,11 +63,16 @@ def says_no_change(effect: str | None, changes_rights: bool | None, credential: 
 
 
 def row_says_read(row: EndpointDescriptor | None) -> bool:
-    """True when the stored *row* declares a read that changes nothing; ``False`` for no row."""
+    """True when the stored *row* declares a read that changes nothing; ``False`` for no row.
+
+    A safe write (:func:`~meho_backplane.op_classes.declare_safe_writes`) is never
+    such a read, whatever its row declares: it stores what it found.
+    """
     # Imported late: the level code imports the modules that import this one.
+    from meho_backplane.op_classes import is_safe_write
     from meho_backplane.operations.attribute_rules import facts_of
 
-    if row is None:
+    if row is None or is_safe_write(row.op_id):
         return False
     facts = facts_of(row)
     return says_no_change(facts.effect, facts.changes_rights, facts.credential)
