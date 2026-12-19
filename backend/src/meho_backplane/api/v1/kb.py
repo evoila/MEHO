@@ -149,7 +149,11 @@ from meho_backplane.api.v1._freetext_filter import (
     resolve_free_text_filter,
 )
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import (
+    KNOWLEDGE_ADMIN_PERSON_ONLY,
+    ensure_human_principal,
+    require_role,
+)
 from meho_backplane.kb import (
     KbEntry,
     KbIngestionResult,
@@ -178,7 +182,21 @@ router = APIRouter(prefix="/api/v1/kb", tags=["knowledge"])
 #: :mod:`meho_backplane.api.v1.retrieve` and
 #: :mod:`meho_backplane.api.v1.connectors_ingest`.
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
-_require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+_require_tenant_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+
+
+def _require_person_admin(operator: Operator = _require_tenant_admin) -> Operator:
+    """Admit a ``tenant_admin`` who is a person; 403 for a machine login.
+
+    An agent, service or runner login gets 403 ``human_principal_required``
+    even with ``tenant_admin``: these writes decide what agents read as
+    trusted knowledge.
+    """
+    ensure_human_principal(operator, remediation=KNOWLEDGE_ADMIN_PERSON_ONLY)
+    return operator
+
+
+_require_admin = Depends(_require_person_admin)
 
 #: Canonical operation identifiers bound into ``audit_op_id`` per route.
 #: Pinned as module constants so the contract is greppable from tests +
@@ -667,7 +685,9 @@ async def ingest_kb(
     closing the path-traversal / LFI hole (#101 L8 + L14) even for a
     ``tenant_admin``. A path inside the root that does not exist or is
     not a directory fails closed with ``directory_not_found`` /
-    ``not_a_directory`` (also 400).
+    ``not_a_directory`` (also 400). The root is the caller's tenant
+    folder ``<KB_INGEST_ROOT>/<tenant_id>``, so another tenant's folder
+    is outside it too.
 
     Binds ``audit_op_id="kb.ingest"`` + ``audit_op_class="write"``
     plus the five result counters in the audit payload (NOT the
@@ -745,8 +765,16 @@ async def ingest_kb(
 
 
 def _require_importer(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
-    """Admit a ``tenant_admin`` or a ``kb_import_only`` login; 403 for anyone else."""
-    if operator.kb_import_only or operator.effective_tenant_role is TenantRole.TENANT_ADMIN:
+    """Admit a ``kb_import_only`` login or a person who is ``tenant_admin``; 403 for anyone else.
+
+    A machine login with ``tenant_admin`` but without ``kb_import_only``
+    gets 403 ``human_principal_required``: an import overwrites entries
+    and may save them as ``confirmed``.
+    """
+    if operator.kb_import_only:
+        return operator
+    if operator.effective_tenant_role is TenantRole.TENANT_ADMIN:
+        ensure_human_principal(operator, remediation=KNOWLEDGE_ADMIN_PERSON_ONLY)
         return operator
     structlog.get_logger(__name__).warning(
         "insufficient_role",
@@ -768,7 +796,8 @@ async def import_kb_pages(
     """Import knowledge pages sent in the request into the caller's tenant (#5728).
 
     The tenant wiki's CI job calls this after each merge, with the
-    ``kb_import_only`` login. A ``tenant_admin`` may call it too. Every
+    ``kb_import_only`` login. A person who is ``tenant_admin`` may call it
+    too; a machine login needs ``kb_import_only``. Every
     page gets one row in the answer: ``create``, ``update``,
     ``unchanged`` or ``skip`` with the reason. ``dry_run`` writes
     nothing. The rules are in :mod:`meho_backplane.kb.page_import`.

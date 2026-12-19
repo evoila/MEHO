@@ -310,6 +310,9 @@ visible: the CLI does not check capabilities itself
   the `tenant_admin` role. They do not check the `meho-docs:<key>`
   entitlement. A caller below `tenant_admin` gets a 403. A key that does
   not exist gets a 404 (not for `create`).
+- These six writes also need a person login, on REST, MCP and the
+  console: an agent, service or runner login gets 403
+  `human_principal_required`, even with `tenant_admin`.
 - A global (not tenant-owned) collection has more rules. `probe`,
   `enable`, `disable`, and `update` answer 403 unless the caller is a
   platform admin. `delete` always answers 403 for a global collection.

@@ -72,7 +72,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Final
 
-from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.operator import Operator, TenantRole, is_human_principal
 from meho_backplane.docs_search import DocsChunk
 from meho_backplane.kb.schemas import (
     InvalidKbSlugError,
@@ -439,6 +439,10 @@ async def _add_to_knowledge_handler(
     expected_revision = _parse_expected_revision(arguments.get("expected_revision"))
     _refuse_confirm_without_review(operator, metadata, slug)
     may_change_any = _may_change_any_entry(operator)
+    # Only a person who is tenant_admin may set `shared` or `source_kind`.
+    may_set_curation_keys = (
+        is_human_principal(operator) and operator.effective_tenant_role == TenantRole.TENANT_ADMIN
+    )
 
     service = KbService()
     try:
@@ -449,7 +453,7 @@ async def _add_to_knowledge_handler(
             metadata,
             actor_sub=operator.sub,
             may_change_any=may_change_any,
-            may_set_curation_keys=operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
+            may_set_curation_keys=may_set_curation_keys,
             create_anyway=bool(arguments.get("create_anyway", False)),
             dry_run=bool(arguments.get("dry_run", False)),
             expected_revision=expected_revision,
@@ -463,7 +467,7 @@ async def _add_to_knowledge_handler(
             metadata=metadata,
             actor_sub=operator.sub,
             own_entries_only=not may_change_any,
-            may_set_curation_keys=operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
+            may_set_curation_keys=may_set_curation_keys,
             may_confirm=may_confirm(operator),
             expected_revision=expected_revision,
         )

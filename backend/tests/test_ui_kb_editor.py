@@ -79,6 +79,7 @@ from meho_backplane.ui.paths import static_root_dir
 from meho_backplane.ui.routes import build_router as build_ui_router
 from meho_backplane.ui.templating import reset_templating_for_testing
 from tests._kb_embedding_stub import fake_embedding_service
+from tests._kb_ingest_root import use_shared_ingest_root
 from tests.conftest import DEFAULT_AUDIENCE, DEFAULT_ISSUER
 
 from ._ui_role_helpers import allow_ui_operator_role
@@ -618,6 +619,7 @@ def test_detail_page_shows_the_lesson_header_of_an_imported_note(
 ) -> None:
     """Every lesson header field of a note from a directory import is on the page."""
     monkeypatch.setenv("KB_INGEST_ROOT", str(tmp_path))
+    use_shared_ingest_root(monkeypatch)
     get_settings.cache_clear()
     (tmp_path / "snap-lesson.md").write_text(
         "---\n"

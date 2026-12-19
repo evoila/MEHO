@@ -232,6 +232,14 @@ own bound is
 `CORPUS_TIMEOUT_SECONDS`, default 10), kept below any proxy read timeout in
 front of the corpus.
 
+Every corpus answer (search, answer, read, probe) is read within 8 MiB, on
+the wire and again after decoding. MEHO asks for `gzip` only and decodes
+it itself from the raw bytes, a step at a time, so a compression bomb is
+stopped before it fills memory. An answer that names more than one
+`Content-Encoding`, or one other than `gzip`, is refused before its body
+is read; broken gzip, a gzip stream cut short, and data after its end are
+refused too. All are `CorpusUnavailable`.
+
 The response is parsed by `UpstreamAnswer`: the `answer` text, the
 `citations` (`chunk_index` + `chunk_id`), the `hits` (each a `CorpusChunk`,
 the search-hit shape with the page identity, `score_kind` and upstream link

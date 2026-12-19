@@ -434,8 +434,19 @@ the tool needs the `operator` role, and a Reader gets the error
 MEHO stores nothing: the entry keeps its revision, its text and its
 metadata. The same holds for the write tool of a hosted agent run.
 REST `POST /api/v1/kb` and the console editor stay `tenant_admin` only.
-Only a `tenant_admin` may set the curation keys
-(`may_set_curation_keys`). For every other caller the service:
+They, `DELETE /api/v1/kb/{slug}`, bulk ingest and the console upload
+also need a person login: an agent, service or runner login gets 403
+`human_principal_required`, even with `tenant_admin`.
+`may_confirm` is `False` for every machine login, so a machine login
+saves `status: confirmed` as `candidate`.
+`POST /api/v1/kb/import` admits a `kb_import_only` login, or a person
+who is `tenant_admin`; a machine `tenant_admin` gets the same 403.
+A header with a YAML anchor (`&`) or alias (`*`) is refused as a parse
+error, so a small header cannot stand for a huge value. A YAML header
+over 64 KiB, nested more than 32 levels, or with more than 2000 values
+is refused too, and so is a JSON header too deep to read.
+Only a person who is `tenant_admin` may set the curation keys
+(`may_set_curation_keys`), on REST and in `add_to_knowledge`. For every other caller the service:
 
 - refuses to overwrite an entry whose `created_by_sub` is missing or
   is another principal (`KbEntryNotOwnedError`; the tool answers with
@@ -493,6 +504,11 @@ hit's `doc_metadata` is the same JSONB column).
 1. Confine the directory to `KB_INGEST_ROOT` (#101). Both paths are
    resolved with `os.path.realpath` first. Whole folder names are
    compared, so `<root>-old` is not inside `<root>`.
+   The root is the tenant's own folder, `<KB_INGEST_ROOT>/<tenant_id>`
+   (`tenant_ingest_root`), so one tenant cannot ingest another tenant's
+   files or the shared root. Only `KB_INGEST_ROOT` is resolved; the
+   tenant folder itself must not be a link, or a link from tenant A's
+   folder to tenant B's would open B's files to A.
 2. Pre-walk: `list(walk_kb_directory(directory, errors=errors))` reads
    every valid `.md` file, in sorted relative-path order, before any
    write. Per-file walk failures land in `errors`.
