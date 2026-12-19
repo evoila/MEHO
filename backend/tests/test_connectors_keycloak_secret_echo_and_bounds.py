@@ -11,7 +11,8 @@
 * The ``max`` of the four list ops is a whole number from 1 to 1000. The
   schema refuses anything else, and the handler refuses it on a direct call
   before any request goes out.
-* A transport error whose text repeats the secret is named by its type only.
+* A transport error is named by its type only, without its text and
+  not chained: its text can quote server bytes in any encoding.
 * The four list ops read page by page up to ``max`` (or 1000) and say in
   ``complete`` whether more rows are left. A page that is not a JSON array,
   or that fails, raises.
@@ -225,21 +226,23 @@ async def _token_failure(answer: Any) -> KeycloakAdminTokenError:
     return excinfo.value
 
 
-@pytest.mark.parametrize("form", ["as is", "form encoded", "html escaped"])
-async def test_transport_error_that_repeats_the_secret_is_named_by_type_only(form: str) -> None:
-    error = await _token_failure(
-        httpx.RemoteProtocolError(f"illegal header line: {_ECHO_FORMS[form]}")
-    )
-    message = str(error)
-    assert message.endswith("failed: RemoteProtocolError")
-    assert all(value not in message for value in _ECHO_FORMS.values())
-    assert error.__cause__ is None
-
-
-async def test_transport_error_without_the_secret_keeps_its_text() -> None:
-    error = await _token_failure(httpx.RemoteProtocolError("peer closed connection"))
-    assert str(error).endswith("failed: RemoteProtocolError: peer closed connection")
-    assert isinstance(error.__cause__, httpx.RemoteProtocolError)
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.RemoteProtocolError("peer closed connection"),
+        httpx.RemoteProtocolError(f"illegal header line: {_SECRET}"),
+        # h11 quotes the bad bytes as a bytes repr, so a non-ASCII letter
+        # shows as \\xc3\\xa9 and no text check would find the secret.
+        httpx.RemoteProtocolError(f"illegal header line: {_SECRET.encode()!r}"),
+        httpx.ConnectError("connection refused"),
+    ],
+    ids=["no secret", "secret as is", "secret as bytes", "connect error"],
+)
+async def test_transport_error_is_named_by_type_only(error: httpx.HTTPError) -> None:
+    raised = await _token_failure(error)
+    assert str(raised).endswith(f"failed: {type(error).__name__}")
+    assert raised.__cause__ is None
+    assert raised.__suppress_context__
 
 
 async def test_token_error_with_a_body_that_is_not_utf8() -> None:

@@ -27,9 +27,12 @@ def _lower_hex(text: str) -> str:
 def echo_forms(secret: str) -> dict[str, str]:
     """The copies of *secret*, by name; raises when one is the same as the secret."""
     json_escaped = json.dumps(secret)[1:-1]
+    json_utf8 = json.dumps(secret, ensure_ascii=False)[1:-1]
     forms = {
         "json escaped": json_escaped,
         "json escaped with \\/": json_escaped.replace("/", "\\/"),
+        "json escaped, non-ASCII as is": json_utf8,
+        "json escaped, non-ASCII as is, with \\/": json_utf8.replace("/", "\\/"),
         "url encoded": quote(secret, safe=""),
         "url encoded, lower-case hex": _lower_hex(quote(secret, safe="")),
         "url encoded, / kept": quote(secret),

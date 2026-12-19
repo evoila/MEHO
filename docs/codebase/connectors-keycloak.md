@@ -165,8 +165,8 @@ fresh target with no asserted version still resolves.
   `error_description` that repeats the client secret or password the
   request sent (as is, or JSON, URL, form or HTML encoded) is left out
   whole; the `error` code stays. A transport error (for example
-  `RemoteProtocolError`) whose text repeats the secret is named by its type
-  only, and is not chained to the error.
+  `RemoteProtocolError`) is named by its type only and is not chained to
+  the error, since its text can quote server bytes in any encoding.
 - `KeycloakAmbiguousVaultPayloadError` — raised when the admin Vault
   secret carries neither credential shape.
 

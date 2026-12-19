@@ -46,17 +46,12 @@ def mentions_secret(texts: Iterable[str], secret: str) -> bool:
     """True when any text holds *secret* as is, JSON-escaped, URL-encoded or HTML-escaped.
 
     URL, form and HTML encoding are undone on the text (:func:`_decoded`),
-    so only the JSON forms of the secret are built. The JSON form comes
-    three times: with a non-ASCII character as ``\\uXXXX``, as it is, and
-    with ``/`` as ``\\/``. All escape ``\\`` and ``"``.
+    so only the JSON forms of the secret are built: a non-ASCII character
+    as ``\\uXXXX`` or as it is, each with ``/`` as it is or as ``\\/``.
+    All escape ``\\`` and ``"``.
     """
     if not secret:
         return False
-    escaped = json.dumps(secret)[1:-1]
-    forms = {
-        secret,
-        escaped,
-        escaped.replace("/", "\\/"),
-        json.dumps(secret, ensure_ascii=False)[1:-1],
-    }
+    escaped = {json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1]}
+    forms = {secret} | escaped | {form.replace("/", "\\/") for form in escaped}
     return any(form in seen for text in texts for seen in _decoded(text) for form in forms)
