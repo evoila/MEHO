@@ -40,11 +40,11 @@ from sqlalchemy import select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, ServicePrincipalGrant, Target
+from meho_backplane.db.models import ApprovalRequest, Target
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.typed_register import register_typed_operation
 from tests._agent_grants import give_read_everything
-from tests._grant_rows import seed_grant_row
+from tests._grant_rows import seed_grant_on_each_target
 from tests._hard_to_undo_helpers import (
     RUNS,
     SERVICE,
@@ -211,13 +211,12 @@ async def _seed_grants() -> None:
     """
     await give_read_everything(TENANT, "agent:deliver")
     for op_id in _SEVEN:
-        await seed_grant_row(
-            model=ServicePrincipalGrant,
+        await seed_grant_on_each_target(
             tenant_id=TENANT,
+            product=_PRODUCT,
             principal_sub=SERVICE,
             op_id=op_id,
             connector_id=_CONNECTOR,
-            target_product=_PRODUCT,
         )
 
 

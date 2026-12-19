@@ -15,8 +15,10 @@ table:
   (:mod:`meho_backplane.api.v1.service_grants`) dispatches through. Create
   IS the review (``reason`` required, deny-by-default absent a match, no
   wildcards, delete-shaped ops refused), list, and revoke (soft-delete).
-  Every read flags **orphaned** grants (#3430): a concrete ``target_id``
-  that no longer points at a live target (:func:`classify_orphaned_grants`).
+  A create request names an explicit list of targets and stores one grant
+  per target; no wildcard and no pattern names a target. Every read flags
+  **orphaned** grants (#3430): a ``target_id`` that no longer points at a
+  live target (:func:`classify_orphaned_grants`).
 
 * **Enforcement** — :func:`consult_and_record_grant`, called by the
   policy gate's decision
@@ -66,7 +68,6 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from fnmatch import fnmatchcase
-from glob import escape as glob_escape
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import structlog
@@ -591,6 +592,11 @@ def _check_creator_role(payload: ServiceGrantCreate, creator_role: TenantRole) -
         )
 
 
+def _target_list(payload: ServiceGrantCreate) -> list[uuid.UUID | None]:
+    """The targets of the grants *payload* makes: ``[None]`` for an op that has no target."""
+    return list(payload.target_ids) or [None]
+
+
 async def _named_target(tenant_id: uuid.UUID, target_id: uuid.UUID | None) -> Any:
     """The live target a grant names, or ``None`` for a grant that names none.
 
@@ -721,15 +727,15 @@ async def _review_by_level(
     descriptor: EndpointDescriptor,
     creator_role: TenantRole,
     creator: Role,
+    target_id: uuid.UUID | None,
 ) -> None:
-    """The create check for an operation that declares all nine facts.
+    """The create check of one target for an operation that declares all nine facts.
 
     Refused when the maker lacks the operation's role, when no grant can
     cover a call of the operation (:func:`cover_refusal_by_level`), and
     when the maker may not approve such a call (:func:`_check_approve_rule`).
-    A grant that names one target is checked with that target, so its
-    high-risk mark counts; a target the maker's tenant does not have is
-    refused.
+    The grant's target *target_id* is checked by itself, so its high-risk
+    mark counts; a target the maker's tenant does not have is refused.
     """
     from meho_backplane.operations.call_level import call_level
 
@@ -738,7 +744,7 @@ async def _review_by_level(
         raise GrantValidationError(marked)
     _check_creator_role(payload, creator_role)
     _validate_expires_at(payload.expires_at)
-    target = await _named_target(tenant_id, payload.target_id)
+    target = await _named_target(tenant_id, target_id)
     level = await call_level(tenant_id, descriptor, target)
     refusal = _level_refusal(payload.op_id, level, target, "standing grant")
     if refusal is not None:
@@ -775,25 +781,38 @@ async def _resolve_descriptor_for_classification(
 # ---------------------------------------------------------------------------
 
 
-def _orphan_remediation(target_id: uuid.UUID, old_name: str | None) -> str:
-    """Plain-language fix for a grant whose concrete target is gone.
-
-    ``target_name_pattern`` is an ``fnmatchcase`` glob, and target names may
-    hold ``*``, ``?`` or ``[``. The suggested pattern escapes them so it
-    matches the old name literally, not a different target.
-    """
-    example = (
-        f"target_name_pattern={glob_escape(old_name)!r}"
-        if old_name
-        else "target_name_pattern or target_product"
-    )
+def _orphan_remediation(target_id: uuid.UUID) -> str:
+    """Plain-language fix for a grant whose target is gone."""
     return (
         f"Target {target_id} no longer exists: it was deleted, or registered "
-        "again under a new id. This grant can never match, so the op waits for "
-        "approval. To fix it, create a new grant with a target selector (for "
-        f"example {example}), which matches by name or product and survives a "
-        "new registration. Then revoke this grant."
+        "again under a new id. This grant covers nothing, so the op waits for "
+        "approval. To fix it, make a new grant that names the target's new id. "
+        "Then revoke this grant."
     )
+
+
+_SELECTOR_REMEDIATION: Final[str] = (
+    "This grant names its targets by a product or a name pattern. MEHO no longer "
+    "reads these, so the grant covers nothing and the op waits for approval. To fix "
+    "it, make a grant that names each target by its id. Then revoke this grant."
+)
+
+
+def _grant_read(row: ServicePrincipalGrant) -> ServiceGrantRead:
+    """The read shape of *row*; a live row with a target selector reads as orphaned.
+
+    MEHO writes no target selector and matches no call with one
+    (:func:`find_live_grant`); migration ``0214`` ended every live one. A
+    row an older build writes after it still shows that it covers nothing.
+    """
+    entry = ServiceGrantRead.model_validate(row)
+    if row.revoked_at is None and (
+        row.target_product is not None or row.target_name_pattern is not None
+    ):
+        entry = entry.model_copy(
+            update={"orphaned": True, "orphan_remediation": _SELECTOR_REMEDIATION}
+        )
+    return entry
 
 
 async def classify_orphaned_grants(
@@ -811,10 +830,8 @@ async def classify_orphaned_grants(
     exactly).
 
     This is a read-time check only. It never revokes or changes a grant;
-    cleanup stays an operator decision. Selector and targetless grants are
-    never orphaned (they do not point at one target id). One query finds the
-    live targets; a second, only when something is orphaned, reads the old
-    target names (soft-deleted rows keep them) for the remediation hint.
+    cleanup stays an operator decision. A grant with no target is never
+    orphaned. One query finds the live targets.
     """
     candidate_ids = {
         entry.target_id
@@ -841,26 +858,13 @@ async def classify_orphaned_grants(
     if not missing_ids:
         return list(entries)
 
-    old_names: dict[uuid.UUID, str] = {
-        row.id: row.name
-        for row in (
-            await session.execute(
-                select(Target.id, Target.name).where(
-                    Target.tenant_id == tenant_id,
-                    Target.id.in_(missing_ids),
-                )
-            )
-        ).all()
-    }
     classified: list[ServiceGrantRead] = []
     for entry in entries:
         if entry.target_id in missing_ids and entry.revoked_at is None:
             entry = entry.model_copy(
                 update={
                     "orphaned": True,
-                    "orphan_remediation": _orphan_remediation(
-                        entry.target_id, old_names.get(entry.target_id)
-                    ),
+                    "orphan_remediation": _orphan_remediation(entry.target_id),
                 }
             )
         classified.append(entry)
@@ -893,14 +897,18 @@ class ServicePrincipalGrantService:
         from_console: bool = False,
         creator_role: TenantRole = TenantRole.OPERATOR,
         creator_platform_admin: bool = False,
-    ) -> ServiceGrantRead:
-        """Create one standing grant row after the full create-time review.
+    ) -> list[ServiceGrantRead]:
+        """Create one standing grant per named target after the full create-time review.
+
+        Each target in ``payload.target_ids`` is reviewed by itself; an
+        empty list makes one grant with no target. All rows are written in
+        one transaction: when one target is refused, or already has an
+        active grant with the same key, no grant is made.
 
         Refuses wildcards, delete-shaped ops, ops that connect to an address
         the caller gives, and past/naive expiries;
         raises :exc:`GrantValidationError` (→ 422) on any of those or on a
-        duplicate active grant for the same fully-scoped key (a duplicate
-        target selector included, #3349).
+        duplicate active grant for the same fully-scoped key.
 
         ``creator_role`` is the role of the person who makes the grant. An
         op with a role floor needs at least that role
@@ -919,24 +927,26 @@ class ServicePrincipalGrantService:
         )
         sessionmaker = get_sessionmaker()
         async with sessionmaker() as session:
-            entry = await self._insert(session, tenant_id, created_by_sub, payload)
+            entries = [
+                await self._insert(session, tenant_id, created_by_sub, payload, target_id)
+                for target_id in _target_list(payload)
+            ]
             await session.commit()
-            (entry,) = await classify_orphaned_grants(session, tenant_id, [entry])
+            entries = await classify_orphaned_grants(session, tenant_id, entries)
 
-        self._log.info(
-            "service_grant_created",
-            tenant_id=str(tenant_id),
-            grant_id=str(entry.id),
-            principal_sub=payload.principal_sub,
-            op_id=payload.op_id,
-            connector_id=payload.connector_id,
-            target_id=str(payload.target_id) if payload.target_id else None,
-            target_product=payload.target_product,
-            target_name_pattern=payload.target_name_pattern,
-            created_by_sub=created_by_sub,
-            expires_at=payload.expires_at.isoformat() if payload.expires_at else None,
-        )
-        return entry
+        for entry in entries:
+            self._log.info(
+                "service_grant_created",
+                tenant_id=str(tenant_id),
+                grant_id=str(entry.id),
+                principal_sub=payload.principal_sub,
+                op_id=payload.op_id,
+                connector_id=payload.connector_id,
+                target_id=str(entry.target_id) if entry.target_id else None,
+                created_by_sub=created_by_sub,
+                expires_at=payload.expires_at.isoformat() if payload.expires_at else None,
+            )
+        return entries
 
     @staticmethod
     async def _review(
@@ -950,7 +960,8 @@ class ServicePrincipalGrantService:
         """Run the full create-time review; return the table the grant goes in.
 
         Raises when the grant is refused. *from_console* says whether the
-        web console asked. The review is the same for both ways.
+        web console asked. The review is the same for both ways. Each named
+        target is reviewed by itself; the first refusal ends the review.
 
         Opens no session of its own except the descriptor lookup, so a
         caller may run it before it writes. The role floor of the op is
@@ -972,7 +983,10 @@ class ServicePrincipalGrantService:
             tenant_id, payload.connector_id, payload.op_id
         )
         if descriptor is not None and not leaves_out_a_fact(descriptor):
-            await _review_by_level(tenant_id, payload, descriptor, creator_role, creator)
+            for target_id in _target_list(payload):
+                await _review_by_level(
+                    tenant_id, payload, descriptor, creator_role, creator, target_id
+                )
             return ServicePrincipalGrant
         credential_reason = credential_refusal(payload.op_id)
         if credential_reason is not None:
@@ -996,17 +1010,21 @@ class ServicePrincipalGrantService:
         )
         if delete_reason is not None:
             raise GrantValidationError(delete_reason)
-        # An operation MEHO cannot find yet may load at any level a grant
-        # covers, so the maker must be allowed for each of them.
-        levels = _COVERABLE_LEVELS
-        if descriptor is not None:
-            target = await _named_target(tenant_id, payload.target_id)
+        if descriptor is None:
+            # An operation MEHO cannot find yet may load at any level a grant
+            # covers, so the maker must be allowed for each of them. The
+            # targets must still be in the maker's tenant.
+            for target_id in _target_list(payload):
+                await _named_target(tenant_id, target_id)
+            await _check_approve_rule(tenant_id, payload, _COVERABLE_LEVELS, creator)
+            return ServicePrincipalGrant
+        for target_id in _target_list(payload):
+            target = await _named_target(tenant_id, target_id)
             level_in_force = await call_level(tenant_id, descriptor, target)
             refusal = _level_refusal(payload.op_id, level_in_force, target, "standing grant")
             if refusal is not None:
                 raise GrantValidationError(refusal)
-            levels = (level_in_force.level,)
-        await _check_approve_rule(tenant_id, payload, levels, creator)
+            await _check_approve_rule(tenant_id, payload, (level_in_force.level,), creator)
         return ServicePrincipalGrant
 
     async def _insert(
@@ -1015,8 +1033,9 @@ class ServicePrincipalGrantService:
         tenant_id: uuid.UUID,
         created_by_sub: str,
         payload: ServiceGrantCreate,
+        target_id: uuid.UUID | None,
     ) -> ServiceGrantRead:
-        """Add one reviewed grant row to *session* and flush it; the caller commits.
+        """Add the reviewed grant row of *target_id* to *session* and flush it; the caller commits.
 
         A grant with the same key that has ended (``expires_at`` in the
         past) but was never revoked does not count as a duplicate (#5424):
@@ -1025,32 +1044,17 @@ class ServicePrincipalGrantService:
         raises :exc:`GrantValidationError` after the session is rolled
         back, so a multi-row caller writes nothing.
         """
-        is_selector = payload.target_product is not None or payload.target_name_pattern is not None
         row = ServicePrincipalGrant(
             tenant_id=tenant_id,
             principal_sub=payload.principal_sub,
             op_id=payload.op_id,
             connector_id=payload.connector_id,
-            target_id=payload.target_id,
-            target_product=payload.target_product,
-            target_name_pattern=payload.target_name_pattern,
+            target_id=target_id,
             reason=payload.reason,
             created_by_sub=created_by_sub,
             expires_at=payload.expires_at,
         )
-        await self._mark_ended_grants_replaced(session, tenant_id, payload)
-        # Selector grants are not covered by a DB partial unique index
-        # (the nullable selector columns make a portable NULL-safe unique
-        # index awkward), so enforce "at most one active selector per
-        # (key, product, pattern)" in the CRUD layer to preserve the
-        # same duplicate-refusal contract the targeted / targetless
-        # indexes give.
-        if is_selector:
-            try:
-                await self._reject_duplicate_selector(session, tenant_id, payload)
-            except GrantValidationError:
-                await session.rollback()
-                raise
+        await self._mark_ended_grants_replaced(session, tenant_id, payload, target_id)
         session.add(row)
         try:
             await session.flush()
@@ -1059,7 +1063,7 @@ class ServicePrincipalGrantService:
             raise GrantValidationError(
                 f"an active grant for principal {payload.principal_sub!r} on "
                 f"op {payload.op_id!r} / connector {payload.connector_id!r} / "
-                f"target {payload.target_id} already exists; revoke it first"
+                f"target {target_id} already exists; revoke it first"
             ) from exc
         await session.refresh(row)
         return ServiceGrantRead.model_validate(row)
@@ -1069,6 +1073,7 @@ class ServicePrincipalGrantService:
         session: AsyncSession,
         tenant_id: uuid.UUID,
         payload: ServiceGrantCreate,
+        target_id: uuid.UUID | None,
     ) -> None:
         """Mark the ended, never revoked grants with this exact key as replaced (#5424).
 
@@ -1076,8 +1081,8 @@ class ServicePrincipalGrantService:
         would still hold its key in ``uq_<table>_*``. Setting
         ``replaced_at`` frees the key for the new row. The ended row keeps
         its ``expires_at`` and ``revoked_at`` and stays in the list. The
-        key is matched NULL-safe on the target id and both selector
-        columns, so each grant shape only frees its own key.
+        key is matched NULL-safe on *target_id*; a row of an older release
+        with a target selector never has this key.
         """
         now = datetime.now(UTC)
         model = ServicePrincipalGrant
@@ -1088,9 +1093,9 @@ class ServicePrincipalGrantService:
                 model.principal_sub == payload.principal_sub,
                 model.op_id == payload.op_id,
                 model.connector_id == payload.connector_id,
-                model.target_id.is_not_distinct_from(payload.target_id),
-                model.target_product.is_not_distinct_from(payload.target_product),
-                model.target_name_pattern.is_not_distinct_from(payload.target_name_pattern),
+                model.target_id.is_not_distinct_from(target_id),
+                model.target_product.is_(None),
+                model.target_name_pattern.is_(None),
                 model.revoked_at.is_(None),
                 model.replaced_at.is_(None),
                 model.expires_at.is_not(None),
@@ -1098,50 +1103,6 @@ class ServicePrincipalGrantService:
             )
             .values(replaced_at=now)
         )
-
-    @staticmethod
-    async def _reject_duplicate_selector(
-        session: AsyncSession,
-        tenant_id: uuid.UUID,
-        payload: ServiceGrantCreate,
-    ) -> None:
-        """Raise if a live selector grant with the identical scope exists (#3349).
-
-        The CRUD-layer twin of the ``uq_<table>_*`` partial indexes for
-        selector grants (which those indexes deliberately do not cover).
-        Matches an active (``revoked_at IS NULL`` and ``replaced_at IS
-        NULL``) selector row on the full key plus the exact
-        ``(target_product, target_name_pattern)`` pair. Run it after
-        :meth:`_mark_ended_grants_replaced`, so an ended grant does not count.
-        """
-        model = ServicePrincipalGrant
-        existing = await session.execute(
-            select(model.id)
-            .where(
-                model.tenant_id == tenant_id,
-                model.principal_sub == payload.principal_sub,
-                model.op_id == payload.op_id,
-                model.connector_id == payload.connector_id,
-                model.target_id.is_(None),
-                # NULL-safe equality (``IS NOT DISTINCT FROM`` on Postgres,
-                # ``IS`` on SQLite) so a NULL selector column compares equal
-                # to NULL — a selector with only a product set collides with
-                # another product-only selector for the same product.
-                model.target_product.is_not_distinct_from(payload.target_product),
-                model.target_name_pattern.is_not_distinct_from(payload.target_name_pattern),
-                model.revoked_at.is_(None),
-                model.replaced_at.is_(None),
-            )
-            .limit(1)
-        )
-        if existing.first() is not None:
-            raise GrantValidationError(
-                f"an active selector grant for principal {payload.principal_sub!r} on "
-                f"op {payload.op_id!r} / connector {payload.connector_id!r} / "
-                f"target_product={payload.target_product!r} / "
-                f"target_name_pattern={payload.target_name_pattern!r} already exists; "
-                "revoke it first"
-            )
 
     async def revoke(
         self,
@@ -1206,9 +1167,7 @@ class ServicePrincipalGrantService:
             row = result.scalar_one_or_none()
             if row is None:
                 return None
-            (entry,) = await classify_orphaned_grants(
-                session, tenant_id, [ServiceGrantRead.model_validate(row)]
-            )
+            (entry,) = await classify_orphaned_grants(session, tenant_id, [_grant_read(row)])
         return entry
 
     async def list_(
@@ -1254,7 +1213,7 @@ class ServicePrincipalGrantService:
                 now = datetime.now(UTC)
                 stmt = stmt.where(or_(model.expires_at.is_(None), model.expires_at > now))
             result = await session.execute(stmt)
-            entries = [ServiceGrantRead.model_validate(row) for row in result.scalars().all()]
+            entries = [_grant_read(row) for row in result.scalars().all()]
             entries.sort(key=lambda entry: entry.created_at, reverse=True)
             page = entries[offset : offset + limit]
             return await classify_orphaned_grants(session, tenant_id, page)
@@ -1284,7 +1243,7 @@ def _live_grant_scope_predicates(
     Exact on ``(tenant, principal_sub, op_id, connector_id)`` with
     revocation and expiry honoured at dispatch time (``revoked_at IS NULL``
     and (``expires_at IS NULL`` or ``expires_at > now``)). The target
-    dimension (exact id / selector / targetless) is applied by the caller.
+    dimension (exact id / no target) is applied by the caller.
     """
     model = ServicePrincipalGrant
     return (
@@ -1311,27 +1270,6 @@ async def _has_grant_rows(session: AsyncSession, tenant_id: uuid.UUID, principal
     return found.first() is not None
 
 
-def _selector_matches(
-    grant: ServicePrincipalGrant,
-    *,
-    target_product: str | None,
-    target_name: str | None,
-) -> bool:
-    """Whether a selector grant's fingerprint predicate covers this target.
-
-    ``target_product`` (when set) is matched exactly; ``target_name_pattern``
-    (when set) is an ``fnmatchcase`` glob over the target name. A dimension
-    left NULL on the grant is a "don't care" — but at least one is non-NULL
-    (the caller only passes selector grants), so the grant is never a blanket
-    any-target match by accident.
-    """
-    product_ok = grant.target_product is None or grant.target_product == target_product
-    name_ok = grant.target_name_pattern is None or (
-        target_name is not None and fnmatchcase(target_name, grant.target_name_pattern)
-    )
-    return product_ok and name_ok
-
-
 async def find_live_grant(
     session: AsyncSession,
     *,
@@ -1340,27 +1278,17 @@ async def find_live_grant(
     op_id: str,
     connector_id: str,
     target_id: uuid.UUID | None,
-    target_product: str | None = None,
-    target_name: str | None = None,
     now: datetime | None = None,
 ) -> ServicePrincipalGrant | None:
     """Return the live grant covering this dispatch, or ``None``.
 
-    Exact match on ``(tenant, principal_sub, op_id, connector_id)`` with
-    revocation and expiry both honoured **at dispatch time**. The target
-    dimension resolves in this order:
-
-    * **targetless dispatch** (``target_id is None``) — matches a *pure*
-      targetless grant only (``target_id`` and both selector columns NULL).
-      A selector needs a target fingerprint to match, so it never covers a
-      targetless dispatch; and a null ``target_id`` is still **not** a
-      wildcard (the #3349 loud-hint case).
-    * **target-scoped dispatch** — a concrete-``target_id`` grant is tried
-      first (the exact, pre-#3349 match). Absent that, a **selector** grant
-      (#3349) matches when the dispatch's ``target_product`` / ``target_name``
-      satisfy its predicate (``product`` exact + ``name`` ``fnmatch`` glob).
-      The concrete match is preferred so a specific grant always wins over a
-      broad selector.
+    Exact match on ``(tenant, principal_sub, op_id, connector_id,
+    target_id)`` with revocation and expiry both honoured **at dispatch
+    time**. A call on a target matches only a grant that names that target.
+    A call with no target matches only a grant with no target; a null
+    ``target_id`` is never a wildcard. A row of an older release with a
+    target selector (``target_product`` / ``target_name_pattern``) matches
+    no call.
     """
     model = ServicePrincipalGrant
     if card_reads_open() and not await remembered(
@@ -1377,39 +1305,20 @@ async def find_live_grant(
         connector_id=connector_id,
         cutoff=cutoff,
     )
-
+    target_match = model.target_id == target_id
     if target_id is None:
-        stmt = (
-            select(model)
-            .where(
-                *scope,
-                model.target_id.is_(None),
-                model.target_product.is_(None),
-                model.target_name_pattern.is_(None),
-            )
-            .limit(1)
+        target_match = model.target_id.is_(None)
+    stmt = (
+        select(model)
+        .where(
+            *scope,
+            target_match,
+            model.target_product.is_(None),
+            model.target_name_pattern.is_(None),
         )
-        return (await session.execute(stmt)).scalar_one_or_none()
-
-    # Target-scoped dispatch: prefer a concrete-target grant, then selectors.
-    exact_stmt = select(model).where(*scope, model.target_id == target_id).limit(1)
-    exact = (await session.execute(exact_stmt)).scalar_one_or_none()
-    if exact is not None:
-        return exact
-
-    selector_stmt = select(model).where(
-        *scope,
-        model.target_id.is_(None),
-        or_(
-            model.target_product.isnot(None),
-            model.target_name_pattern.isnot(None),
-        ),
+        .limit(1)
     )
-    candidates = (await session.execute(selector_stmt)).scalars().all()
-    for grant in candidates:
-        if _selector_matches(grant, target_product=target_product, target_name=target_name):
-            return grant
-    return None
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def null_target_only_park_hint(
@@ -1460,9 +1369,8 @@ async def null_target_only_park_hint(
         return None
     return (
         "this service login has a standing grant with no target, and such a grant "
-        "covers only calls with no target, not a call on any target. Give the grant "
-        "this target, or a product or a name pattern of targets, which also matches "
-        "targets that are added later"
+        "covers only calls with no target, not a call on any target. Make a grant "
+        "that names this target"
     )
 
 
@@ -1615,7 +1523,7 @@ async def _consult_live_grant(
     record: bool,
 ) -> uuid.UUID | None:
     """A live standing grant for the call. On a hit its use is recorded, unless *record* is off."""
-    target_id, target_product, target_name = _target_fields(target)
+    target_id = _target_uuid(target)
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
         grant = await find_live_grant(
@@ -1625,15 +1533,10 @@ async def _consult_live_grant(
             op_id=descriptor.op_id,
             connector_id=connector_id,
             target_id=target_id,
-            target_product=target_product,
-            target_name=target_name,
         )
     if grant is None:
         return None
 
-    matched_by_selector = grant.target_id is None and (
-        grant.target_product is not None or grant.target_name_pattern is not None
-    )
     if not record:
         return grant.id
     await _record_grant_use(
@@ -1641,7 +1544,6 @@ async def _consult_live_grant(
         grant=grant,
         connector_id=connector_id,
         target_id=target_id,
-        matched_by_selector=matched_by_selector,
     )
     _log.info(
         "service_grant_auto_approved",
@@ -1650,20 +1552,9 @@ async def _consult_live_grant(
         connector_id=connector_id,
         principal_sub=operator.sub,
         tenant_id=str(operator.tenant_id),
-        matched_by_selector=matched_by_selector,
+        target_id=str(target_id) if target_id else None,
     )
     return grant.id
-
-
-def _target_fields(target: Any) -> tuple[uuid.UUID | None, str | None, str | None]:
-    """``(target_id, target_product, target_name)`` of a dispatch target."""
-    target_product = getattr(target, "product", None) if target is not None else None
-    target_name = getattr(target, "name", None) if target is not None else None
-    return (
-        _target_uuid(target),
-        target_product if isinstance(target_product, str) else None,
-        target_name if isinstance(target_name, str) else None,
-    )
 
 
 async def _record_grant_use(
@@ -1672,7 +1563,6 @@ async def _record_grant_use(
     grant: ServicePrincipalGrant,
     connector_id: str,
     target_id: uuid.UUID | None,
-    matched_by_selector: bool = False,
 ) -> uuid.UUID:
     """Write one ``approval.decision`` audit row for a standing-grant use.
 
@@ -1684,11 +1574,8 @@ async def _record_grant_use(
     committed transaction so the authorisation is durable before the op
     runs (the synchronous-audit invariant).
 
-    When the grant matched via a target **selector** (#3349) the payload
-    records ``matched_by='selector'`` plus the grant's selector predicate,
-    so the auto-approval is visibly distinct on the ledger from a
-    concrete-target / targetless match (the operator can see the op ran on a
-    runtime-created target the selector authorised, not a pre-existing one).
+    The row's ``target_id`` and the payload's ``target_id`` name the target
+    that matched (null for a call with no target).
 
     Lineage (#3695): the row carries the same ids the parked path stamps, so
     an auto-approval links to the call it cleared. ``request_id`` is the
@@ -1716,13 +1603,9 @@ async def _record_grant_use(
         "principal_sub": operator.sub,
         "reason": reason,
         "result_status": "decision",
-        "matched_by": "selector" if matched_by_selector else "target",
+        "matched_by": "target",
+        "target_id": str(target_id) if target_id else None,
     }
-    if matched_by_selector:
-        payload["target_selector"] = {
-            "target_product": grant.target_product,
-            "target_name_pattern": grant.target_name_pattern,
-        }
     payload.update(tenant_role_source_payload(operator))
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:

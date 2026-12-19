@@ -193,7 +193,7 @@ async def test_a_tenant_admin_gets_no_delete_grant() -> None:
 @pytest.mark.asyncio
 async def test_ordinary_grant_keeps_todays_rules() -> None:
     """No delete sign: expiry optional, stored in the ordinary table, console mark not needed."""
-    entry = await ServicePrincipalGrantService().create(
+    (entry,) = await ServicePrincipalGrantService().create(
         _TENANT, _CREATOR, _payload("vmware.composite.vm.power", expires_at=None)
     )
     assert entry.delete_grant is False
@@ -277,8 +277,9 @@ def test_rest_ordinary_grant_without_expiry(client: TestClient) -> None:
         mock_discovery_and_jwks(r, public_jwks(key))
         response = _post(client, _person_token(key), body)
     assert response.status_code == 201, response.text
-    assert response.json()["delete_grant"] is False
-    assert response.json()["expires_at"] is None
+    (grant,) = response.json()["grants"]
+    assert grant["delete_grant"] is False
+    assert grant["expires_at"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -369,9 +370,7 @@ def _console_form(**overrides: str) -> dict[str, str]:
         "principal_sub": _PRINCIPAL,
         "op": "vault.sys.policy.delete",
         "connector_id": _CONNECTOR,
-        "target_id": "",
-        "target_product": "",
-        "target_name_pattern": "",
+        "target_ids": "",
         "reason": "disposable test run",
         "expires_at": soon().isoformat(),
     }

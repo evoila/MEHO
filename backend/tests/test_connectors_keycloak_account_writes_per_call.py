@@ -77,7 +77,6 @@ async def test_no_new_grant_and_no_run_approval(op_id: str) -> None:
                 principal_sub=_SERVICE_SUB,
                 op_id=op_id,
                 connector_id=_CONNECTOR,
-                target_id=None,
                 reason=f"fixture: try to grant {op_id}",
                 expires_at=None,
             ),

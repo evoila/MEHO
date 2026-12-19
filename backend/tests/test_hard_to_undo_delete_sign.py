@@ -26,6 +26,7 @@ import pytest
 from meho_backplane.db.models import ServicePrincipalGrant
 from meho_backplane.operations.service_grant_schemas import ServiceGrantCreate
 from meho_backplane.operations.service_grants import ServicePrincipalGrantService
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests._grant_rows import grant_use_rows, seed_grant_row
 from tests._hard_to_undo_helpers import (
     RUNS,
@@ -67,15 +68,15 @@ async def _seed_target() -> Any:
     return await seed_target(_TARGET)
 
 
-async def _seed_grant(op_id: str = _OP) -> Any:
-    """A standing grant of the service login."""
+async def _seed_grant(target_id: Any, op_id: str = _OP) -> Any:
+    """A standing grant of the service login on the one target."""
     return await seed_grant_row(
         model=ServicePrincipalGrant,
         tenant_id=TENANT,
         principal_sub=SERVICE,
         op_id=op_id,
         connector_id=_CONNECTOR,
-        target_product="undo",
+        target_id=target_id,
     )
 
 
@@ -106,8 +107,7 @@ async def test_a_standing_grant_covers_an_op_without_it(
     client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await _register(None, _PLAIN_OP)
-    await _seed_target()
-    grant_id = await _seed_grant(_PLAIN_OP)
+    grant_id = await _seed_grant(await _seed_target(), _PLAIN_OP)
 
     result = await _call(client, op_id=_PLAIN_OP)
     assert result["status"] == "ok", result
@@ -137,8 +137,7 @@ async def test_a_standing_grant_still_covers_it(
     client: tuple[httpx.AsyncClient, Any], kind: str
 ) -> None:
     await _register(kind)
-    await _seed_target()
-    grant_id = await _seed_grant()
+    grant_id = await _seed_grant(await _seed_target())
 
     result = await _call(client)
     assert result["status"] == "ok", result
@@ -160,12 +159,15 @@ async def test_a_run_approval_still_covers_it(
 
 async def test_a_new_grant_for_it_is_made() -> None:
     await _register("stops")
+    target_id = await _seed_target()
     payload = ServiceGrantCreate(
         principal_sub=SERVICE,
         op_id=_OP,
         connector_id=_CONNECTOR,
-        target_product="undo",
+        target_ids=[target_id],
         reason="reset widgets at night",
     )
-    entry = await ServicePrincipalGrantService().create(TENANT, "op-admin", payload)
+    with bound_target_view(WHOLE_TENANT):
+        (entry,) = await ServicePrincipalGrantService().create(TENANT, "op-admin", payload)
+    assert entry.target_id == target_id
     assert entry.op_id == _OP

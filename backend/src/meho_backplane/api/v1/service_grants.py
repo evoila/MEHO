@@ -25,9 +25,12 @@ Route inventory
   ``offset``. Role: ``operator``.
 * ``GET /api/v1/service-principals/grants/{grant_id}`` — fetch one grant.
   404 when absent / cross-tenant. Role: ``operator``.
-* ``POST /api/v1/service-principals/grants`` — create a grant. Body:
+* ``POST /api/v1/service-principals/grants`` — create grants. Body:
   :class:`~meho_backplane.operations.service_grant_schemas.ServiceGrantCreate`.
-  201 on success; 422 on a wildcard, a delete-shaped op, a past expiry, or
+  The body names an explicit list of targets (``target_ids``); MEHO makes
+  one grant per target, all or none, and answers the list. 201 on success;
+  422 on a target the tenant does not have, a removed target selector
+  field, a wildcard, a delete-shaped op, a past expiry, or
   a duplicate active grant. Role: ``operator`` + human principal; a grant
   for an op with a role floor (the ``topology.*`` writes) needs
   ``tenant_admin``: 403 ``role_floor_required``. A grant for
@@ -159,15 +162,19 @@ async def show_grant(
 
 @router.post(
     "",
-    response_model=ServiceGrantRead,
+    response_model=ServiceGrantListResponse,
     status_code=http_status.HTTP_201_CREATED,
     dependencies=[_require_human],
 )
 async def create_grant(
     payload: ServiceGrantCreate,
     operator: Operator = _require_operator,
-) -> ServiceGrantRead:
-    """Create a standing grant (the operator's upfront review).
+) -> ServiceGrantListResponse:
+    """Create one standing grant per named target (the operator's upfront review).
+
+    ``target_ids`` names each target by its id; an empty list makes one
+    grant for an op that has no target. Each target is checked by itself,
+    and when one is refused no grant is made.
 
     Only a person may create one: a machine principal gets 403
     ``human_principal_required`` before this runs.
@@ -202,7 +209,7 @@ async def create_grant(
     )
     service = ServicePrincipalGrantService()
     try:
-        entry = await service.create(
+        entries = await service.create(
             operator.tenant_id,
             operator.sub,
             payload,
@@ -224,7 +231,7 @@ async def create_grant(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=exc.message,
         ) from exc
-    return entry
+    return ServiceGrantListResponse(grants=entries)
 
 
 @router.delete(

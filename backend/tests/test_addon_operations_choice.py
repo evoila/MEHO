@@ -40,7 +40,7 @@ from meho_backplane.auth.addon_routes import (
 )
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AddonPairing, ServicePrincipalGrant, Tenant
+from meho_backplane.db.models import AddonPairing, ServicePrincipalGrant, Target, Tenant
 from meho_backplane.operations import register_typed_operation
 from meho_backplane.operations.addon_pairing_contract import BACKPLANE_CONTRACT_VERSION
 from tests._grant_rows import seed_grant_row
@@ -205,13 +205,18 @@ async def _three_routes(ac: httpx.AsyncClient, headers: dict[str, str]) -> list[
 
 
 async def _grant(sub: str, op_id: str) -> None:
+    """A standing grant of *sub* on the target ``box-in``."""
+    async with get_sessionmaker()() as session:
+        target_id = (
+            await session.execute(select(Target.id).where(Target.name == "box-in"))
+        ).scalar_one()
     await seed_grant_row(
         model=ServicePrincipalGrant,
         tenant_id=TENANT,
         principal_sub=sub,
         op_id=op_id,
         connector_id=_CONNECTOR,
-        target_name_pattern="box-*",
+        target_id=target_id,
     )
 
 

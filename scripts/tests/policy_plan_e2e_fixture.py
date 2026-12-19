@@ -173,8 +173,6 @@ def grant(**fields: Any) -> dict[str, Any]:
         "op_id": "demo.destructive",
         "connector_id": "demo-1.0",
         "target_id": TARGET["id"],
-        "target_product": None,
-        "target_name_pattern": None,
         "expires_at": None,
         "revoked_at": None,
         "delete_grant": False,

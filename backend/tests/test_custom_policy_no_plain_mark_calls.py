@@ -45,7 +45,6 @@ from meho_backplane.db.models import (
     ApprovalRequest,
     AuditLog,
     OperationPolicyOverride,
-    ServicePrincipalGrant,
 )
 from meho_backplane.operations import dispatch, grant_approval, register_typed_operation
 from meho_backplane.operations._contract import build_operation_contract
@@ -56,7 +55,7 @@ from meho_backplane.policy import fixed_rules
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests._agent_grants import give_read_everything
-from tests._grant_rows import seed_grant_row
+from tests._grant_rows import seed_grant_on_each_target
 from tests._hard_to_undo_helpers import (
     RUNS,
     TENANT,
@@ -281,13 +280,12 @@ async def test_a_service_login_with_a_grant_runs_it(
 ) -> None:
     await _register()
     await seed_target(_TARGET, _PRODUCT, _VERSION)
-    await seed_grant_row(
-        model=ServicePrincipalGrant,
+    await seed_grant_on_each_target(
         tenant_id=TENANT,
+        product=_PRODUCT,
         principal_sub="svc-granted",
         op_id=_OP,
         connector_id=_CONNECTOR,
-        target_product=_PRODUCT,
     )
 
     assert await _rest(client, kind="service", sub="svc-granted") == "ok"

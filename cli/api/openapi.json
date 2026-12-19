@@ -14306,7 +14306,7 @@
           "service-principal-grants"
         ],
         "summary": "Create Grant",
-        "description": "Create a standing grant (the operator's upfront review).\n\nOnly a person may create one: a machine principal gets 403\n``human_principal_required`` before this runs.\nReturns 422 when the op is delete-shaped, a scope field carries a\nwildcard, ``expires_at`` is in the past, or an active grant for the\nsame fully-scoped key already exists. MEHO makes no delete grant.\nA grant lets the service principal run\nthe op with no approval, so the caller needs the op's role floor\n(the ``topology.*`` writes need ``tenant_admin``); below it the answer\nis 403 ``role_floor_required``. A grant for ``targets.register`` or\n``targets.update`` is refused, because a person approves each call of\nthese ops: 422, or 403 ``role_floor_required`` below ``tenant_admin``.\nThe caller must also be a person who may approve the calls the grant\ncovers, by the same approve rule and stored policy entries\n(``approvals.levels``, ``approvals.operations``) as an approval of a\nwaiting call; otherwise the answer is 403 ``approval_group_required``.\nAudited via the audit middleware; the\npayload's ``created_via`` is ``api``.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401\n``touch_required``: create the grant in the web console with a\npasskey touch (``detail.touch_url``).",
+        "description": "Create one standing grant per named target (the operator's upfront review).\n\n``target_ids`` names each target by its id; an empty list makes one\ngrant for an op that has no target. Each target is checked by itself,\nand when one is refused no grant is made.\n\nOnly a person may create one: a machine principal gets 403\n``human_principal_required`` before this runs.\nReturns 422 when the op is delete-shaped, a scope field carries a\nwildcard, ``expires_at`` is in the past, or an active grant for the\nsame fully-scoped key already exists. MEHO makes no delete grant.\nA grant lets the service principal run\nthe op with no approval, so the caller needs the op's role floor\n(the ``topology.*`` writes need ``tenant_admin``); below it the answer\nis 403 ``role_floor_required``. A grant for ``targets.register`` or\n``targets.update`` is refused, because a person approves each call of\nthese ops: 422, or 403 ``role_floor_required`` below ``tenant_admin``.\nThe caller must also be a person who may approve the calls the grant\ncovers, by the same approve rule and stored policy entries\n(``approvals.levels``, ``approvals.operations``) as an approval of a\nwaiting call; otherwise the answer is 403 ``approval_group_required``.\nAudited via the audit middleware; the\npayload's ``created_via`` is ``api``.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401\n``touch_required``: create the grant in the web console with a\npasskey touch (``detail.touch_url``).",
         "operationId": "create_grant_api_v1_service_principals_grants_post",
         "parameters": [
           {
@@ -14336,7 +14336,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceGrantRead"
+                  "$ref": "#/components/schemas/ServiceGrantListResponse"
                 }
               }
             }
@@ -31931,25 +31931,15 @@
             "title": "Connector Id",
             "default": ""
           },
-          "target_id": {
+          "target_ids": {
             "type": "string",
             "nullable": true,
-            "title": "Target Id"
+            "title": "Target Ids"
           },
           "target_scope": {
             "type": "string",
             "nullable": true,
             "title": "Target Scope"
-          },
-          "target_product": {
-            "type": "string",
-            "nullable": true,
-            "title": "Target Product"
-          },
-          "target_name_pattern": {
-            "type": "string",
-            "nullable": true,
-            "title": "Target Name Pattern"
           },
           "reason": {
             "type": "string",
@@ -47318,28 +47308,15 @@
             "title": "Connector Id",
             "description": "Exact '<impl_id>-<version>' connector id, e.g. 'gh-rest-3'."
           },
-          "target_id": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true,
-            "title": "Target Id",
-            "description": "Target UUID the grant is scoped to, or null for a targetless op or a selector grant. Mutually exclusive with target_product / target_name_pattern."
-          },
-          "target_product": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 1,
-            "nullable": true,
-            "title": "Target Product",
-            "description": "Target selector (#3349): match any dispatch whose target product equals this exact value (e.g. 'gh'). Requires target_id to be null."
-          },
-          "target_name_pattern": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "nullable": true,
-            "title": "Target Name Pattern",
-            "description": "Target selector (#3349): match any dispatch whose target name matches this fnmatch glob (e.g. 'esx-site*'). Requires target_id to be null. This glob is the explicit any-target request \u2014 it is never implied by a null target_id."
+          "target_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Target Ids",
+            "description": "The ids of the targets the grant covers, each named on its own. MEHO stores one grant per target. An empty list makes one grant for an op that has no target; it never means any target."
           },
           "reason": {
             "type": "string",
@@ -47365,7 +47342,7 @@
           "reason"
         ],
         "title": "ServiceGrantCreate",
-        "description": "Body for creating a standing scoped auto-approval grant.\n\n``extra=\"forbid\"`` rejects unknown fields with 422. ``op_id`` and\n``connector_id`` name one exact operation on one exact connector, with\ndeliberately **no wildcards**. The target scope is one of three shapes:\n\n* a concrete ``target_id`` (the op on exactly that target),\n* a **selector** \u2014 ``target_product`` and/or ``target_name_pattern``\n  (#3349) \u2014 matching any dispatch whose target fingerprint satisfies it\n  (``product`` exact + ``name`` ``fnmatch`` glob), so an operator can\n  authorise an op on targets that **do not yet exist** (a blueprint that\n  registers its own appliances mid-run), or\n* neither \u2014 a targetless / tenant-wide op (``target_id IS NULL`` with no\n  selector).\n\nA selector and a concrete ``target_id`` are mutually exclusive: the\nselector stands **in place of** a concrete target. The service layer\nrefuses delete-shaped ops regardless of the target scope (a grant is the\nfloor of what runs unattended, not a bypass of a modeled destructive\ngate)."
+        "description": "Body for creating a standing scoped auto-approval grant.\n\n``extra=\"forbid\"`` rejects unknown fields with 422, so the removed\n``target_id``, ``target_product`` and ``target_name_pattern`` fields\nare refused too. ``op_id`` and ``connector_id`` name one exact operation\non one exact connector, with deliberately **no wildcards**.\n``target_ids`` is an explicit list of target ids. MEHO checks each\ntarget by itself and stores one grant per target, so a call is covered\nonly on a target the list names. An empty list makes one grant for an\nop that has no target; it never means \"any target\"."
       },
       "ServiceGrantListResponse": {
         "properties": {
@@ -47382,7 +47359,7 @@
           "grants"
         ],
         "title": "ServiceGrantListResponse",
-        "description": "Response envelope for ``GET /api/v1/service-principals/grants``."
+        "description": "Response envelope for ``GET`` and ``POST /api/v1/service-principals/grants``."
       },
       "ServiceGrantRead": {
         "properties": {
@@ -47413,16 +47390,6 @@
             "format": "uuid",
             "nullable": true,
             "title": "Target Id"
-          },
-          "target_product": {
-            "type": "string",
-            "nullable": true,
-            "title": "Target Product"
-          },
-          "target_name_pattern": {
-            "type": "string",
-            "nullable": true,
-            "title": "Target Name Pattern"
           },
           "reason": {
             "type": "string",
@@ -47483,8 +47450,6 @@
           "op_id",
           "connector_id",
           "target_id",
-          "target_product",
-          "target_name_pattern",
           "reason",
           "created_by_sub",
           "created_at",

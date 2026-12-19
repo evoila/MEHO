@@ -38,7 +38,6 @@ from meho_backplane.db.models import (
     ApprovalRequest,
     AuditLog,
     RunApproval,
-    ServicePrincipalGrant,
 )
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations.meta_tools import call_operation
@@ -56,7 +55,11 @@ from tests._config_text_reads import (
     service_login,
     start,
 )
-from tests._grant_rows import grant_use_rows, seed_grant_row
+from tests._grant_rows import (
+    grant_use_rows,
+    seed_grant_on_each_target,
+    seed_grant_on_the_target,
+)
 
 _WORK_REF = "run:config-text-read"
 
@@ -114,13 +117,12 @@ async def test_a_service_login_with_a_matching_standing_grant_runs_the_read(
     commands: AsyncMock, op_id: str
 ) -> None:
     connector_id, product, _version, _target = READS[op_id]
-    grant_id = await seed_grant_row(
-        model=ServicePrincipalGrant,
+    grant_id = await seed_grant_on_the_target(
         tenant_id=TENANT,
+        product=product,
         principal_sub=SERVICE,
         op_id=op_id,
         connector_id=connector_id,
-        target_product=product,
     )
     result = await _call(service_login(), op_id)
     assert result["status"] == "ok", result
@@ -136,13 +138,12 @@ async def test_a_standing_grant_for_another_read_does_not_cover_the_call(
     commands: AsyncMock, op_id: str
 ) -> None:
     other = next(other for other in sorted(READS) if other != op_id)
-    await seed_grant_row(
-        model=ServicePrincipalGrant,
+    await seed_grant_on_each_target(
         tenant_id=TENANT,
+        product=READS[other][1],
         principal_sub=SERVICE,
         op_id=other,
         connector_id=READS[other][0],
-        target_product=READS[other][1],
     )
     result = await _call(service_login(), op_id)
     assert result["status"] == "awaiting_approval", result

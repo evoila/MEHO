@@ -141,11 +141,12 @@ func showGrant(ctx context.Context, url string, id uuid.UUID) (*api.ShowGrantApi
 }
 
 func newCreateCmd() *cobra.Command {
-	var principal, opID, connectorID, target, targetProduct, targetNamePattern, reason, expires, backplaneOverride string
+	var principal, opID, connectorID, reason, expires, backplaneOverride string
+	var targets []string
 	var jsonOut bool
 	cmd := &cobra.Command{Use: "create", Short: "Create a service-principal grant (operator)", Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			body, err := buildGrantCreateBody(principal, opID, connectorID, target, targetProduct, targetNamePattern, reason, expires)
+			body, err := buildGrantCreateBody(principal, opID, connectorID, targets, reason, expires)
 			if err != nil {
 				return output.RenderError(cmd.ErrOrStderr(), output.Unexpected(err.Error()), jsonOut)
 			}
@@ -160,7 +161,7 @@ func newCreateCmd() *cobra.Command {
 			if resp.StatusCode() != http.StatusCreated {
 				return renderHTTPStatus(cmd, url, resp.StatusCode(), resp.Body, jsonOut)
 			}
-			if err := renderGrantEntry(cmd.OutOrStdout(), resp.JSON201, jsonOut, "created"); err != nil {
+			if err := renderCreatedGrants(cmd.OutOrStdout(), resp.JSON201, jsonOut); err != nil {
 				return err
 			}
 			printCompositeGrantNote(cmd, body, jsonOut)
@@ -170,39 +171,32 @@ func newCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&principal, "principal", "", "JWT sub of the service principal (required)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "exact operation id; globs are refused. MEHO makes no grant for a delete operation; the server decides (required)")
 	cmd.Flags().StringVar(&connectorID, "connector-id", "", "exact connector id; globs are refused (required)")
-	cmd.Flags().StringVar(&target, "target", "", "target UUID (optional; targetless is not a wildcard)")
-	cmd.Flags().StringVar(&targetProduct, "target-product", "", "exact target-product selector (optional)")
-	cmd.Flags().StringVar(&targetNamePattern, "target-name-pattern", "", "explicit fnmatch target-name selector (optional)")
+	cmd.Flags().StringSliceVar(&targets, "target", nil, "target UUID; repeat the flag or separate with commas to name more targets. MEHO makes one grant per target. Leave it out for an op that has no target (optional; no wildcard)")
 	cmd.Flags().StringVar(&reason, "reason", "", "operator justification for this standing grant (required)")
 	cmd.Flags().StringVar(&expires, "expires", "", "optional ISO 8601 UTC expiry")
-	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit raw ServiceGrantRead JSON")
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit raw ServiceGrantListResponse JSON")
 	cmd.Flags().StringVar(&backplaneOverride, "backplane", "", "backplane URL (defaults to the URL from `meho login`)")
 	return cmd
 }
 
-func buildGrantCreateBody(principal, opID, connectorID, target, targetProduct, targetNamePattern, reason, expires string) (api.ServiceGrantCreate, error) {
+func buildGrantCreateBody(principal, opID, connectorID string, targets []string, reason, expires string) (api.ServiceGrantCreate, error) {
 	if principal == "" || opID == "" || connectorID == "" || reason == "" {
 		return api.ServiceGrantCreate{}, fmt.Errorf("--principal, --op-id, --connector-id, and --reason are required")
 	}
 	if hasGlob(principal) || hasGlob(opID) || hasGlob(connectorID) {
 		return api.ServiceGrantCreate{}, fmt.Errorf("--principal, --op-id, and --connector-id must be exact values; globs are not allowed")
 	}
-	if target != "" && (targetProduct != "" || targetNamePattern != "") {
-		return api.ServiceGrantCreate{}, fmt.Errorf("--target is mutually exclusive with --target-product and --target-name-pattern")
-	}
 	body := api.ServiceGrantCreate{PrincipalSub: principal, OpId: opID, ConnectorId: connectorID, Reason: reason}
-	if target != "" {
-		id, err := uuid.Parse(target)
-		if err != nil {
-			return api.ServiceGrantCreate{}, fmt.Errorf("--target %q is not a valid UUID: %w", target, err)
+	if len(targets) > 0 {
+		ids := make([]uuid.UUID, 0, len(targets))
+		for _, target := range targets {
+			id, err := uuid.Parse(target)
+			if err != nil {
+				return api.ServiceGrantCreate{}, fmt.Errorf("--target %q is not a target UUID; a grant names each target by its id, with no wildcard or pattern: %w", target, err)
+			}
+			ids = append(ids, id)
 		}
-		body.TargetId = &id
-	}
-	if targetNamePattern != "" {
-		body.TargetNamePattern = &targetNamePattern
-	}
-	if targetProduct != "" {
-		body.TargetProduct = &targetProduct
+		body.TargetIds = &ids
 	}
 	if expires != "" {
 		parsed, err := time.Parse(time.RFC3339, expires)
@@ -361,8 +355,6 @@ func printGrantDetail(w io.Writer, grant *api.ServiceGrantRead) {
 	target := "targetless"
 	if grant.TargetId != nil {
 		target = grant.TargetId.String()
-	} else if grant.TargetNamePattern != nil {
-		target = "name:" + *grant.TargetNamePattern
 	}
 	exp := "permanent"
 	if grant.ExpiresAt != nil {
@@ -377,13 +369,20 @@ func printGrantDetail(w io.Writer, grant *api.ServiceGrantRead) {
 	}
 }
 
-func renderGrantEntry(w io.Writer, grant *api.ServiceGrantRead, jsonOut bool, verb string) error {
-	if grant == nil {
-		return fmt.Errorf("backend returned an empty grant body")
+func renderCreatedGrants(w io.Writer, created *api.ServiceGrantListResponse, jsonOut bool) error {
+	if created == nil || len(created.Grants) == 0 {
+		return fmt.Errorf("backend returned no created grant")
 	}
 	if jsonOut {
-		return output.PrintJSON(w, grant)
+		return output.PrintJSON(w, created)
 	}
-	fmt.Fprintf(w, "%s grant %s: principal=%s op_id=%s connector_id=%s\n", verb, grant.Id.String(), grant.PrincipalSub, grant.OpId, grant.ConnectorId)
+	for i := range created.Grants {
+		grant := &created.Grants[i]
+		target := "no target"
+		if grant.TargetId != nil {
+			target = grant.TargetId.String()
+		}
+		fmt.Fprintf(w, "created grant %s: principal=%s op_id=%s connector_id=%s target=%s\n", grant.Id.String(), grant.PrincipalSub, grant.OpId, grant.ConnectorId, target)
+	}
 	return nil
 }

@@ -303,8 +303,7 @@ checks:
     `destructive` operation: make the grant while the operation is below
     `destructive`, then raise its level (for example with an override
     of its risk level).
-  - **The target.** The same target ID, or a target selector that fits
-    the target's product and name. Without a target, only a grant
+  - **The target.** The same target ID. Without a target, only a grant
     without a target counts.
 
 The runner reads the grants again for each REST and MCP check of the

@@ -65,9 +65,13 @@ async def _restart(target: Any, params: dict[str, Any]) -> dict[str, Any]:
     return {"restarted": True}
 
 
+def _target_id(product: str) -> uuid.UUID:
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"target-{product}")
+
+
 class _Target:
     def __init__(self, product: str) -> None:
-        self.id = uuid.uuid4()
+        self.id = _target_id(product)
         self.tenant_id = _TENANT
         self.name = f"app-{product}-01"
         self.host = f"{product}.example.invalid"
@@ -135,8 +139,8 @@ async def _register_op() -> None:
     )
 
 
-async def _seed_name_grant() -> uuid.UUID:
-    """A grant of connector alpha-api-1.0 for every target whose name starts with ``app-``."""
+async def _seed_grant(product: str) -> uuid.UUID:
+    """A grant of connector alpha-api-1.0 on the one target of *product*."""
     grant_id = uuid.uuid4()
     async with get_sessionmaker()() as s:
         s.add(
@@ -146,9 +150,7 @@ async def _seed_name_grant() -> uuid.UUID:
                 principal_sub=_PRINCIPAL,
                 op_id=_OP,
                 connector_id="alpha-api-1.0",
-                target_id=None,
-                target_product=None,
-                target_name_pattern="app-*",
+                target_id=_target_id(product),
                 reason="nightly restarts",
                 created_by_sub="op-admin",
             )
@@ -186,7 +188,7 @@ async def _call(target: Any) -> Any:
 @pytest.mark.asyncio
 async def test_grant_of_one_connector_does_not_clear_a_target_of_another() -> None:
     await _register_op()
-    grant_id = await _seed_name_grant()
+    grant_id = await _seed_grant("beta")
     result = await _call(_Target("beta"))
     assert result.status == "awaiting_approval", result.error
     assert _RUNS == []
@@ -196,7 +198,7 @@ async def test_grant_of_one_connector_does_not_clear_a_target_of_another() -> No
 @pytest.mark.asyncio
 async def test_grant_clears_a_target_of_its_own_connector() -> None:
     await _register_op()
-    grant_id = await _seed_name_grant()
+    grant_id = await _seed_grant("alpha")
     result = await _call(_Target("alpha"))
     assert result.status == "ok", result.error
     assert _RUNS == ["app-alpha-01"]
@@ -206,7 +208,7 @@ async def test_grant_clears_a_target_of_its_own_connector() -> None:
 @pytest.mark.asyncio
 async def test_target_with_no_connector_keeps_its_answer() -> None:
     await _register_op()
-    await _seed_name_grant()
+    await _seed_grant("gamma")
     result = await _call(_Target("gamma"))
     assert result.extras["error_code"] == "no_connector"
     assert _RUNS == []
@@ -216,7 +218,7 @@ async def test_target_with_no_connector_keeps_its_answer() -> None:
 async def test_every_row_of_a_granted_call_names_a_service_agent() -> None:
     """No login is bound for the request, as in a scheduled run."""
     await _register_op()
-    grant_id = await _seed_name_grant()
+    grant_id = await _seed_grant("alpha")
 
     result = await _call(_Target("alpha"))
 

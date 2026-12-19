@@ -488,7 +488,7 @@ async def test_grants_of_a_sync_or_a_sysctl_write_are_still_accepted(
     op_id: str, connector_id: str
 ) -> None:
     assert credential_grant_reason(op_id) is None
-    created = await ServicePrincipalGrantService().create(
+    (created,) = await ServicePrincipalGrantService().create(
         _TENANT,
         "op-admin",
         ServiceGrantCreate(

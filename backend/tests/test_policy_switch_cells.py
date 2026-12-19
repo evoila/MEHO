@@ -283,13 +283,18 @@ async def test_a_hosted_agent_run_takes_the_stricter_answer(
 
 
 async def _grant(op_id: str) -> uuid.UUID:
+    """A standing grant of the service login on the one target of the box."""
+    async with get_sessionmaker()() as session:
+        target_id = (
+            await session.execute(select(Target.id).where(Target.name == "cell-box-01"))
+        ).scalar_one()
     return await seed_grant_row(
         model=ServicePrincipalGrant,
         tenant_id=TENANT,
         principal_sub=_SERVICE,
         op_id=op_id,
         connector_id=_CONNECTOR,
-        target_product="cellbox",
+        target_id=target_id,
     )
 
 

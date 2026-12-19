@@ -168,7 +168,6 @@ def _grant_payload(op_id: str = _OP, connector_id: str = _CONNECTOR) -> ServiceG
         principal_sub=_SERVICE_SUB,
         op_id=op_id,
         connector_id=connector_id,
-        target_id=None,
         reason="fixture: try to grant a classified operation",
         expires_at=None,
     )

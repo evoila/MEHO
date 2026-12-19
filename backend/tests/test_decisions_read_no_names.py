@@ -139,14 +139,6 @@ ALLOWED: Final[tuple[Allowed, ...]] = (
         ("fnmatch(op_id, row.op_pattern)",),
         "Matches an op id against the op pattern of an agent grant. " + _ADMIN_SETS_IT,
     ),
-    Allowed(
-        _SERVICE_GRANTS,
-        "_selector_matches",
-        NAME_PATTERN,
-        ("fnmatchcase(target_name, grant.target_name_pattern)",),
-        "Matches the name of a target against the target-name pattern of a "
-        "standing grant. " + _ADMIN_SETS_IT,
-    ),
     # The guessed class.
     Allowed(
         "operations/attribute_rules.py",

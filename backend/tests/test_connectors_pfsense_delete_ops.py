@@ -963,7 +963,6 @@ async def test_service_grant_refuses_delete_ops(op_id: str) -> None:
         principal_sub="svc-runner",
         op_id=op_id,
         connector_id=_CONNECTOR_ID,
-        target_id=None,
         reason="unattended teardown",
         expires_at=None,
     )

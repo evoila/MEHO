@@ -76,12 +76,12 @@ from sqlalchemy import select
 from meho_backplane.connectors.adapters.http import HttpConnector
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor, ServicePrincipalGrant
+from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations import register_typed_operation
 from meho_backplane.operations._preview import PreviewContext, register_preview_builder
 from meho_backplane.operations.attribute_rules import leaves_out_a_fact
 from meho_backplane.operations.caller_address import CALLER_ADDRESS_MARKER, has_caller_address
-from tests._grant_rows import seed_grant_row
+from tests._grant_rows import seed_grant_on_each_target
 from tests._hard_to_undo_helpers import TENANT, add_connector, seed_target
 from tests._policy_doors_helpers import (
     CALLER_KIND,
@@ -397,14 +397,13 @@ def test_a_standing_grant_runs_the_package_call_with_the_approval_mark(
     del stand_ins
     op_id = _CALLS["package_caution_marked"]["op_id"]
     service = Doors("service_login", "Operator")
-    grant = asyncio.run(
-        seed_grant_row(
-            model=ServicePrincipalGrant,
+    (grant,) = asyncio.run(
+        seed_grant_on_each_target(
             tenant_id=TENANT,
+            product=_PRODUCT["product"],
             principal_sub=service.sub,
             op_id=op_id,
             connector_id=_CONNECTOR,
-            target_product=_PRODUCT["product"],
         )
     )
     got = service.ask(door, _body("package_caution_marked"))
@@ -460,13 +459,12 @@ def test_a_standing_grant_does_not_run_the_package_call_with_an_address_from_the
 
     service = Doors("service_login", "Operator")
     asyncio.run(
-        seed_grant_row(
-            model=ServicePrincipalGrant,
+        seed_grant_on_each_target(
             tenant_id=TENANT,
+            product=_PRODUCT["product"],
             principal_sub=service.sub,
             op_id=_ADDRESS_OP,
             connector_id=_CONNECTOR,
-            target_product=_PRODUCT["product"],
         )
     )
     body = {

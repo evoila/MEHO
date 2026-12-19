@@ -125,13 +125,11 @@ steps 4 to 8 after it.
    same default (it reads every target of its tenant), and a
    `read-scope set` with no entry is refused.
    Then make each standing grant for the new sub, with its own limits. Put
-   each value in single quotes as shown, so the shell keeps a `*` of a name
-   pattern as it is. A grant for calls with no target limit:
+   each value in single quotes as shown. A grant for calls with no target limit:
    `meho service-principals grants create --principal <new-sub> --op-id <op-id> --connector-id <connector-id> --reason '<reason>' --expires <expires-at>`.
-   A grant on one target:
-   `meho service-principals grants create --principal <new-sub> --op-id <op-id> --connector-id <connector-id> --reason '<reason>' --target <target-id> --expires <expires-at>`.
-   A grant with selectors:
-   `meho service-principals grants create --principal <new-sub> --op-id <op-id> --connector-id <connector-id> --reason '<reason>' --target-product '<product>' --target-name-pattern '<name-pattern>' --expires <expires-at>`.
+   Grants on named targets, one `--target` for each target:
+   `meho service-principals grants create --principal <new-sub> --op-id <op-id> --connector-id <connector-id> --reason '<reason>' --target <target-id> --target <target-id> --expires <expires-at>`.
+   A grant names each target by its id; it takes no product and no name pattern.
    Leave out `--expires` for a grant with no end time.
 8. Give the add-on its new client secret. The client id stays
    `addon:<name>`.

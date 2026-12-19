@@ -190,9 +190,11 @@ def test_operator_crud_round_trip(client: TestClient) -> None:
         }
         created = client.post(_BASE, headers=headers, json=body)
         assert created.status_code == 201, created.text
-        grant_id = created.json()["id"]
-        assert created.json()["reason"] == body["reason"]
-        assert created.json()["revoked_at"] is None
+        (entry,) = created.json()["grants"]
+        grant_id = entry["id"]
+        assert entry["reason"] == body["reason"]
+        assert entry["revoked_at"] is None
+        assert entry["target_id"] is None
 
         listed = client.get(_BASE, headers=headers, params={"principal_sub": "svc:deploy-bot"})
         assert listed.status_code == 200
@@ -239,104 +241,143 @@ def test_create_review_rejects_bad_op(client: TestClient, op_id: str, expect_fra
     assert expect_fragment in response.json()["detail"]
 
 
-def test_operator_creates_selector_grant(client: TestClient) -> None:
-    """A selector grant is created (201) and its selector fields ride the read surface."""
-    key = make_rsa_keypair("kid-sel")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
-        body = {
-            "principal_sub": "svc:deploy-bot",
-            "op_id": "vmware.composite.vm.create",
-            "connector_id": "vmware-rest-9.0",
-            "target_product": "vmware",
-            "target_name_pattern": "esx-example*",
-            "reason": "authorise runtime-created ESXi appliances",
-        }
-        created = client.post(_BASE, headers=headers, json=body)
-        assert created.status_code == 201, created.text
-        payload = created.json()
-        assert payload["target_id"] is None
-        assert payload["target_product"] == "vmware"
-        assert payload["target_name_pattern"] == "esx-example*"
-
-        shown = client.get(f"{_BASE}/{payload['id']}", headers=headers)
-        assert shown.status_code == 200
-        assert shown.json()["target_name_pattern"] == "esx-example*"
+_TENANT_B = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 
 
-def test_create_rejects_target_id_with_selector(client: TestClient) -> None:
-    """target_id + a selector is a 422 at the schema boundary (mutually exclusive)."""
-    key = make_rsa_keypair("kid-sel2")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
-        body = {
-            "principal_sub": "svc:deploy-bot",
-            "op_id": "vmware.composite.vm.create",
-            "connector_id": "vmware-rest-9.0",
-            "target_id": str(uuid.uuid4()),
-            "target_product": "vmware",
-            "reason": "contradiction",
-        }
-        response = client.post(_BASE, headers=headers, json=body)
-    assert response.status_code == 422, response.text
-
-
-def test_list_flags_orphaned_grant_with_remediation(client: TestClient) -> None:
-    """A grant whose target was deleted lists as orphaned (#3430); a selector grant does not."""
-    import asyncio
-    from datetime import UTC, datetime
-
+def _seed_target(
+    name: str,
+    *,
+    tenant_id: uuid.UUID = _TENANT_A,
+    deleted: bool = False,
+    target_id: uuid.UUID | None = None,
+) -> str:
     from meho_backplane.db.models import Target
 
-    target_id = uuid.uuid4()
+    target_id = target_id or uuid.uuid4()
 
-    async def _seed_deleted_target() -> None:
+    async def _seed() -> None:
         async with get_sessionmaker()() as session, session.begin():
             session.add(
                 Target(
                     id=target_id,
-                    tenant_id=_TENANT_A,
-                    name="old-appliance",
+                    tenant_id=tenant_id,
+                    name=name,
                     aliases=[],
                     product="vmware",
-                    host="old-appliance.test",
+                    host=f"{name}.test",
                     port=443,
-                    deleted_at=datetime.now(UTC),
+                    deleted_at=datetime.now(UTC) if deleted else None,
                 )
             )
 
-    asyncio.run(_seed_deleted_target())
+    asyncio.run(_seed())
+    return str(target_id)
+
+
+def _list_body(*target_ids: str) -> dict[str, Any]:
+    return {
+        "principal_sub": "svc:deploy-bot",
+        "op_id": "vmware.composite.vm.create",
+        "connector_id": "vmware-rest-9.0",
+        "target_ids": list(target_ids),
+        "reason": "build on two named hosts",
+    }
+
+
+def test_operator_creates_one_grant_per_named_target(client: TestClient) -> None:
+    """A list of two targets answers 201 with two grants, each naming its target."""
+    first = _seed_target("esx-01")
+    second = _seed_target("esx-02")
+    key = make_rsa_keypair("kid-list")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
+        created = client.post(_BASE, headers=headers, json=_list_body(first, second))
+        assert created.status_code == 201, created.text
+        grants = created.json()["grants"]
+        assert [grant["target_id"] for grant in grants] == [first, second]
+        for grant in grants:
+            assert "target_product" not in grant
+            assert "target_name_pattern" not in grant
+            shown = client.get(f"{_BASE}/{grant['id']}", headers=headers)
+            assert shown.status_code == 200
+            assert shown.json()["target_id"] == grant["target_id"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"target_product": "vmware"},
+        {"target_name_pattern": "esx-*"},
+        {"target_id": "00000000-0000-0000-0000-000000000001"},
+        {"target_ids": ["*"]},
+        {"target_ids": ["esx-*"]},
+        {"target_ids": "esx-01"},
+    ],
+)
+def test_create_refuses_a_target_pattern(client: TestClient, fields: dict[str, Any]) -> None:
+    """A wildcard, a name pattern, a product or the old single field is a 422; no grant is made."""
+    key = make_rsa_keypair("kid-pattern")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
+        body = {**_list_body(), **fields}
+        response = client.post(_BASE, headers=headers, json=body)
+        assert response.status_code == 422, response.text
+        listed = client.get(_BASE, headers=headers, params={"include_revoked": "true"})
+    assert listed.json()["grants"] == []
+
+
+@pytest.mark.parametrize("where", ["other_tenant", "deleted"])
+def test_create_refuses_a_target_outside_the_tenant(client: TestClient, where: str) -> None:
+    """A target of a second tenant, or a deleted one, is a 422 and no grant of the list is made."""
+    own = _seed_target("esx-01")
+    if where == "other_tenant":
+        bad = _seed_target("esx-01", tenant_id=_TENANT_B)
+    else:
+        bad = _seed_target("esx-gone", deleted=True)
+    key = make_rsa_keypair(f"kid-outside-{where}")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
+        response = client.post(_BASE, headers=headers, json=_list_body(own, bad))
+        assert response.status_code == 422, response.text
+        assert f"target {bad} was not found in this tenant" in response.json()["detail"]
+        listed = client.get(_BASE, headers=headers, params={"include_revoked": "true"})
+    assert listed.json()["grants"] == []
+
+
+def test_list_flags_orphaned_grant_with_remediation(client: TestClient) -> None:
+    """A grant on a deleted target lists as orphaned (#3430); the other target's grant does not."""
+    gone = _seed_target("old-appliance")
+    kept = _seed_target("kept-appliance")
     key = make_rsa_keypair("kid-orphan")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
-        base_body = {
-            "principal_sub": "svc:orphan-bot",
-            "op_id": "vmware.composite.vm.create",
-            "connector_id": "vmware-rest-9.0",
-            "reason": "unattended build",
-        }
-        orphan = client.post(
-            _BASE, headers=headers, json={**base_body, "target_id": str(target_id)}
-        )
-        assert orphan.status_code == 201, orphan.text
-        selector = client.post(
-            _BASE, headers=headers, json={**base_body, "target_name_pattern": "old-appliance"}
-        )
-        assert selector.status_code == 201, selector.text
+        created = client.post(_BASE, headers=headers, json=_list_body(gone, kept))
+        assert created.status_code == 201, created.text
 
-        listed = client.get(_BASE, headers=headers, params={"principal_sub": "svc:orphan-bot"})
+        async def _delete() -> None:
+            from meho_backplane.db.models import Target
+
+            async with get_sessionmaker()() as session, session.begin():
+                await session.execute(
+                    update(Target)
+                    .where(Target.id == uuid.UUID(gone))
+                    .values(deleted_at=datetime.now(UTC))
+                )
+
+        asyncio.run(_delete())
+        listed = client.get(_BASE, headers=headers, params={"principal_sub": "svc:deploy-bot"})
     assert listed.status_code == 200, listed.text
-    by_id = {g["id"]: g for g in listed.json()["grants"]}
-    orphan_row = by_id[orphan.json()["id"]]
+    by_target = {g["target_id"]: g for g in listed.json()["grants"]}
+    orphan_row = by_target[gone]
     assert orphan_row["orphaned"] is True
-    assert "target_name_pattern='old-appliance'" in orphan_row["orphan_remediation"]
+    assert "names the target's new id" in orphan_row["orphan_remediation"]
     assert orphan_row["revoked_at"] is None
-    selector_row = by_id[selector.json()["id"]]
-    assert selector_row["orphaned"] is False
-    assert selector_row["orphan_remediation"] is None
+    assert by_target[kept]["orphaned"] is False
+    assert by_target[kept]["orphan_remediation"] is None
 
 
 def _create_grant(client: TestClient, headers: dict[str, str], op_id: str) -> str:
@@ -348,7 +389,8 @@ def _create_grant(client: TestClient, headers: dict[str, str], op_id: str) -> st
     }
     created = client.post(_BASE, headers=headers, json=body)
     assert created.status_code == 201, created.text
-    return str(created.json()["id"])
+    (entry,) = created.json()["grants"]
+    return str(entry["id"])
 
 
 async def _revoke_audit_payload(grant_id: str) -> dict[str, Any]:
@@ -442,8 +484,7 @@ def test_revoke_rejects_empty_or_too_long_reason(client: TestClient, reason: str
 
 _SHAPE_BODIES: dict[str, dict[str, Any]] = {
     "targetless": {},
-    "targeted": {"target_id": "00000000-0000-0000-0000-000000005424"},
-    "selector": {"target_name_pattern": "<target-name>"},
+    "targeted": {"target_ids": ["00000000-0000-0000-0000-000000005424"]},
 }
 
 
@@ -474,12 +515,14 @@ def _assert_ended_grant_is_replaced(
     """Create, end, create again (201), then a live duplicate (422); both rows stay listed."""
     first = client.post(_BASE, headers=headers, json=body)
     assert first.status_code == 201, first.text
-    ended_id = first.json()["id"]
+    (ended,) = first.json()["grants"]
+    ended_id = ended["id"]
     asyncio.run(_end_grant(model, ended_id))
 
     again = client.post(_BASE, headers=headers, json=body)
     assert again.status_code == 201, again.text
-    new_id = again.json()["id"]
+    (new,) = again.json()["grants"]
+    new_id = new["id"]
     assert new_id != ended_id
 
     duplicate = client.post(_BASE, headers=headers, json=body)
@@ -506,6 +549,8 @@ def _assert_ended_grant_is_replaced(
 @pytest.mark.parametrize("shape", sorted(_SHAPE_BODIES))
 def test_ended_grant_does_not_block_a_new_grant(client: TestClient, shape: str) -> None:
     """An ended, never revoked grant of each shape lets the same grant be made again."""
+    if shape == "targeted":
+        _seed_target("shape-target", target_id=uuid.UUID(_SHAPE_BODIES[shape]["target_ids"][0]))
     key = make_rsa_keypair(f"kid-ended-{shape}")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))

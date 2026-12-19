@@ -74,9 +74,7 @@ _SERVICE_FORM = {
     "principal_sub": "service:new",
     "op": "POST:/vcenter/vm?action=start",
     "connector_id": "vmware-rest-9.0",
-    "target_id": "",
-    "target_product": "vmware",
-    "target_name_pattern": "esx-*",
+    "target_ids": "",
     "reason": "needed for inventory",
     "expires_at": "",
 }
@@ -186,7 +184,7 @@ def test_issuing_a_grant_shows_the_touch_card_and_writes_nothing() -> None:
 
     assert response.status_code == 200, response.text
     assert "Issue this grant with your passkey" in response.text
-    for shown in ("service:new", "POST:/vcenter/vm?action=start", "esx-*", "needed for inventory"):
+    for shown in ("service:new", "POST:/vcenter/vm?action=start", "needed for inventory"):
         assert html.escape(shown) in response.text or shown in response.text
     assert re.search(r'data-testid="grant-touch-match-code">[2-9A-Z]{6}<', response.text)
     assert "Approve without" not in response.text
@@ -389,3 +387,14 @@ def test_off_and_observe_change_a_grant_at_once_as_today(
     assert created.headers["HX-Redirect"] == "/ui/grants"
     assert _count(ServicePrincipalGrant) == 1
     assert _challenges() == []
+
+
+def test_the_card_names_each_target_of_the_list() -> None:
+    """The touch card shows every target id the grant names; an empty list shows no line."""
+    from meho_backplane.ui.routes.grant_touch import _rows
+
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    named = _rows({"kind": "service", "action": "create", "grant": {"target_ids": [first, second]}})
+    assert ("Targets", f"{first}, {second}") in named
+    empty = _rows({"kind": "service", "action": "create", "grant": {"target_ids": []}})
+    assert [label for label, _ in empty if label == "Targets"] == []

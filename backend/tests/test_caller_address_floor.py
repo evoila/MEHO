@@ -481,7 +481,6 @@ async def test_grant_for_a_marked_operation_is_refused(embedding: AsyncMock) -> 
         principal_sub=_SERVICE_SUB,
         op_id=_TYPED_OP,
         connector_id=_TYPED_CONNECTOR,
-        target_id=None,
         reason="fixture: try to grant an address check",
         expires_at=None,
     )

@@ -179,7 +179,7 @@ class FullLiveRunTest(LiveTestCase):
         for step in sorted(MCP_STEPS):
             self.assertEqual(self.body(step)["params"]["arguments"]["target"], "web-a", step)
         self.assertEqual(self.body("c6-nopreview")["target"], "web-a")
-        self.assertEqual(self.body("c13-grant")["target_name_pattern"], "web-a")
+        self.assertNotIn("target_ids", self.body("c13-grant"))
 
     def test_the_one_approve_call_is_the_service_logins_attempt(self) -> None:
         approves = [c for c in self.full_calls if (c.get("url") or "").endswith("/approve")]
@@ -269,7 +269,6 @@ class FullLiveRunTest(LiveTestCase):
                 "principal_sub": SERVICE_SUB,
                 "connector_id": "k8s",
                 "op_id": "k8s.namespace.delete",
-                "target_name_pattern": "web-a",
             },
         )
         self.assertEqual(self.by_step("c13-grant-revoke"), [])
@@ -452,7 +451,7 @@ class NoTerminalTest(LiveTestCase):
 
     def test_a_grant_that_meho_made_is_revoked_before_the_destructive_call(self) -> None:
         answers = good_answers()
-        answers["c13-grant"] = {"code": 201, "body": {"id": "grant-1"}}
+        answers["c13-grant"] = {"code": 201, "body": {"grants": [{"id": "grant-1"}]}}
         answers["c13-grant-revoke"] = {"code": 204, "body": None}
         result = self.live.run(answers, terminal=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -516,7 +515,7 @@ class NoTerminalTest(LiveTestCase):
 
     def test_a_stop_between_the_grant_and_its_revoke_names_the_grant(self) -> None:
         answers = good_answers()
-        answers["c13-grant"] = {"code": 201, "body": {"id": "grant-1"}}
+        answers["c13-grant"] = {"code": 201, "body": {"grants": [{"id": "grant-1"}]}}
         result = self.live.run(answers, terminal=True, CPC_STUB_STOP_AT="c13-grant-revoke")
         self.assertEqual(result.returncode, STOPPED, result.stdout + result.stderr)
         self.assertEqual(

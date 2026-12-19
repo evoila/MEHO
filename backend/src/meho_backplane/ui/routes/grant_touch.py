@@ -112,10 +112,8 @@ _FIELD_LABELS: Final[tuple[tuple[str, str], ...]] = (
     ("op_id", "Operation"),
     ("op_pattern", "Operation"),
     ("connector_id", "Connector"),
-    ("target_id", "Target"),
     ("target_scope", "Target"),
-    ("target_product", "Target product"),
-    ("target_name_pattern", "Target name"),
+    ("target_ids", "Targets"),
     ("verdict", "Verdict"),
     ("expires_at", "Expires"),
     ("reason", "Reason"),
@@ -149,6 +147,8 @@ def _rows(change: dict[str, Any]) -> list[tuple[str, str]]:
     fields = fields if isinstance(fields, dict) else {}
     for key, label in _FIELD_LABELS:
         value = fields.get(key)
+        if isinstance(value, list):
+            value = ", ".join(str(item) for item in value)
         if value not in (None, ""):
             rows.append((label, str(value)))
     return rows

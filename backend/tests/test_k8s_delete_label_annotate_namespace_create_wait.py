@@ -392,7 +392,7 @@ async def test_a_cronjob_run_waits_under_a_standing_grant_and_a_run_approval() -
 @pytest.mark.parametrize("op_id", sorted({op_id for op_id, _ in _KEEP}))
 async def test_grant_create_still_accepts_the_daily_writes(op_id: str) -> None:
     row = _row(await _register_all(), op_id)
-    entry = await ServicePrincipalGrantService().create(
+    (entry,) = await ServicePrincipalGrantService().create(
         _TENANT,
         "op-admin",
         _create(op_id, connector_id_of(row)),

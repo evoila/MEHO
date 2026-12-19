@@ -127,16 +127,20 @@ _CREATE_FORM_FIELDS = frozenset(
         "principal_sub",
         "op",
         "connector_id",
-        "target_id",
+        "target_ids",
         "target_scope",
-        "target_product",
-        "target_name_pattern",
         "reason",
         "verdict",
         "expires_at",
     }
 )
 _SCHEMA_TO_FORM_FIELD = {"op_id": "op", "op_pattern": "op"}
+
+
+# The target fields of older releases. A standing grant now names its targets in ``target_ids``.
+_REMOVED_TARGET_FIELDS = ("target_id", "target_product", "target_name_pattern")
+# Enough for the most targets one grant takes (50 UUIDs) with any separators.
+_TARGET_IDS_TEXT_MAX = 4096
 
 
 def _create_form_errors(exc: Exception) -> dict[str, str]:
@@ -205,9 +209,6 @@ async def _agent_row(grant: AgentGrantRead, tenant_id: UUID) -> dict[str, object
 
 
 async def _service_row(grant: ServiceGrantRead, tenant_id: UUID) -> dict[str, object]:
-    selector = ", ".join(
-        value for value in (grant.target_product, grant.target_name_pattern) if value
-    )
     effect = "active"
     # SQLite returns a naive datetime for a timezone-aware column; treat it
     # as UTC so the expiry comparison works on every database.
@@ -225,9 +226,7 @@ async def _service_row(grant: ServiceGrantRead, tenant_id: UUID) -> dict[str, ob
         "op": grant.op_id,
         "connector": grant.connector_id,
         "target": (
-            await _target_label(grant.target_id, tenant_id)
-            if grant.target_id
-            else (selector or "targetless")
+            await _target_label(grant.target_id, tenant_id) if grant.target_id else "targetless"
         ),
         "effect": effect,
         "remediation": grant.orphan_remediation,
@@ -322,10 +321,8 @@ async def _create(
     principal_sub: str = Form(default=""),
     op: str = Form(default=""),
     connector_id: str = Form(default=""),
-    target_id: str | None = Form(default=None),
+    target_ids: str | None = Form(default=None),
     target_scope: str | None = Form(default=None),
-    target_product: str | None = Form(default=None),
-    target_name_pattern: str | None = Form(default=None),
     reason: str | None = Form(default=None),
     verdict: str = Form(default="deny"),
     expires_at: str | None = Form(default=None),
@@ -347,14 +344,25 @@ async def _create(
             # Before the touch card, so a target the grant service refuses makes no challenge row.
             validate_target_scope(payload.target_scope)
         elif kind == "service":
+            if len(target_ids or "") > _TARGET_IDS_TEXT_MAX:
+                raise ValueError(
+                    f"The targets box takes at most {_TARGET_IDS_TEXT_MAX} characters."
+                )
+            # A form of an older page can still send a removed target field. Refuse it, so the
+            # form never makes a grant with no target in its place.
+            form = await request.form()
+            removed = [key for key in _REMOVED_TARGET_FIELDS if key in form]
+            if removed:
+                raise ValueError(
+                    f"This form is from an older page and sends {', '.join(removed)}. Reload the "
+                    "page. A grant names each target by its UUID in the Targets box."
+                )
             payload = ServiceGrantCreate.model_validate(
                 {
                     "principal_sub": principal_sub,
                     "op_id": op,
                     "connector_id": connector_id,
-                    "target_id": target_id or None,
-                    "target_product": target_product or None,
-                    "target_name_pattern": target_name_pattern or None,
+                    "target_ids": (target_ids or "").replace(",", " ").split(),
                     "reason": reason or "",
                     "expires_at": _iso(expires_at),
                 }
@@ -386,10 +394,8 @@ async def _create(
                     "principal_sub": principal_sub,
                     "op": op,
                     "connector_id": connector_id,
-                    "target_id": target_id or "",
+                    "target_ids": target_ids or "",
                     "target_scope": target_scope or "",
-                    "target_product": target_product or "",
-                    "target_name_pattern": target_name_pattern or "",
                     "reason": reason or "",
                     "verdict": verdict,
                     "expires_at": expires_at or "",

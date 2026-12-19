@@ -5159,13 +5159,11 @@ meho service-principals grants create [flags]
 - `--backplane` — backplane URL (defaults to the URL from `meho login`)
 - `--connector-id` — exact connector id; globs are refused (required)
 - `--expires` — optional ISO 8601 UTC expiry
-- `--json` — emit raw ServiceGrantRead JSON
+- `--json` — emit raw ServiceGrantListResponse JSON
 - `--op-id` — exact operation id; globs are refused. MEHO makes no grant for a delete operation; the server decides (required)
 - `--principal` — JWT sub of the service principal (required)
 - `--reason` — operator justification for this standing grant (required)
-- `--target` — target UUID (optional; targetless is not a wildcard)
-- `--target-name-pattern` — explicit fnmatch target-name selector (optional)
-- `--target-product` — exact target-product selector (optional)
+- `--target` — target UUID; repeat the flag or separate with commas to name more targets. MEHO makes one grant per target. Leave it out for an op that has no target (optional; no wildcard)
 
 #### `meho service-principals grants list`
 

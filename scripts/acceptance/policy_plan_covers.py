@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from fnmatch import fnmatchcase
 from typing import Any
 from urllib.parse import urlencode
 
@@ -36,7 +35,9 @@ GRANTS_PATH = "/api/v1/service-principals/grants"
 PAGE = 100
 
 
-def read_grants(rest: Callable[[str], Reply], sub: str) -> tuple[list[Any] | None, Reply | None]:
+def read_grants(
+    rest: Callable[[str], Reply], sub: str
+) -> tuple[list[Any] | None, Reply | None]:
     """Every active grant of *sub*, read page by page; or None and the answer that failed.
 
     *rest* sends one GET to a path. The read goes on until a page with fewer
@@ -81,22 +82,17 @@ def _active(grant: Mapping[str, Any], now: datetime) -> bool:
 
 
 def _covers_target(grant: Mapping[str, Any], target: Mapping[str, Any] | None) -> bool:
-    """MEHO's target match: none for a call without a target; else the ID, then the selector."""
-    target_id = grant.get("target_id")
-    product = grant.get("target_product")
-    pattern = grant.get("target_name_pattern")
-    if target is None:
-        return target_id is None and product is None and pattern is None
-    if target_id is not None:
-        return bool(target_id == target.get("id"))
-    if product is None and pattern is None:
+    """MEHO's target match: the grant's target id is the call's target, or both have none.
+
+    An orphaned grant (its target is deleted, or it is a target selector of an older release)
+    covers no call, also a call with no target.
+    """
+    if grant.get("orphaned"):
         return False
-    name = target.get("name")
-    product_ok = product is None or product == target.get("product")
-    name_ok = pattern is None or (
-        isinstance(name, str) and isinstance(pattern, str) and fnmatchcase(name, pattern)
-    )
-    return product_ok and name_ok
+    target_id = grant.get("target_id")
+    if target is None:
+        return target_id is None
+    return target_id is not None and bool(target_id == target.get("id"))
 
 
 def grant_covers(

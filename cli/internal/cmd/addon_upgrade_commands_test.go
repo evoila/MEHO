@@ -22,10 +22,10 @@ import (
 	"github.com/evoila/meho/cli/internal/auth"
 )
 
-// The texts that tell an admin how to change the operations choice of a paired add-on. Every
-// `meho ...` command line in them must run through the real command tree.
+// The text that tells an admin how to change the operations choice of a paired add-on. Every
+// `meho ...` command line in it must run through the real command tree. The upgrade row of
+// v0.50.0 is not read: it is the text of a past release and names the CLI flags of that release.
 const (
-	addonUpgradeRow   = "../../../docs/upgrade-rows/v0.50.0/addon-pairing-operations-choice.md"
 	addonGuide        = "../../../docs-site/guides/add-ons.md"
 	addonGuideSection = "## Operations access"
 )
@@ -48,14 +48,10 @@ var addonPlaceholders = strings.NewReplacer(
 
 var meHoCodeSpan = regexp.MustCompile("`(meho [^`]+)`")
 
-// addonDocCommands returns every `meho ...` code span of the upgrade row and of the
-// "Operations access" part of the add-ons guide.
+// addonDocCommands returns every `meho ...` code span of the "Operations access" part of the
+// add-ons guide.
 func addonDocCommands(t *testing.T) []string {
 	t.Helper()
-	row, err := os.ReadFile(addonUpgradeRow)
-	if err != nil {
-		t.Fatalf("read the upgrade row: %v", err)
-	}
 	guide, err := os.ReadFile(addonGuide)
 	if err != nil {
 		t.Fatalf("read the add-ons guide: %v", err)
@@ -70,10 +66,8 @@ func addonDocCommands(t *testing.T) []string {
 		part = part[:end]
 	}
 	var lines []string
-	for _, text := range []string{string(row), part} {
-		for _, m := range meHoCodeSpan.FindAllStringSubmatch(text, -1) {
-			lines = append(lines, m[1])
-		}
+	for _, m := range meHoCodeSpan.FindAllStringSubmatch(part, -1) {
+		lines = append(lines, m[1])
 	}
 	return lines
 }
@@ -194,7 +188,7 @@ func addonDocBackplane(t *testing.T) *httptest.Server {
 		case r.Method == http.MethodGet && p == "/api/v1/service-principals/grants":
 			send(w, http.StatusOK, api.ServiceGrantListResponse{Grants: []api.ServiceGrantRead{grant}})
 		case r.Method == http.MethodPost && p == "/api/v1/service-principals/grants":
-			send(w, http.StatusCreated, grant)
+			send(w, http.StatusCreated, api.ServiceGrantListResponse{Grants: []api.ServiceGrantRead{grant}})
 		default:
 			t.Errorf("no answer for %s %s", r.Method, p)
 			w.WriteHeader(http.StatusNotFound)
@@ -202,8 +196,8 @@ func addonDocBackplane(t *testing.T) *httptest.Server {
 	}))
 }
 
-// TestAddonDocCommandsRunThroughTheCLI runs every `meho ...` command line of the upgrade row
-// of the add-on operations choice and of the "Operations access" part of the add-ons guide,
+// TestAddonDocCommandsRunThroughTheCLI runs every `meho ...` command line of the "Operations
+// access" part of the add-ons guide,
 // with the placeholders filled in, through the real command tree. A line the CLI refuses
 // fails the test.
 func TestAddonDocCommandsRunThroughTheCLI(t *testing.T) {
