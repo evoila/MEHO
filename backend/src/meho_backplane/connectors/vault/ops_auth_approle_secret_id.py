@@ -53,7 +53,7 @@ from meho_backplane.connectors.vault.tenant_scope import (
 )
 from meho_backplane.operations._preview import (
     PreviewContext,
-    _scrub_secret_param_keys,
+    _redact_echoed_params,
     register_preview_builder,
 )
 from meho_backplane.operations._secret_values import register_plain_fields
@@ -252,7 +252,8 @@ async def _generate_secret_id_preview(ctx: PreviewContext) -> dict[str, Any] | N
     A CIDR list or ``metadata`` is shown only when the call sets it; without
     a CIDR list the role's own bindings apply. ``metadata`` goes into the
     token's metadata and can feed policy templates, so the approver sees it,
-    with values under secret-looking keys hidden. The mount is cleaned like
+    with values under secret-looking keys and secret-looking values (a
+    bearer token, a JWT) hidden. The mount is cleaned like
     :func:`path_param` cleans it, so the card names the mount the call uses.
     """
     params = ctx.params
@@ -265,7 +266,13 @@ async def _generate_secret_id_preview(ctx: PreviewContext) -> dict[str, Any] | N
         if isinstance(params.get(name), list):
             preview[name] = [str(cidr) for cidr in params[name]]
     if isinstance(params.get("metadata"), Mapping):
-        preview["metadata"] = _scrub_secret_param_keys(params["metadata"])
+        tenant = str(ctx.operator.tenant_id) if ctx.operator.tenant_id is not None else None
+        preview["metadata"] = _redact_echoed_params(
+            dict(params["metadata"]),
+            connector_id=ctx.connector_id,
+            tenant=tenant,
+            op_id=ctx.descriptor.op_id,
+        )
     kv = _kv_store(params)
     if kv is not None:
         mount, path, field_name = _destination_parts(kv)

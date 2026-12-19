@@ -438,6 +438,19 @@ async def test_the_card_hides_a_secret_looking_metadata_value(
     assert made_up not in json.dumps(dict(request.proposed_effect))
 
 
+async def test_the_card_hides_a_bearer_token_under_a_plain_metadata_key(
+    fake: _FakeClient, _registered: None
+) -> None:
+    made_up = "madeupbearertoken7f3a9c2e5d1b"
+    params = {**_SECRET_ID_PARAMS, "metadata": {"team": "build", "note": f"Bearer {made_up}"}}
+
+    request = await _parked_card(params)
+
+    card = dict(request.proposed_effect)["preview"]
+    assert card["metadata"]["team"] == "build"
+    assert made_up not in json.dumps(dict(request.proposed_effect))
+
+
 async def test_the_card_names_the_mount_the_call_uses_when_it_has_slashes(
     fake: _FakeClient, _registered: None
 ) -> None:
