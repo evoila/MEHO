@@ -2087,6 +2087,7 @@ def _gh_issue_create_descriptor(embedding: Any) -> Any:
         tenant_id=None,
         product="gh",
         version="3.0",
+        rules_version="3",  # the import ran the catalog rules of "gh" "3"
         impl_id="gh-rest",
         op_id="POST:/repos/{owner}/{repo}/issues",
         source_kind="ingested",
@@ -2203,6 +2204,7 @@ def _gh_update_issue_descriptor(embedding: Any, *, verb: str) -> Any:
         tenant_id=None,
         product="gh",
         version="3.0",
+        rules_version="3",  # the import ran the catalog rules of "gh" "3"
         impl_id="gh-rest",
         op_id=f"{verb}:/repos/{{owner}}/{{repo}}/issues/{{number}}",
         source_kind="ingested",

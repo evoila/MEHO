@@ -838,6 +838,29 @@ existed gets it from its label, and a row whose label belongs to no
 catalog version is flagged for a new import. Tests:
 `tests/test_ingest_rules_version.py`.
 
+A stored row runs only when its import ran the catalog's rules for its
+label (`stored_rules_refusal` in `operations/_ingested_owner.py`). A row
+that an older release stored can miss them, so the call, the approved
+run and the preview refuse it, at the same place and with the same audit
+row as `imported_under_another_name`; nothing reaches the vendor and the
+row stays stored:
+
+* `unknown_version_label`: the row's label belongs to none of the
+  product's catalog versions (an import under `0.2.0` when the catalog
+  knows `0.1.0`), or its stored `rules_version` left the catalog. Import
+  the API file under a label of a catalog version.
+* `rules_not_applied`: `rules_version` is empty and the label is more
+  exact than its catalog version (`9.0.2` for `9.0`): the row was stored
+  before the column existed, under the rules of no catalog row. One new
+  import under the same label writes `rules_version` and raises the row.
+  The same code answers a row whose `rules_version` is not the catalog
+  version that today's catalog gives its label: the catalog took a more
+  exact row (`9.0.2` next to `9.0`) after the import, and its rules did
+  not run on the row.
+
+A row under the catalog's own label, and a product with no catalog row,
+are not refused. Tests: `tests/test_ingested_stored_label_rules.py`.
+
 An ingested read whose answer holds credentials gets two guards, the same
 as its hand-written twin (#4617): a `safety_overlay` rule on its catalog
 row (`caution`, with approval) and a `credential_read` declaration in the

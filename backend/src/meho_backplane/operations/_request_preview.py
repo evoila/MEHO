@@ -1027,7 +1027,9 @@ async def _build_ingested_preview(
     refusal = ingested_class_refusal(
         cls,
         product=descriptor.product,
+        version=descriptor.version,
         impl_id=descriptor.impl_id,
+        rules_version=descriptor.rules_version,
         tenant_id=target_tenant if isinstance(target_tenant, uuid.UUID) else None,
     )
     if refusal is not None:
