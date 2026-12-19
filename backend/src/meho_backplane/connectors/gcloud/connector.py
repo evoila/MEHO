@@ -504,21 +504,22 @@ class GcloudConnector(
 
         cache_key = target_cache_key(target)
         # Fast path: cached and valid
-        cached_token = self._cached_token(cache_key, sa)
+        cached_token = self._cached_token(target, sa)
         if cached_token is not None:
             return cached_token
 
         lock = self._token_locks.setdefault(cache_key, asyncio.Lock())
         async with lock:
             # Re-check under lock in case another coroutine fetched first.
-            cached_token = self._cached_token(cache_key, sa)
+            cached_token = self._cached_token(target, sa)
             if cached_token is not None:
                 return cached_token
 
             return await self._fetch_token(target, sa)
 
-    def _cached_token(self, cache_key: tuple[str, str], sa: str) -> str | None:
+    def _cached_token(self, target: GcloudTargetLike, sa: str) -> str | None:
         """The cached token, if it is still valid and was built for *sa*."""
+        cache_key = target_cache_key(target)
         if self._sa_cache.get(cache_key) != sa.lower():
             return None
         cached_token = self._token_cache.get(cache_key)

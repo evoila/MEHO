@@ -191,6 +191,7 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "gateway_runner_stale_after_multiplier",
         "gateway_unreported_mint_enabled",
         "gateway_unreported_mint_tick_interval_seconds",
+        "gcloud_impersonation_by_tenant",
         "grant_expiry_enabled",
         "grant_expiry_tick_interval_seconds",
         "gsm_impersonate_sa",
