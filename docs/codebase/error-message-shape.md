@@ -314,6 +314,19 @@ the envelope verbatim. Redaction runs first so a secret straddling
 the cap boundary cannot survive truncation as a cleartext fragment
 the patterns no longer match. See `docs/codebase/redaction.md`.
 
+**A connector never builds an error text from a raw answer body.** A body
+can hold a secret: a broken JSON answer to a token call can hold the
+token. So the text of an error a built-in connector raises says the status
+and the size of the body, or reads one named field such as the vendor's
+`message`. The vendor's text may go only in `upstream_message=` (for
+example on a `ConnectorUpstreamError`), which the dispatcher cleans as
+above. `tests/cross/test_connector_error_secret_hiding.py` reads every
+built-in connector module and fails on an error text that reads `.text`,
+`.content`, `.json()` or `.read()` of an answer. It also dispatches the
+errors of each failure path (HTTP 401, 403, 422, 500, a broken body, SSH
+output, an SQL connection string, the Kubernetes API) with a made-up
+secret, and checks the answer, the audit row and the log lines.
+
 **A refused input names the field and the kind of error, never the input.**
 One module builds every refusal of an input: `input_refusal.py`.
 
