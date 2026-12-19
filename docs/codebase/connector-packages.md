@@ -1098,6 +1098,58 @@ tested on a real system. It is one small file for every connector family.
   (`vcf-api-contract-manifest.yaml`) accepts a `live-verified` row only when
   this file has a test for that component at that version.
 
+## Connector guides
+
+A connector folder can hold how-to pages for agents in `guides/*.md`.
+The code is `meho_backplane/connectors/guides.py`. This first part only
+reads and checks the files; nothing shows them to agents yet.
+
+Each file starts with a YAML front block between two `---` lines, then a
+Markdown body:
+
+```markdown
+---
+id: vmware.host.safe-evacuate
+title: Move all VMs off a host before maintenance
+when_to_use: A host must go into maintenance mode.
+applies_to:
+  - connector: vmware
+    versions: ">=8.0,<10.0"
+operations:
+  - vmware.host.list
+---
+Run `vmware.host.list` first.
+```
+
+- All five keys are required, and no other key is allowed.
+- `id` is a dotted lowercase name and is unique across all guides.
+- `versions` is a PEP 440 version range, or `"*"` for any version. Quote
+  the `*`: bare, YAML reads it as an alias and the file is refused.
+- A file that holds what looks like a secret is refused (the same check as
+  for knowledge pages, `kb/secret_check.py`).
+- A guide file is at most 64 KiB and its front block at most 8 KiB. The
+  front block may not use YAML anchors, aliases, merge keys or a key
+  twice, and its nesting and number of values are capped.
+- A link (symlink) is refused: a connector folder, a `guides` folder or a
+  guide file must be the real thing. So is a special file, such as a pipe.
+- A folder or file that cannot be read (for example, no read right) is
+  refused too. It is not treated as empty.
+
+`discover_connector_guides` walks every package folder (one with an
+`__init__.py`) under `connectors/`, the same folders the start-up check
+looks at. A package's folders sit there too and pass the start-up check
+first, so the walk finds built-in and package guides alike and imports no
+code. One bad file stops the load with `GuideError`; nothing is skipped.
+
+`filter_guides_for_estate` keeps the guides whose connectors are all
+installed and where at least one detected version fits a range. Several
+`applies_to` rows for one connector are alternatives. A target with an
+unknown version fits only `"*"`.
+
+`validate_guide_operations` returns each op ID in `operations`, or in a
+body code span that starts with a connector or op prefix the guide names,
+that is missing from the operation catalog.
+
 ## Known limits
 
 - Code that Python runs before MEHO starts, for example from a `.pth` file
