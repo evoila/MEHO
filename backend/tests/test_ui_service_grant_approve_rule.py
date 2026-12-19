@@ -40,9 +40,7 @@ _FORM = {
     "principal_sub": "service:deploy-bot",
     "op": _OP_ID,
     "connector_id": "vmware-rest-9.0",
-    "target_id": "",
-    "target_product": "",
-    "target_name_pattern": "",
+    "target_ids": "",
     "reason": "unattended build",
     "expires_at": "",
 }
