@@ -411,9 +411,11 @@ def _loc_field(
     if opener != "[":
         return None
     start = match.end() - 1
-    end = _bracket_value_end(text[: start + _MAX_LOC_LEN], start, escaped=escaped)
-    if end == -1:
+    window = text[start : start + _MAX_LOC_LEN]
+    length = _bracket_value_end(window, 0, escaped=escaped)
+    if length == -1:
         return None
+    end = start + length
     return QuotedSecretField("loc", text[start:end], start, end, True, escaped)
 
 

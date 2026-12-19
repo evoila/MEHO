@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from meho_backplane.redaction import secret_fields
 from meho_backplane.redaction.secret_fields import (
     SECRET_FIELD_MARKER,
     iter_quoted_secret_fields,
@@ -497,6 +498,27 @@ def test_many_unclosed_loc_lists_are_scrubbed_quickly() -> None:
     scrubbed = scrub_secret_fields_in_text(text)
     assert time.monotonic() - started < wallclock_limit(2.0)
     assert scrubbed.endswith(f'"password"], "input": "{SECRET_FIELD_MARKER}"')
+
+
+def test_loc_list_far_into_the_text_is_read_from_a_short_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Copying the text up to each ``loc`` makes a body with many errors slow.
+    read_lengths: list[int] = []
+    real = secret_fields._bracket_value_end
+
+    def spy(text: str, start: int, *, escaped: bool) -> int:
+        read_lengths.append(len(text))
+        return real(text, start, escaped=escaped)
+
+    monkeypatch.setattr(secret_fields, "_bracket_value_end", spy)
+    errors = ", ".join('{"loc": ["body", "name"], "input": "x"}' for _ in range(500))
+    text = "[" + errors + ', {"loc": ["body", "password"], "input": "hunter2"}]'
+    scrubbed = scrub_secret_fields_in_text(text)
+    assert scrubbed.count(SECRET_FIELD_MARKER) == 1
+    assert "hunter2" not in scrubbed
+    assert read_lengths
+    assert max(read_lengths) <= secret_fields._MAX_LOC_LEN
 
 
 def test_many_input_members_before_the_loc_are_scrubbed_quickly() -> None:
