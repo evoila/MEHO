@@ -65,6 +65,7 @@ from meho_backplane.redaction.flight_recorder import classify_body_exclusion
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._secret_echo_forms import echo_forms
 from tests.conftest import MehoLogs
 
 from ._vault_fakes import install_fake_client
@@ -81,7 +82,7 @@ _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000005229")
 
 #: Made-up values. The test fails if any of them shows up outside the
 #: requests sent to Keycloak.
-_PASSWORD = "Old-canary-pw-5f1e-must-not-leak"
+_PASSWORD = "Old canary&pw/5f1e'\"+é*-must-not-leak"
 _ACCESS_TOKEN = "access-canary-token-91ab-must-not-leak"
 _REFRESH_TOKEN = "refresh-canary-token-37cd-must-not-leak"
 _SECRETS_THAT_MUST_NOT_LEAK = (_PASSWORD, _ACCESS_TOKEN, _REFRESH_TOKEN)
@@ -535,13 +536,70 @@ async def test_refused_login_leaks_nothing_even_when_keycloak_echoes_the_passwor
         result = await _run(_PARAMS)
     assert result.status == "ok", result.error
     assert result.result["result"] == "refused"
-    assert result.result["error_description"] == "bad password ***"
+    assert result.result["error"] == "invalid_grant"
+    assert result.result["error_description"] is None
     _assert_nothing_leaks("the result", result.model_dump_json())
     _assert_nothing_leaks("the audit rows", await _audit_rows_json())
     _assert_nothing_leaks(
         "the flight-recorder spans",
         json.dumps([dataclasses.asdict(span) for span in spans], default=str),
     )
+
+
+_PASSWORD_ECHOES = echo_forms(_PASSWORD)
+
+
+@pytest.mark.parametrize("form", list(_PASSWORD_ECHOES), ids=list(_PASSWORD_ECHOES))
+async def test_refused_login_drops_a_description_with_an_encoded_password(
+    kc: KeycloakConnector, spans: list[Any], form: str
+) -> None:
+    echoed = _PASSWORD_ECHOES[form]
+    echo = {"error": "invalid_grant", "error_description": f"bad password {echoed}"}
+    with (
+        capture_logs() as logs,
+        respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock,
+    ):
+        mock.post(_TOKEN_PATH).respond(401, json=echo)
+        result = await _run(_PARAMS)
+    assert result.status == "ok", result.error
+    assert result.result["result"] == "refused"
+    assert result.result["error_description"] is None
+    places = {
+        "the result": result.model_dump_json(),
+        "the audit rows": await _audit_rows_json(),
+        "the structlog events": json.dumps(logs, default=str),
+        "the flight-recorder spans": json.dumps(
+            [dataclasses.asdict(span) for span in spans], default=str
+        ),
+    }
+    for label, blob in places.items():
+        assert "bad password" not in blob, f"the echo appears in {label}"
+        _assert_nothing_leaks(label, blob)
+
+
+async def test_refused_login_drops_a_password_cut_at_the_length_limit(
+    kc: KeycloakConnector,
+) -> None:
+    """A password that starts right before the 200-character cut is dropped, not half kept."""
+    echo = {"error": "invalid_grant", "error_description": "x" * 190 + _PASSWORD}
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        mock.post(_TOKEN_PATH).respond(401, json=echo)
+        result = await _run(_PARAMS)
+    assert result.status == "ok", result.error
+    assert result.result["error_description"] is None
+    assert _PASSWORD[:10] not in result.model_dump_json()
+
+
+async def test_token_answer_over_the_byte_cap_is_an_error(
+    kc: KeycloakConnector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("meho_backplane.connectors.adapters.http._MAX_RESPONSE_BYTES", 64)
+    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
+        mock.post(_TOKEN_PATH).respond(401, json={**_WRONG_PASSWORD, "pad": "x" * 500})
+        result = await _run(_PARAMS)
+    assert result.status == "error"
+    assert "ResponseTooLargeError" in (result.error or "")
+    _assert_nothing_leaks("the result", result.model_dump_json())
 
 
 async def test_unknown_error_code_is_dropped_even_when_it_echoes_the_password(

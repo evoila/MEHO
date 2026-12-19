@@ -15,7 +15,7 @@ from __future__ import annotations
 import html
 import json
 from collections.abc import Iterable
-from urllib.parse import quote
+from urllib.parse import unquote, unquote_plus
 
 import httpx
 
@@ -30,17 +30,28 @@ def response_text(response: httpx.Response) -> str:
         return ""
 
 
+def _decoded(text: str) -> set[str]:
+    """*text* as is and with URL, form and HTML encoding undone, also one inside the other.
+
+    Undoing the encoding of the text, not encoding the secret, catches every
+    way an encoder can differ: lower-case ``%2f``, a ``*`` left as is, a
+    ``/`` kept, ``&#39;`` or ``&apos;`` for a quote.
+    """
+    url = unquote_plus(text)
+    page = html.unescape(text)
+    return {text, unquote(text), url, page, html.unescape(url), unquote_plus(page)}
+
+
 def mentions_secret(texts: Iterable[str], secret: str) -> bool:
     """True when any text holds *secret* as is, JSON-escaped, URL-encoded or HTML-escaped.
 
-    The JSON form comes twice: with a non-ASCII character as ``\\uXXXX`` and
-    as it is. Both escape ``\\`` and ``"``.
+    URL, form and HTML encoding are undone on the text (:func:`_decoded`),
+    so only the JSON forms of the secret are built: a non-ASCII character
+    as ``\\uXXXX`` or as it is, each with ``/`` as it is or as ``\\/``.
+    All escape ``\\`` and ``"``.
     """
-    forms = {
-        secret,
-        json.dumps(secret)[1:-1],
-        json.dumps(secret, ensure_ascii=False)[1:-1],
-        quote(secret, safe=""),
-        html.escape(secret),
-    }
-    return any(form in text for text in texts for form in forms if form)
+    if not secret:
+        return False
+    escaped = {json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1]}
+    forms = {secret} | escaped | {form.replace("/", "\\/") for form in escaped}
+    return any(form in seen for text in texts for seen in _decoded(text) for form in forms)

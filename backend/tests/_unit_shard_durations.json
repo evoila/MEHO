@@ -635,6 +635,7 @@
   "tests/test_connectors_keycloak_realm_smtp_password.py": 6.41,
   "tests/test_connectors_keycloak_redaction.py": 0.3,
   "tests/test_connectors_keycloak_scope_mapper.py": 26.7,
+  "tests/test_connectors_keycloak_secret_echo_and_bounds.py": 5.0,
   "tests/test_connectors_keycloak_spec_reconcile.py": 1.3,
   "tests/test_connectors_keycloak_trace_mask.py": 1.68,
   "tests/test_connectors_keycloak_update_merge.py": 4.11,

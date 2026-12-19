@@ -97,7 +97,10 @@ registrar stores every operation of `FREEIPA_TYPED_OPS` with
    cached session.
 5. A refused login answers 401 and names the reason in
    `X-IPA-Rejection-Reason` (for example `invalid-password`,
-   `password-expired`, `user-locked`). The error message carries the reason.
+   `password-expired`, `user-locked`). The error message carries the reason,
+   cut to 200 characters. A reason that repeats the password, as is or
+   encoded, is left out. The login answer is read through the shared
+   response byte cap; a larger answer fails the login.
    A 400 at login raises `FreeipaRequestRefusedError`.
 
 ### One command

@@ -23,7 +23,8 @@ How it works
    ``error_description``. Never the password, never a token. The two error
    fields are copied only from a real OAuth2 error body: JSON whose ``error``
    is one of the six RFC 6749 §5.2 codes. Any other body, for example a
-   proxy page that echoes the request, gives ``null`` for both.
+   proxy page that echoes the request, gives ``null`` for both. A
+   description that repeats the password, in any encoding, is ``null`` too.
 
 Keycloak answers a wrong password with 401 ``invalid_grant`` and a disabled
 user with 400 ``invalid_grant``; both are ``refused``. Any other answer (for
@@ -54,6 +55,11 @@ import structlog
 
 from meho_backplane.connectors._shared.login_mark import login_request
 from meho_backplane.connectors._shared.login_redirect import SessionLoginRedirectError
+from meho_backplane.connectors._shared.secret_echo import mentions_secret
+from meho_backplane.connectors.adapters.http import (
+    ResponseTooLargeError,
+    _read_capped_json_response,
+)
 from meho_backplane.connectors.keycloak._paths import _LOGOUT_PATH, _TOKEN_PATH, fill_path
 from meho_backplane.connectors.keycloak.connector import _OAUTH2_TOKEN_ERROR_CODES
 from meho_backplane.connectors.keycloak.ops_read import KeycloakOp
@@ -249,8 +255,9 @@ def _error_fields(response: httpx.Response, password: str) -> tuple[str | None, 
     Both fields come back only when the body is a JSON object whose ``error``
     is one of the RFC 6749 §5.2 codes (the same gate as the admin token
     request). So the ``error`` field can never carry free text, such as a
-    proxy echoing the request. The description is cut to a short length,
-    and the password is masked should Keycloak or a proxy ever echo it.
+    proxy echoing the request. The description is cut to a short length.
+    A description that repeats the password as is or encoded (JSON, URL,
+    form or HTML) is dropped whole, so no part of the password is kept.
     """
     if "application/json" not in response.headers.get("content-type", "").lower():
         return None, None
@@ -265,8 +272,12 @@ def _error_fields(response: httpx.Response, password: str) -> tuple[str | None, 
         return None, None
     description = body.get("error_description")
     description_text = None
-    if isinstance(description, str) and description:
-        description_text = description.replace(password, "***")[:_MAX_ERROR_DESCRIPTION_CHARS]
+    if (
+        isinstance(description, str)
+        and description
+        and not mentions_secret([description], password)
+    ):
+        description_text = description[:_MAX_ERROR_DESCRIPTION_CHARS]
     return error, description_text
 
 
@@ -286,13 +297,15 @@ async def _end_session(
     try:
         # The end of the session that the login check opened is part of the login.
         with login_request():
-            resp = await client.post(
+            resp = await _read_capped_json_response(
+                client,
+                "POST",
                 logout_path,
                 data={"client_id": client_id, "refresh_token": refresh_token},
                 headers=_FORM_HEADERS,
                 extensions=self._request_extensions(target),
             )
-    except (httpx.HTTPError, SessionLoginRedirectError) as exc:
+    except (httpx.HTTPError, SessionLoginRedirectError, ResponseTooLargeError) as exc:
         # The login was already accepted: a failed logout, also one that ends
         # on a redirect MEHO does not follow, keeps that answer.
         _log.warning(
@@ -324,7 +337,9 @@ async def keycloak_user_check_login(
 
     client = await self._http_client(target)
     with login_request():
-        resp = await client.post(
+        resp = await _read_capped_json_response(
+            client,
+            "POST",
             fill_path(_TOKEN_PATH, {"realm": realm}),
             data={
                 "grant_type": "password",

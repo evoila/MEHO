@@ -33,6 +33,7 @@ import json
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from unittest.mock import AsyncMock
+from urllib.parse import urlencode
 from uuid import UUID
 
 import httpx
@@ -40,10 +41,12 @@ import pytest
 import respx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from structlog.testing import capture_logs
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.vault import VaultRoleDeniedError
 from meho_backplane.connectors._shared.system_operator import synthesise_system_operator
+from meho_backplane.connectors.adapters.http import ResponseTooLargeError
 from meho_backplane.connectors.freeipa import (
     FREEIPA_CONNECTOR_ID,
     FREEIPA_IMPL_ID,
@@ -64,7 +67,13 @@ from meho_backplane.connectors.registry import (
 )
 from meho_backplane.connectors.resolver import resolve_connector
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import DispatchTrace, DispatchTraceSpan, EndpointDescriptor, Tenant
+from meho_backplane.db.models import (
+    AuditLog,
+    DispatchTrace,
+    DispatchTraceSpan,
+    EndpointDescriptor,
+    Tenant,
+)
 from meho_backplane.flight_recorder.config import reset_flight_recorder_config_cache_for_testing
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import reset_handler_cache
@@ -91,6 +100,7 @@ from tests._freeipa_fixtures import (
     register,
     run,
 )
+from tests._secret_echo_forms import echo_forms
 
 
 @pytest.fixture(autouse=True)
@@ -167,7 +177,7 @@ async def test_about_logs_in_and_sends_cookie_referer_and_api_version(
     assert login_request.headers["referer"] == f"https://{HOST}/ipa"
     assert login_request.headers["accept"] == "text/plain"
     assert login_request.headers["content-type"] == "application/x-www-form-urlencoded"
-    assert login_request.content.decode() == f"user={USERNAME}&password={PASSWORD}"
+    assert login_request.content.decode() == urlencode({"user": USERNAME, "password": PASSWORD})
 
     assert len(calls) == 1
     assert calls[0]["body"] == {
@@ -461,6 +471,117 @@ async def test_refused_login_names_freeipa_reason(
     assert "401" in rendered
     assert "password-expired" in rendered
     assert PASSWORD not in rendered
+
+
+_PASSWORD_ECHOES = echo_forms(PASSWORD)
+
+
+def _rejected(reason: str) -> list[tuple[bytes, bytes]]:
+    """A rejection header as raw bytes, so a non-ASCII letter can be in it."""
+    return [(b"X-IPA-Rejection-Reason", reason.encode())]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("echo", list(_PASSWORD_ECHOES), ids=list(_PASSWORD_ECHOES))
+async def test_refused_login_drops_a_reason_that_repeats_the_password(
+    _stub_embedding: AsyncMock, session: AsyncSession, echo: str
+) -> None:
+    await register()
+    with capture_logs() as logs:
+        async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+            mock.post(LOGIN).respond(
+                401, headers=_rejected(f"bad password {_PASSWORD_ECHOES[echo]}")
+            )
+            result = await dispatch_op("freeipa.about", {})
+
+    assert result.status == "error"
+    rendered = _rendered(result)
+    assert "401" in rendered
+    audit = json.dumps(
+        [
+            {column.name: getattr(row, column.name) for column in AuditLog.__table__.columns}
+            for row in (await session.execute(select(AuditLog))).scalars()
+        ],
+        default=str,
+    )
+    spans = json.dumps(
+        [
+            {column.name: getattr(row, column.name) for column in table.__table__.columns}
+            for table in (DispatchTrace, DispatchTraceSpan)
+            for row in (await session.execute(select(table))).scalars()
+        ],
+        default=str,
+    )
+    for text in (rendered, audit, spans, json.dumps(logs, default=str)):
+        assert "bad password" not in text
+        assert all(form not in text for form in _PASSWORD_ECHOES.values())
+
+
+@pytest.mark.asyncio
+async def test_refused_login_drops_a_password_cut_at_the_length_limit() -> None:
+    """A password that starts right before the 200-character cut is dropped, not half kept."""
+    connector = FreeipaConnector(credentials_loader=credentials_loader)
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.post(LOGIN).respond(401, headers=_rejected("x" * 190 + PASSWORD))
+        with pytest.raises(RuntimeError) as excinfo:
+            await connector.auth_headers(Target(), make_operator())
+    await connector.aclose()
+    assert "401" in str(excinfo.value)
+    assert "xxxx" not in str(excinfo.value)
+    assert PASSWORD[:10] not in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_login_answer_over_the_byte_cap_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A login answer larger than the response byte cap is not read."""
+    monkeypatch.setattr("meho_backplane.connectors.adapters.http._MAX_RESPONSE_BYTES", 64)
+    connector = FreeipaConnector(credentials_loader=credentials_loader)
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.post(LOGIN).respond(200, text="x" * 500)
+        with pytest.raises(ResponseTooLargeError):
+            await connector.auth_headers(Target(), make_operator())
+    await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_refused_login_cuts_a_long_reason() -> None:
+    connector = FreeipaConnector(credentials_loader=credentials_loader)
+    async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+        mock.post(LOGIN).respond(401, headers={"X-IPA-Rejection-Reason": "x" * 5000})
+        with pytest.raises(RuntimeError) as excinfo:
+            await connector.auth_headers(Target(), make_operator())
+    assert "x" * 200 in str(excinfo.value)
+    assert "x" * 201 not in str(excinfo.value)
+    await connector.aclose()
+
+
+@pytest.mark.asyncio
+async def test_refused_login_checks_the_password_of_each_tenant() -> None:
+    """Two tenants, two passwords: each reason is checked against its own password."""
+    other_tenant = UUID("00000000-0000-0000-0000-0000000000e1")
+    other_password = "made-up-other-tenant-ipa-password"
+
+    async def _per_tenant(target: Any, _operator: Operator) -> dict[str, str]:
+        if target.tenant_id == other_tenant:
+            return {"username": USERNAME, "password": other_password}
+        return {"username": USERNAME, "password": PASSWORD}
+
+    first, second = Target(), Target()
+    second.tenant_id = other_tenant
+    connector = FreeipaConnector(credentials_loader=_per_tenant)
+    messages = []
+    for target, reason in ((first, f"bad {PASSWORD}"), (second, f"bad {other_password}")):
+        async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
+            mock.post(LOGIN).respond(401, headers=_rejected(reason))
+            with pytest.raises(RuntimeError) as excinfo:
+                await connector.auth_headers(target, make_operator())
+        messages.append(str(excinfo.value))
+    await connector.aclose()
+    assert all("401" in message and "bad" not in message for message in messages)
+    assert PASSWORD not in messages[0]
+    assert other_password not in messages[1]
 
 
 @pytest.mark.asyncio
