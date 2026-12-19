@@ -127,7 +127,7 @@ from meho_backplane.mcp.registry import (
     register_mcp_resource,
 )
 from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
-from meho_backplane.untrusted_text import wrap_untrusted_text
+from meho_backplane.untrusted_text import with_data_notice, wrap_untrusted_text
 
 #: Same capability gate as the ``search_docs`` tool — the resource is the
 #: tool's companion and must not be reachable when the tool is hidden.
@@ -207,7 +207,9 @@ async def _docs_chunk_handler(
             # the ``search_docs`` / ``ask_docs`` tool surfaces and with the
             # kb / memory resources.
             payload["content"] = wrap_untrusted_text(payload["content"])
-            return payload
+            if payload["title"] is not None:
+                payload["title"] = wrap_untrusted_text(payload["title"])
+            return with_data_notice(payload)
 
     # Not-found collapse: never distinguish "empty scope" from "no such
     # chunk" so the resource can't be used as a collection-contents oracle.

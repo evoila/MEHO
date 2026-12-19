@@ -161,6 +161,7 @@ def test_on_renders_server_services_and_config() -> None:
     docs = _openbao_docs()
     assert sorted((d["kind"], d["metadata"]["name"]) for d in docs) == [
         ("ConfigMap", "test-vault-config"),
+        ("NetworkPolicy", "test-vault"),
         ("Service", "test-vault"),
         ("Service", "test-vault-internal"),
         ("StatefulSet", "test-vault"),
@@ -270,9 +271,8 @@ def test_config_change_restarts_the_pod() -> None:
     assert _one(_openbao_docs(), "StatefulSet")["spec"]["podManagementPolicy"] == "Parallel"
 
 
-def test_networkpolicy_off_by_default_and_admits_backplane_when_on() -> None:
-    assert not [d for d in _openbao_docs() if d["kind"] == "NetworkPolicy"]
-    policy = _one(_openbao_docs("--set", "coreVault.networkPolicy.enabled=true"), "NetworkPolicy")
+def test_networkpolicy_on_by_default_and_admits_only_the_backplane_and_setup_job() -> None:
+    policy = _one(_openbao_docs(), "NetworkPolicy")
     assert policy["spec"]["podSelector"]["matchLabels"] == {
         "app.kubernetes.io/name": "openbao",
         "app.kubernetes.io/instance": "test",
@@ -285,6 +285,36 @@ def test_networkpolicy_off_by_default_and_admits_backplane_when_on() -> None:
         {"podSelector": {"matchLabels": setup_job}},
     ]
     assert rule["ports"] == [{"port": "http", "protocol": "TCP"}]
+
+
+def test_networkpolicy_off_renders_no_policy() -> None:
+    docs = _openbao_docs("--set", "coreVault.networkPolicy.enabled=false")
+    assert not [d for d in docs if d["kind"] == "NetworkPolicy"]
+
+
+def test_ingress_controller_is_not_let_into_openbao() -> None:
+    # OpenBao has no page for browsers: the ingress controller's namespace
+    # opens Keycloak only.
+    docs = _openbao_docs("--set", "networkPolicy.ingressControllerNamespace=traefik")
+    policy = _one(docs, "NetworkPolicy")
+    assert "namespaceSelector" not in json.dumps(policy)
+
+
+def test_a_second_release_admits_only_its_own_pods() -> None:
+    policy = _one(_openbao_docs(release="other"), "NetworkPolicy")
+    assert policy["metadata"]["name"] == "other-vault"
+    assert policy["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/instance"] == "other"
+    (rule,) = policy["spec"]["ingress"]
+    assert {
+        p["podSelector"]["matchLabels"]["app.kubernetes.io/instance"] for p in rule["from"]
+    } == {"other"}
+
+
+@pytest.mark.parametrize("value", ["yes", "1"])
+def test_networkpolicy_switch_must_be_true_or_false(value: str) -> None:
+    result = _run(*_ON, "--set-string", f"coreVault.networkPolicy.enabled={value}")
+    assert result.returncode != 0
+    assert "networkPolicy" in result.stderr
 
 
 def test_nothing_cluster_wide_by_default() -> None:
@@ -507,6 +537,7 @@ def test_setup_job_is_a_release_object_with_its_own_account() -> None:
     assert job["spec"]["template"]["metadata"]["labels"] == {
         "app.kubernetes.io/instance": "test",
         "app.kubernetes.io/component": "vault-init",
+        "app.kubernetes.io/part-of": "meho",
     }
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert volumes["openbao-token"]["projected"]["sources"] == [

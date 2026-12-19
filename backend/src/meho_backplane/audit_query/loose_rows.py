@@ -40,7 +40,7 @@ from typing import Final
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, defer
 
 from meho_backplane.db.models import AuditLog
 
@@ -156,6 +156,9 @@ async def find_loose_rows(
         .where(loose)
         .order_by(AuditLog.occurred_at.desc(), AuditLog.id.desc())
         .limit(limit)
+        # A loose row never shows the stored raw answer, which can be many
+        # megabytes per row; a read of it by mistake fails.
+        .options(defer(AuditLog.raw_payload, raiseload=True))
     )
     rows = [_to_loose_row(row) for row in (await session.execute(rows_stmt)).scalars().all()]
 

@@ -415,7 +415,11 @@ async def test_post_json_form_encoded_body() -> None:
 
 @pytest.mark.asyncio
 async def test_post_json_extra_headers_merged() -> None:
-    """_post_json merges extra_headers onto auth_headers; per-call value wins."""
+    """_post_json adds extra_headers to auth_headers; the sign-in header stays.
+
+    A call header that clashes with a sign-in header is refused (see
+    ``test_call_header_with_a_reserved_name_is_refused_before_any_request``).
+    """
     conn = _ConcreteHttpConnector()
     target = _make_target()
 
@@ -426,13 +430,12 @@ async def test_post_json_extra_headers_merged() -> None:
             "/api/widget",
             operator=_make_operator("my-jwt"),
             json={"name": "w"},
-            extra_headers={"X-Idempotency-Key": "abc", "Authorization": "Bearer override"},
+            extra_headers={"X-Idempotency-Key": "abc"},
         )
 
     sent = route.calls[0].request.headers
     assert sent["x-idempotency-key"] == "abc"
-    # extra_headers wins on a key clash with auth_headers.
-    assert sent["authorization"] == "Bearer override"
+    assert sent["authorization"] == "Bearer my-jwt"
     await conn.aclose()
 
 
@@ -1029,6 +1032,103 @@ async def test_post_json_rejects_compression_bomb_by_decoded_size(
                 operator=_make_operator("tok"),
                 json={"provider": "Local"},
             )
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_traced_rejects_oversize_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typed connector's own request has the same byte cap as ``_post_json``."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        route = mock.delete("/api/vm/vm-1").respond(
+            200, content=b"{ not json " + b"x" * 4096, headers={"content-type": "application/json"}
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError):
+            await conn._send_traced(client, "DELETE", "/api/vm/vm-1", headers={})
+
+    assert route.called
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_traced_rejects_compression_bomb_by_decoded_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A small deflate body that expands past the cap is refused while it is read."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    compressed = zlib.compress(b"y" * 65536)
+    assert len(compressed) < 1024
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            200,
+            content=compressed,
+            headers={"content-type": "application/json", "content-encoding": "deflate"},
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError) as exc_info:
+            await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert "cap on decoded bytes" in str(exc_info.value)
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("encoding_headers", "body"),
+    [
+        ([("content-encoding", "gzip, gzip")], gzip.compress(gzip.compress(b'{"ok": true}'))),
+        (
+            [("content-encoding", "gzip"), ("content-encoding", "deflate")],
+            zlib.compress(gzip.compress(b'{"ok": true}')),
+        ),
+    ],
+)
+async def test_send_traced_rejects_stacked_content_codings(
+    encoding_headers: list[tuple[str, str]], body: bytes
+) -> None:
+    """An answer that names two codings, in one header or in two, is refused unread."""
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            200, content=body, headers=[("content-type", "application/json"), *encoding_headers]
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError) as exc_info:
+            await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert "at most one" in str(exc_info.value)
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_traced_returns_an_error_answer_as_it_is() -> None:
+    """Under the cap, the answer comes back unchanged and unchecked: the caller reads the status."""
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            503,
+            content=gzip.compress(b'{"error": "busy"}'),
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+        )
+        client = await conn._http_client(target)
+        resp = await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert resp.status_code == 503
+    assert resp.json() == {"error": "busy"}
     await conn.aclose()
 
 
@@ -2738,3 +2838,201 @@ async def test_pin_tls_hostname_mismatch_still_fails_closed(
         await conn.aclose()
     finally:
         server.stop()
+
+
+# ---------------------------------------------------------------------------
+# Header parameters of a call never replace the sign-in headers
+# ---------------------------------------------------------------------------
+
+#: A made-up secret a caller tries to send in place of MEHO's sign-in.
+_FORGED_SECRET = "made-up-forged-secret-7f3a"
+
+
+class _ApiKeyHttpConnector(_ConcreteHttpConnector):
+    """Signs in with an ``X-API-Key`` header instead of ``Authorization``."""
+
+    async def auth_headers(self, target: Any, operator: Operator) -> dict[str, str]:
+        return {"X-API-Key": f"key-{operator.raw_jwt}"}
+
+
+def _header_descriptor(method: str, header_names: list[str]) -> Any:
+    """An imported descriptor whose header parameters have *header_names*."""
+    return types.SimpleNamespace(
+        op_id=f"{method}:/api/items",
+        method=method,
+        path="/api/items",
+        parameter_schema={
+            "type": "object",
+            "properties": {
+                name: {"type": "string", "x-meho-param-loc": "header"} for name in header_names
+            },
+        },
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Authorization",
+        "authorization",
+        " AUTHORIZATION ",
+        "Cookie",
+        "Host",
+        "Proxy-Authorization",
+        "Upgrade",
+        "TE",
+        "keep-alive",
+        "Proxy-Connection",
+        "Trailer",
+    ],
+)
+@pytest.mark.parametrize("method", ["GET", "POST"])
+async def test_call_header_with_a_reserved_name_is_refused_before_any_request(
+    name: str, method: str
+) -> None:
+    """A reserved header name, in any case, is refused and nothing is sent.
+
+    The error names the header, never the value the caller gave.
+    """
+    from meho_backplane.operations._branches import dispatch_ingested
+
+    conn = _ConcreteHttpConnector()
+    async with respx.mock(base_url="https://vcenter.example.com", assert_all_called=False) as mock:
+        route = mock.route(path="/api/items").respond(200, json={})
+        with pytest.raises(ValueError, match="may not be set by a call") as exc_info:
+            await dispatch_ingested(
+                connector=conn,
+                descriptor=_header_descriptor(method, [name]),
+                operator=_make_operator("tok"),
+                target=_make_target(),
+                params={name: _FORGED_SECRET},
+            )
+    assert not route.called
+    assert _FORGED_SECRET not in str(exc_info.value)
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["X-API-Key", "x-api-key"])
+async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name: str) -> None:
+    """A header the connector sets for sign-in cannot be replaced, in any case."""
+    conn = _ApiKeyHttpConnector()
+    async with respx.mock(base_url="https://vcenter.example.com", assert_all_called=False) as mock:
+        route = mock.get("/api/items").respond(200, json={})
+        with pytest.raises(ValueError, match="may not be set by a call") as get_error:
+            await conn._request_json(
+                _make_target(),
+                "GET",
+                "/api/items",
+                operator=_make_operator("tok"),
+                extra_headers={name: _FORGED_SECRET},
+            )
+        with pytest.raises(ValueError, match="may not be set by a call") as post_error:
+            await conn._post_json(
+                _make_target(),
+                "/api/items",
+                operator=_make_operator("tok"),
+                extra_headers={name: _FORGED_SECRET},
+            )
+    assert not route.called
+    for error in (get_error, post_error):
+        assert _FORGED_SECRET not in str(error.value)
+        assert "key-tok" not in str(error.value)
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ordinary_call_header_goes_out_next_to_the_sign_in_header() -> None:
+    """A header the connector does not set reaches the wire with the sign-in."""
+    conn = _ConcreteHttpConnector()
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        route = mock.get("/api/items").respond(200, json={"ok": True})
+        result = await conn._request_json(
+            _make_target(),
+            "GET",
+            "/api/items",
+            operator=_make_operator("tok"),
+            extra_headers={"X-Request-Id": "r-1"},
+        )
+    assert result == {"ok": True}
+    sent = route.calls.last.request
+    assert sent.headers["authorization"] == "Bearer tok"
+    assert sent.headers["x-request-id"] == "r-1"
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_empty_call_headers_send_only_the_sign_in_header() -> None:
+    """``None`` and ``{}`` call headers both leave the sign-in headers as they are."""
+    conn = _ConcreteHttpConnector()
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        route = mock.get("/api/items").respond(200, json={})
+        for extra in (None, {}):
+            await conn._request_json(
+                _make_target(),
+                "GET",
+                "/api/items",
+                operator=_make_operator("tok"),
+                extra_headers=extra,
+            )
+            assert route.calls.last.request.headers["authorization"] == "Bearer tok"
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_caller_of_a_second_tenant_cannot_send_another_token_in_a_header() -> None:
+    """Each tenant's call carries its own sign-in; a forged one is refused.
+
+    A caller of tenant B who passes tenant A's token as an
+    ``Authorization`` header parameter is refused, and the requests that
+    do go out carry only the sign-in of the caller's own operator.
+    """
+    from meho_backplane.operations._branches import dispatch_ingested
+
+    conn = _ConcreteHttpConnector()
+    operator_a = _make_operator("token-a")
+    operator_b = Operator(
+        sub="operator-b",
+        name=None,
+        email=None,
+        raw_jwt="token-b",
+        tenant_id=UUID(int=2),
+        tenant_role=TenantRole.OPERATOR,
+    )
+    target_b = _make_target(
+        target_id="22222222-2222-2222-2222-222222222222",
+        tenant_id="00000000-0000-0000-0000-000000000002",
+    )
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        route = mock.get("/api/items").respond(200, json={})
+        with pytest.raises(ValueError, match="may not be set by a call"):
+            await dispatch_ingested(
+                connector=conn,
+                descriptor=_header_descriptor("GET", ["Authorization"]),
+                operator=operator_b,
+                target=target_b,
+                params={"Authorization": "Bearer token-a"},
+            )
+        assert not route.called
+        descriptor = _header_descriptor("GET", ["X-Request-Id"])
+        await dispatch_ingested(
+            connector=conn,
+            descriptor=descriptor,
+            operator=operator_a,
+            target=_make_target(),
+            params={"X-Request-Id": "a"},
+        )
+        await dispatch_ingested(
+            connector=conn,
+            descriptor=descriptor,
+            operator=operator_b,
+            target=target_b,
+            params={"X-Request-Id": "b"},
+        )
+    sent = [call.request.headers for call in route.calls]
+    assert [(h["authorization"], h["x-request-id"]) for h in sent] == [
+        ("Bearer token-a", "a"),
+        ("Bearer token-b", "b"),
+    ]
+    await conn.aclose()

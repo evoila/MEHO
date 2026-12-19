@@ -84,8 +84,9 @@ def test_values_vks_renders_the_built_in_core_behind_traefik(release: str) -> No
     assert core <= set(docs)
     assert docs[f"Ingress/{release}"]["spec"]["ingressClassName"] == "traefik"
     assert _FROM_TRAEFIK in docs[f"NetworkPolicy/{release}"]["spec"]["ingress"][0]["from"]
-    keycloak_policy = docs[f"NetworkPolicy/{release}-keycloak"]
-    assert _FROM_TRAEFIK in keycloak_policy["spec"]["ingress"][0]["from"]
+    assert f"NetworkPolicy/{release}-keycloak" in docs
+    login_policy = docs[f"NetworkPolicy/{release}-keycloak-ingress"]
+    assert login_policy["spec"]["ingress"][0]["from"] == [_FROM_TRAEFIK]
     vault_policy = docs[f"NetworkPolicy/{release}-vault"]
     assert _FROM_TRAEFIK not in vault_policy["spec"]["ingress"][0]["from"]
     annotations = docs[f"Ingress/{release}"]["metadata"]["annotations"]

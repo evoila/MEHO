@@ -224,7 +224,8 @@ list with its reason. `tests/cross/test_target_lookups_use_the_caller_view.py`
 reads every module of the package and fails on a read on no list. A few
 such reads keep only the rows inside the view themselves
 (`rows_in_view`): the Azure subscription set and the Azure inventory read,
-and the certificate pin of an HTTP probe.
+the certificate pin of an HTTP probe, and the Spaces overview and drift
+report.
 
 In tests, a test file that reads targets with no entrance is on one list,
 `tests/_target_view_test_default.py`, and gets the view of the whole

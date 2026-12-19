@@ -44,7 +44,7 @@ from datetime import datetime
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, defer
 
 from meho_backplane.db.models import AuditLog, Target, Tenant
 
@@ -167,6 +167,10 @@ async def _fetch_session_closure(
         )
         .outerjoin(Tenant, AuditLog.tenant_id == Tenant.id)
         .where(AuditLog.id.in_(closure_ids))
+        # The replay never shows the stored raw answer, and one row can hold
+        # many megabytes of it. ``raiseload`` makes a read of it by mistake
+        # fail, instead of running one more query per row.
+        .options(defer(AuditLog.raw_payload, raiseload=True))
     )
 
     result = await session.execute(stmt)

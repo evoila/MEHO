@@ -37,7 +37,9 @@ Where it is checked (all through :func:`is_principal_blocked`):
 * every tool call and model request of a hosted agent run
   (:class:`~meho_backplane.agent.principal_block_gate.PrincipalBlockGate`).
   A scheduled run acts as the agent's own login, so it is refused only
-  when that login is blocked;
+  when that login is blocked. A run a person started is refused when the
+  person or the agent is blocked, and so are its operation calls and the
+  run of a request it asked for;
 * an approved call, which does not run while the person who asked is
   blocked (:func:`~meho_backplane.operations.approval_queue.refuse_resume_if_asker_blocked`);
 * a call under a run approval, which that run approval does not cover
@@ -82,7 +84,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.principal_block_agents import (
     UnknownLoginError,
-    agent_name_of_token,
+    acting_agent_name,
     is_agent_name,
     raise_if_unknown_agent,
 )
@@ -328,7 +330,7 @@ async def is_principal_blocked(
 ) -> bool:
     """True when *sub*, or the agent name *agent_name*, is blocked everywhere or in *tenant_id*.
 
-    Pass :func:`~meho_backplane.auth.principal_block_agents.agent_name_of_token`
+    Pass :func:`~meho_backplane.auth.principal_block_agents.acting_agent_name`
     as *agent_name*, or use :func:`is_operator_blocked`. An *agent_name*
     that does not start with ``agent:`` is not compared. The list copy may
     be *max_age* seconds old at most (default :data:`BLOCK_CACHE_SECONDS`).
@@ -348,13 +350,15 @@ async def is_operator_blocked(
 
     The login is blocked when its ``sub`` is on the list, or when it is
     not a person, its token's client id starts with ``agent:``, and that
-    exact text is on the list. The token check and the hosted agent run use
-    this one rule.
+    exact text is on the list. On a hosted run a person started, the agent
+    that acts for them counts too
+    (:func:`~meho_backplane.auth.principal_block_agents.acting_agent_name`).
+    The token check and the hosted agent run use this one rule.
 
     Raises :class:`PrincipalBlockUnavailableError` when the list cannot be read.
     """
     return await is_principal_blocked(
-        operator.sub, tenant_id, agent_name=agent_name_of_token(operator), max_age=max_age
+        operator.sub, tenant_id, agent_name=acting_agent_name(operator), max_age=max_age
     )
 
 
@@ -424,7 +428,7 @@ async def refusal_of_step(
     return await _refusal_for_login(
         operator.sub,
         operator.tenant_id,
-        agent_name=agent_name_of_token(operator),
+        agent_name=acting_agent_name(operator),
         only_in_steps=only_in_steps,
     )
 

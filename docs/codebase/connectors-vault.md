@@ -518,10 +518,11 @@ target registration) is documented in
     `provider_config` (which can hold a provider key) are never
     returned, and a field a later Vault adds is dropped until it is
     reviewed and added to that list.
-  - `role.list` turns Vault's `404` into `{"keys": []}`. Vault answers
-    `404` both for a mount with no roles and for a path with no JWT/OIDC
-    method, so the guidance points to `vault.sys.auth.list` when the
-    list is empty. `role.read` and `config.read` let the `404` surface
+  - `role.list` turns Vault's empty-list `404` into `{"keys": []}`.
+    Vault answers `404` both for a mount with no roles and for a path
+    with no JWT/OIDC method; only the first is empty (see "Empty folder"
+    below), the second fails with `InvalidPath`, and the guidance points
+    to `vault.sys.auth.list`. `role.read` and `config.read` let the `404` surface
     as a `connector_error` with `exception_class="InvalidPath"`.
   - The write has a park-time permission preflight (see below) on
     `auth/<mount>/role/<name>`.
@@ -925,13 +926,21 @@ needed its own `vault.kv.delete` call and its own approval.
   `k8s.secret.compare_to_ref` (a Kubernetes Secret key against one Vault
   copy; see `connectors-kubernetes.md`).
 
-**Empty folder (`vault.kv.list`, #5231).** Vault answers a LIST on an
-empty or missing folder with a `404`, which hvac raises as
-`InvalidPath`. Like `vault.identity.list`, `vault.token.list_accessors`
-and `vault.token.role.list`, `vault.kv.list` turns that `404` into
-`{"keys": []}` with `status: ok`, so an agent can tell "the folder is
-empty" from "something broke". A permission denial (`Forbidden`) is
-still an error.
+**Empty folder vs missing mount (every Vault list op).** Vault answers a
+LIST that finds nothing with `404` and the body `{"errors": []}`. A LIST
+on a mount that does not exist is a `404` too, but the body names the
+error (`no handler for route ...`). hvac raises both as `InvalidPath`.
+`list_answer.list_or_empty` returns `[]` only for the empty answer; any
+other `404` (missing mount, wrong path, a body that is no JSON) raises a
+new `InvalidPath` with a fixed text and no part of the body, so a typo in
+the mount is never "0 secrets". A `200` answer without a `data.keys` list
+of names raises `VaultListAnswerError`. `Forbidden`, `5xx` and timeouts
+are raised unchanged. Used by `vault.kv.list` (also `recursive`, and the
+walk of `vault.kv.folder.delete`), `vault.auth.jwt.role.list`,
+`vault.token.role.list`, `vault.token.list_accessors`,
+`vault.identity.list` and `vault.identity.oidc.role.list` / `key.list`.
+`ops_auth._extract_keys` (userpass and approle lists) uses the same strict
+`list_keys`.
 
 **Permanent delete (`vault.kv.metadata.delete`, #3424).** `kv.delete` is a
 soft delete: Vault keeps the data and an undelete brings it back.

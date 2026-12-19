@@ -21,10 +21,10 @@ from meho_backplane.connectors.resolver import AmbiguousConnectorResolution, NoM
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
+from meho_backplane.operations.live_read_gate import LiveReadDeniedError
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.topology.refresh import refresh_target_topology
-from meho_backplane.topology.refresh_read_scope import RefreshReadScopeDeniedError
 
 __all__ = ["_refresh_handler"]
 
@@ -61,7 +61,7 @@ async def _refresh_handler(
 
     try:
         result = await refresh_target_topology(target, operator)
-    except RefreshReadScopeDeniedError as exc:
+    except LiveReadDeniedError as exc:
         raise McpPermissionDeniedError(exc.reason) from exc
     except NoMatchingConnector as exc:
         raise McpInvalidParamsError(

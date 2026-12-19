@@ -40,7 +40,7 @@ from meho_backplane.connectors.vault.tenant_scope import (
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.settings import get_settings
 
-from ._vault_fakes import install_fake_client
+from ._vault_fakes import empty_list_404, install_fake_client, missing_mount_404
 
 # A concrete, non-system tenant so the guard does not short-circuit on the
 # Nil-UUID system-operator exemption.
@@ -456,6 +456,36 @@ async def test_handler_allows_in_namespace_path(
     assert result.status == "ok", result.error
     # The guard did not short-circuit: the handler logged in to Vault.
     assert fake.auth.jwt.login_calls != []
+
+
+async def test_kv_list_missing_mount_fails_for_each_tenant(
+    monkeypatch: pytest.MonkeyPatch, _registered_vault_typed_ops: None
+) -> None:
+    """A missing mount is an error in the caller's own folder, never ``[]``.
+
+    Tenant B's own empty folder is still an empty list, and tenant A asking
+    for tenant B's folder is refused before any LIST reaches Vault.
+    """
+    fake = install_fake_client(monkeypatch, list_exc=missing_mount_404())
+    own = await _dispatch(
+        "vault.kv.list", {"path": f"tenant-{_TENANT_A}/db", "recursive": True}, tenant_id=_TENANT_A
+    )
+    assert own.status == "error"
+    assert own.extras.get("exception_class") == "InvalidPath"
+
+    fake = install_fake_client(monkeypatch, list_exc=empty_list_404())
+    other_own = await _dispatch(
+        "vault.kv.list", {"path": f"tenant-{_TENANT_B}/db"}, tenant_id=_TENANT_B
+    )
+    assert other_own.status == "ok", other_own.error
+    assert other_own.result == {"keys": []}
+
+    fake = install_fake_client(monkeypatch, list_exc=empty_list_404())
+    crossed = await _dispatch(
+        "vault.kv.list", {"path": f"tenant-{_TENANT_B}/db", "recursive": True}, tenant_id=_TENANT_A
+    )
+    assert crossed.extras.get("exception_class") == "VaultTenantScopeError"
+    assert fake.secrets.kv.v2.list_calls == []
 
 
 # ---------------------------------------------------------------------------

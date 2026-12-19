@@ -23,7 +23,7 @@ from typing import Any
 
 import hvac.exceptions
 
-from meho_backplane.auth.send_check import to_thread_checked
+from meho_backplane.connectors.vault.list_answer import list_or_empty
 from meho_backplane.settings import get_settings
 
 __all__ = [
@@ -54,19 +54,11 @@ def folder_max_keys() -> int:
 async def _list_names(client: Any, *, mount: str, path: str) -> list[str]:
     """List the names directly below *path*. A folder with nothing in it gives ``[]``.
 
-    Vault answers a list of an empty or missing folder with 404, which hvac
-    raises as ``InvalidPath``. Any other error (for example ``Forbidden``)
-    is raised unchanged.
+    A missing mount or a broken answer raises (see
+    :func:`~meho_backplane.connectors.vault.list_answer.list_or_empty`).
+    Any other error (for example ``Forbidden``) is raised unchanged.
     """
-    try:
-        payload = await to_thread_checked(
-            client.secrets.kv.v2.list_secrets,
-            path=path,
-            mount_point=mount,
-        )
-    except hvac.exceptions.InvalidPath:
-        return []
-    return [str(name) for name in payload["data"]["keys"]]
+    return await list_or_empty(client.secrets.kv.v2.list_secrets, path=path, mount_point=mount)
 
 
 async def _walk(

@@ -21,6 +21,7 @@ covers only the *login round-trip* this module is responsible for.
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
@@ -47,7 +48,8 @@ from meho_backplane.connectors._shared.vcf_auth import (
     load_credentials_from_vault,
     vcf_session_login,
 )
-from meho_backplane.connectors.adapters.http import HttpConnector
+from meho_backplane.connectors.adapters import http as http_adapter
+from meho_backplane.connectors.adapters.http import HttpConnector, ResponseTooLargeError
 from meho_backplane.connectors.schemas import AuthModel
 
 # ---------------------------------------------------------------------------
@@ -659,6 +661,103 @@ async def test_vcf_session_login_default_omits_sni_extension(
     exts = captured["extensions"]
     assert isinstance(exts, dict)
     assert "sni_hostname" not in exts
+
+
+# ---------------------------------------------------------------------------
+# vcf_session_login — answer size and content codings
+# ---------------------------------------------------------------------------
+
+
+def _header_token(resp: httpx.Response) -> str | None:
+    return resp.headers.get("sessionId")
+
+
+@pytest.mark.asyncio
+async def test_vcf_session_login_rejects_oversize_answer(
+    _client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A login answer over the cap is refused, and no token comes back."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    with respx.mock(base_url="https://vrli-a.test.invalid") as mock:
+        mock.post("/api/v2/sessions").respond(
+            200, content=b"x" * 4096, headers={"sessionId": "tok-made-up"}
+        )
+        with pytest.raises(ResponseTooLargeError):
+            await vcf_session_login(
+                _client,
+                "/api/v2/sessions",
+                username="admin",
+                password="made-up-secret-login",
+                target_name="vrli-a",
+                token_extractor=_header_token,
+            )
+
+
+@pytest.mark.asyncio
+async def test_vcf_session_login_rejects_compression_bomb(
+    _client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A small gzip body that expands past the cap is refused while it is read."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    compressed = gzip.compress(b"x" * 65536)
+    assert len(compressed) < 1024
+    with respx.mock(base_url="https://vrli-a.test.invalid") as mock:
+        mock.post("/api/v2/sessions").respond(
+            200, content=compressed, headers={"content-encoding": "gzip", "sessionId": "tok"}
+        )
+        with pytest.raises(ResponseTooLargeError) as exc_info:
+            await vcf_session_login(
+                _client,
+                "/api/v2/sessions",
+                username="admin",
+                password="made-up-secret-login",
+                target_name="vrli-a",
+                token_extractor=_header_token,
+            )
+    assert "made-up-secret-login" not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_vcf_session_login_rejects_stacked_content_codings(
+    _client: httpx.AsyncClient,
+) -> None:
+    """A login answer that names two codings is refused before its body is read."""
+    body = gzip.compress(gzip.compress(b"{}"))
+    with respx.mock(base_url="https://vrli-a.test.invalid") as mock:
+        mock.post("/api/v2/sessions").respond(
+            200, content=body, headers={"content-encoding": "gzip, gzip", "sessionId": "tok"}
+        )
+        with pytest.raises(ResponseTooLargeError) as exc_info:
+            await vcf_session_login(
+                _client,
+                "/api/v2/sessions",
+                username="admin",
+                password="made-up-secret-login",
+                target_name="vrli-a",
+                token_extractor=_header_token,
+            )
+    assert "at most one" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_vcf_session_login_reads_a_gzip_token_body(_client: httpx.AsyncClient) -> None:
+    """One coding under the cap is fine: the token comes out of the decoded body."""
+    body = gzip.compress(json.dumps({"sessionId": "tok-from-gzip"}).encode())
+    with respx.mock(base_url="https://vrli-a.test.invalid") as mock:
+        mock.post("/api/v2/sessions").respond(
+            200,
+            content=body,
+            headers={"content-encoding": "gzip", "content-type": "application/json"},
+        )
+        token = await vcf_session_login(
+            _client,
+            "/api/v2/sessions",
+            username="admin",
+            password="made-up-secret-login",
+            target_name="vrli-a",
+            token_extractor=lambda r: r.json().get("sessionId"),
+        )
+    assert token == "tok-from-gzip"
 
 
 # ---------------------------------------------------------------------------

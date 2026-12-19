@@ -40,6 +40,55 @@ spec:
         - port: 6379
           protocol: TCP
 ---
+# Source: meho-chart/charts/coreKeycloak/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: golden-keycloak
+  labels:
+    helm.sh/chart: keycloak-0.1.0
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/instance: golden
+    app.kubernetes.io/version: "26.8.1"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: login
+spec:
+  # Selects the Keycloak pod and admits the Keycloak port only from the
+  # backplane pods of this release, the release's core hook Jobs (the
+  # bootstrap Job finishes the realm through this port), the built-in
+  # OpenBao and its `vault-init` Job, and the peers in `extraFrom`. Egress
+  # is not limited here.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+      app.kubernetes.io/instance: golden
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: meho
+              app.kubernetes.io/instance: golden
+        # The release's core hook Jobs (the bootstrap Job finishes the realm).
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: golden
+              app.kubernetes.io/component: core-bootstrap
+        # The built-in OpenBao fetches the realm's keys to check logins; its
+        # setup Job waits for the realm.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: golden
+              app.kubernetes.io/name: openbao
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: golden
+              app.kubernetes.io/component: vault-init
+      ports:
+        - port: http
+          protocol: TCP
+---
 # Source: meho-chart/charts/corePostgres/templates/networkpolicy.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -76,6 +125,70 @@ spec:
               app.kubernetes.io/instance: golden
       ports:
         - port: 5432
+          protocol: TCP
+---
+# Source: meho-chart/charts/coreVault/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: golden-vault
+  labels:
+    helm.sh/chart: openbao-0.1.0
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/instance: golden
+    app.kubernetes.io/version: "2.7.1"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: secrets
+spec:
+  # Selects the OpenBao pod and admits port 8200 only from the backplane
+  # pods of this release, the release's `vault-init` Job (it sets OpenBao
+  # up) and the peers in `extraFrom`. Egress is not limited here.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+      app.kubernetes.io/instance: golden
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: meho
+              app.kubernetes.io/instance: golden
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: golden
+              app.kubernetes.io/component: vault-init
+      ports:
+        - port: http
+          protocol: TCP
+---
+# Source: meho-chart/templates/core-keycloak-networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: golden-keycloak-ingress
+  # Keycloak's own labels, so nothing takes it for the backplane's policy.
+  labels:
+    helm.sh/chart: meho-chart-0.2.0
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/instance: golden
+    app.kubernetes.io/component: login-ingress
+    app.kubernetes.io/managed-by: Helm
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+      app.kubernetes.io/instance: golden
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: http
           protocol: TCP
 ---
 # Source: meho-chart/templates/networkpolicy.yaml
@@ -2629,6 +2742,7 @@ spec:
       labels:
         app.kubernetes.io/name: meho
         app.kubernetes.io/instance: golden
+        app.kubernetes.io/part-of: meho
     spec:
       serviceAccountName: golden-meho
       # The pre-stop wait, the drain and 30 seconds for the rest of the
@@ -3530,7 +3644,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: golden-vault-init-5875ea0f
+  name: golden-vault-init-60239d3d
   labels:
     helm.sh/chart: meho-chart-0.2.0
     app.kubernetes.io/name: meho
@@ -3550,6 +3664,7 @@ spec:
         # Keycloak NetworkPolicies admit this component.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: vault-init
+        app.kubernetes.io/part-of: meho
     spec:
       # `Never`: a failed pod keeps its log, which says what to fix.
       restartPolicy: Never
@@ -4179,6 +4294,7 @@ spec:
         # egress to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: core-bootstrap
+        app.kubernetes.io/part-of: meho
     spec:
       # `Never`: a failed pod keeps its log, which says what to fix.
       restartPolicy: Never
@@ -4300,6 +4416,7 @@ spec:
         # to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: core-ca-publish
+        app.kubernetes.io/part-of: meho
     spec:
       # Same as the `secrets` Job; the Job itself exits 0 on every reason.
       restartPolicy: Never
@@ -4395,6 +4512,7 @@ spec:
         # admits them. Not `meho.selectorLabels`.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: core-bootstrap
+        app.kubernetes.io/part-of: meho
     spec:
       restartPolicy: Never
       serviceAccountName: golden-core-bootstrap
@@ -4475,6 +4593,7 @@ spec:
         # to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: golden
         app.kubernetes.io/component: core-secrets
+        app.kubernetes.io/part-of: meho
     spec:
       # `Never`, not the migration Job's `OnFailure`: with `OnFailure`
       # Kubernetes removes the pod once `backoffLimit` is reached, and its
