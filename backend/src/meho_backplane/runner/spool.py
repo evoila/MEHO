@@ -46,8 +46,14 @@ from pathlib import Path
 from typing import cast
 
 import structlog
+from pydantic import TypeAdapter
 
-from meho_backplane.runner.wire import RunnerResult, RunnerResultBatch, SetAsideNotice
+from meho_backplane.runner.wire import (
+    RESULTS_PER_BATCH_MAX,
+    RunnerResult,
+    RunnerResultBatch,
+    SetAsideNotice,
+)
 
 __all__ = ["ExecutedCommandStore", "ResultSpool"]
 
@@ -67,6 +73,9 @@ _SET_ASIDE_DIR = "set-aside"
 #: The mark in a set-aside file: true once MEHO saved its notice, or once the
 #: runner dropped it.
 _NOTICE_DONE = "notice_done"
+#: Reads the results of a set-aside batch with no length limit: a runner older
+#: than the limit could set aside a batch with more results.
+_RESULTS_ADAPTER = TypeAdapter(list[RunnerResult])
 
 
 def _batch_files(folder: Path) -> list[Path]:
@@ -106,16 +115,59 @@ class ResultSpool:
         Unreadable / corrupt files are logged and skipped rather than
         stalling the drain — a truncated file from a crashed write should
         not wedge the spool forever.
+
+        The log line names only the error class: the message of a check
+        error can quote the file, and the file can hold a secret value that
+        a runner older than the cleanup wrote.
+
+        A file with more than :data:`RESULTS_PER_BATCH_MAX` results (written
+        by a runner older than that limit) is first split into files of at
+        most that many results, in the same place in the order.
         """
+        self._split_long_batches()
         out: list[tuple[Path, RunnerResultBatch]] = []
         for path in self._list_files():
             try:
                 batch = RunnerResultBatch.model_validate_json(path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
-                _log().warning("runner_spool_unreadable", path=str(path), error=str(exc))
+                _log().warning("runner_spool_unreadable", path=str(path), error=type(exc).__name__)
                 continue
             out.append((path, batch))
         return out
+
+    def _split_long_batches(self) -> None:
+        """Split each spool file with too many results into files MEHO takes.
+
+        The parts are named ``<old name>-<part>.json``, so they sort where the
+        old file was and in their own order. The old file is removed after
+        all parts are in place. A crash in between sends some results twice;
+        MEHO saves a result once (by ``result_uid``).
+        """
+        for path in self._list_files():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                results = data["results"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # load_oldest_first logs it
+            if not isinstance(results, list) or len(results) <= RESULTS_PER_BATCH_MAX:
+                continue
+            try:
+                for part, start in enumerate(range(0, len(results), RESULTS_PER_BATCH_MAX)):
+                    # Only the first part keeps the other fields of the batch.
+                    head = data if part == 0 else {"runner_id": data.get("runner_id")}
+                    chunk = {**head, "results": results[start : start + RESULTS_PER_BATCH_MAX]}
+                    final = path.with_name(f"{path.stem}-{part:04d}.json")
+                    tmp = final.with_name(final.name + _TMP_SUFFIX)
+                    tmp.write_text(json.dumps(chunk), encoding="utf-8")
+                    os.replace(tmp, final)
+            except OSError as exc:
+                # A full disk: keep the old file and try again on the next tick.
+                _log().warning(
+                    "runner_spool_split_failed", path=str(path), error=type(exc).__name__
+                )
+                continue
+            self.remove(path)
+            _log().info("runner_spool_split", path=str(path), results=len(results))
 
     def remove(self, path: Path) -> None:
         """Delete a spooled file after it has been re-posted."""
@@ -158,6 +210,13 @@ class ResultSpool:
         batch: RunnerResultBatch, *, status: int, code: str | None
     ) -> list[SetAsideNotice]:
         """The notices for the results of a set-aside *batch*."""
+        return ResultSpool._notices_of_results(batch.results, status=status, code=code)
+
+    @staticmethod
+    def _notices_of_results(
+        results: list[RunnerResult], *, status: int, code: str | None
+    ) -> list[SetAsideNotice]:
+        """The notices for *results* of a set-aside batch."""
         return [
             SetAsideNotice(
                 check_ref=result.check_ref,
@@ -166,7 +225,7 @@ class ResultSpool:
                 code=code,
                 produced_at=result.produced_at,
             )
-            for result in batch.results
+            for result in results
         ]
 
     def waiting_notices(self) -> list[tuple[str, list[SetAsideNotice]]]:
@@ -183,8 +242,10 @@ class ResultSpool:
                 record = json.loads(path.read_text(encoding="utf-8"))
                 if record.get(_NOTICE_DONE) is True:
                     continue
-                batch = RunnerResultBatch.model_validate(record["batch"])
-                notices = self.notices_of(batch, status=record["status"], code=record.get("code"))
+                results = _RESULTS_ADAPTER.validate_python(record["batch"]["results"])
+                notices = self._notices_of_results(
+                    results, status=record["status"], code=record.get("code")
+                )
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
             out.append((path.name, notices))
@@ -340,5 +401,7 @@ class ExecutedCommandStore:
         try:
             return RunnerResult.model_validate_json(raw)
         except ValueError as exc:
-            _log().warning("runner_executed_store_unreadable", path=str(path), error=str(exc))
+            _log().warning(
+                "runner_executed_store_unreadable", path=str(path), error=type(exc).__name__
+            )
             return None

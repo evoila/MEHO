@@ -95,7 +95,12 @@ client polls are `GET /api/v1/checks/assignment` and
   `ASSIGNMENT_UNCHANGED` sentinel.
 - **`ResultSpool`** (`runner.spool`) — a directory of un-posted result
   batches, one atomic JSON file per batch, drained oldest-first, bounded
-  by `spool_max_files`.
+  by `spool_max_files`. A file with more than 1,000 results, written by an
+  older runner, is split into files of at most 1,000 results in the same
+  place in the order before the drain. A file that does not read as a batch
+  is skipped, and its log line names only the error class, never the file
+  content. The set-aside folder still gives the notices of every result of
+  such an older file.
 - **`execute_work_item`** (`runner.executor`) — resolves and invokes one
   work item's handler locally.
 
