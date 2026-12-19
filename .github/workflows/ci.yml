@@ -869,7 +869,7 @@ jobs:
         # The Python version comes from backend/.python-version (3.14, the
         # same as the image's python:3.14-slim). uv reads that file for every
         # uv command in CI: they all run in backend/ or pass --project backend.
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.0"
           enable-cache: true
@@ -1246,7 +1246,7 @@ jobs:
         # same lockfile are near-instant, so the six shards share one
         # warm uv cache. `version` pins uv; see the python-lint job for
         # why, and for where the Python version comes from.
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.0"
           enable-cache: true
@@ -1358,7 +1358,7 @@ jobs:
         # node. MEHO_REQUIRE_NODE=1 in the pytest step makes them FAIL, not
         # skip, when node is missing. Same pinned action and node version as
         # plugin-test.yml. No package cache: the repo root has no package.json.
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '22'
           package-manager-cache: false
@@ -2072,7 +2072,7 @@ jobs:
       - &site2-uv
         name: Install uv
         # The same as in python-unit-shard, but it never saves the uv cache.
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.0"
           enable-cache: true
@@ -2367,7 +2367,7 @@ jobs:
 
       - name: Install uv
         # Same pinned uv as the other Python jobs (see python-lint).
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.0"
           enable-cache: true
@@ -2406,7 +2406,7 @@ jobs:
         # tests/test_ci_repo_secrets.py runs a script in node. Same pin as
         # the unit shards; MEHO_REQUIRE_NODE=1 below makes those tests fail,
         # not skip, when node is missing.
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '22'
           package-manager-cache: false
@@ -2490,7 +2490,7 @@ jobs:
 
       - name: Install uv
         # Same pinned uv as the other Python jobs (see python-lint).
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.0"
           enable-cache: true
@@ -2511,7 +2511,7 @@ jobs:
         # tests/test_ci_repo_secrets.py runs a script in node. Same pin as
         # the unit shards; MEHO_REQUIRE_NODE=1 below makes those tests fail,
         # not skip, when node is missing.
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '22'
           package-manager-cache: false
@@ -2672,7 +2672,7 @@ jobs:
 
       - name: Install uv
         # Same pinned uv as the other Python jobs (see python-lint).
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.0"
           enable-cache: true
@@ -2885,7 +2885,7 @@ jobs:
 
       - name: Install uv
         # Same pinned uv as the other Python jobs (see python-lint).
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.0"
           enable-cache: true
@@ -3509,7 +3509,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           # Pinned uv; see the python-lint job for why.
           version: "0.13.0"
@@ -3836,7 +3836,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           # Pinned uv; see the python-lint job for why.
           version: "0.13.0"
@@ -4288,7 +4288,7 @@ jobs:
 
       - &integration-install-uv
         name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           # Pinned uv; see the python-lint job for why.
           version: "0.13.0"
@@ -4579,7 +4579,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           # Pinned uv; see the python-lint job for why.
           version: "0.13.0"
@@ -4758,7 +4758,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           # Pinned uv; see the python-lint job for why.
           version: "0.13.0"
@@ -5088,7 +5088,7 @@ jobs:
         # `uv run` (cli/api/snapshot-openapi.py imports meho_backplane.main
         # and calls app.openapi()), so the backend env must resolve. Same
         # action + cache shape as the Python lanes.
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           # Pinned uv; see the python-lint job for why.
           version: "0.13.0"
