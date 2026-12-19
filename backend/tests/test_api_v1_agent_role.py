@@ -57,12 +57,16 @@ _CONVENTION: dict[str, Any] = {
 
 #: One or more tenant-admin write routes per route family:
 #: (case id, method, path, JSON body or None).
-#: Sensor, dashboard, check assignment and runbook writes check for a person
-#: before the role, so an agent login gets ``human_principal_required`` there.
+#: Sensor, dashboard, check assignment, runbook, convention, event-source and
+#: broadcast-override writes check for a person before the role, so an agent
+#: login gets ``human_principal_required`` there.
 _PERSON_FIRST_PREFIXES: tuple[str, ...] = (
     "/api/v1/sensors",
     "/api/v1/checks/",
     "/api/v1/runbooks/",
+    "/api/v1/conventions",
+    "/api/v1/event-sources",
+    "/api/v1/broadcast/overrides",
 )
 
 _ADMIN_WRITES: list[tuple[str, str, str, dict[str, Any] | None]] = [

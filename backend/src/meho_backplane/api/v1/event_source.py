@@ -5,8 +5,9 @@
 
 Tenant-scoped CRUD over ``/api/v1/event-sources`` -- the human/agent
 front the CLI (``meho event-source ...``) and the UI both dispatch
-through. Reads require ``operator``; writes require ``tenant_admin``
-(mirrors :mod:`meho_backplane.api.v1.targets`). ``tenant_id`` is always
+through. Reads require ``operator``; writes require ``tenant_admin`` and a
+person, since a write stores the webhook secret (mirrors
+:mod:`meho_backplane.api.v1.targets`). ``tenant_id`` is always
 taken from the JWT; the body can never set it, and a source is addressed
 by its URL-safe ``slug`` (tenant-scoped -- a cross-tenant slug returns the
 same uniform 404 as a missing one, so the surface leaks no existence
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Final
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -34,7 +36,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import ensure_human_principal, require_role
 from meho_backplane.db.engine import get_session
 from meho_backplane.db.models import EventSource as EventSourceORM
 from meho_backplane.event_source.resolver import resolve_event_source
@@ -51,6 +53,7 @@ from meho_backplane.event_source.secrets import (
     store_event_source_secret,
 )
 from meho_backplane.events.ingest.secret_cache import bump_secret_version
+from meho_backplane.middleware import verify_jwt_and_bind
 
 __all__ = ["router"]
 
@@ -61,7 +64,33 @@ router = APIRouter(prefix="/api/v1/event-sources", tags=["event-sources"])
 #: Module-level Depends closures -- required to satisfy ruff B008 (mutable
 #: calls in default argument positions). Mirrors :mod:`meho_backplane.api.v1.targets`.
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
-_require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+_require_jwt = Depends(verify_jwt_and_bind)
+_check_tenant_admin = require_role(TenantRole.TENANT_ADMIN)
+
+#: The 403 text a machine login gets on an event-source write.
+MACHINE_EVENT_SOURCE_WRITE_REMEDIATION: Final[str] = (
+    "event-source writes are for people, since they set the webhook secret. "
+    "A machine login (agent, service or runner) can list and describe event "
+    "sources but cannot add, update or delete them. A person changes an "
+    "event source in the operator console or with the meho CLI (`meho "
+    "event-source add`, `update` or `delete`)."
+)
+
+
+def _require_admin_person(operator: Operator = _require_jwt) -> Operator:
+    """The gate of ``POST``, ``PATCH`` and ``DELETE``: a person, then ``tenant_admin``.
+
+    The person check runs first, so every machine login (agent, service or
+    runner) gets 403 ``human_principal_required``, also an agent, whose
+    role MEHO caps below ``tenant_admin``. A person with a lower role then
+    gets ``insufficient_role``.
+    Both checks run before any lookup, body check or Vault write.
+    """
+    ensure_human_principal(operator, remediation=MACHINE_EVENT_SOURCE_WRITE_REMEDIATION)
+    return _check_tenant_admin(operator)
+
+
+_require_admin_person_dep = Depends(_require_admin_person)
 
 #: List page bounds (mirrors the targets list contract).
 _DEFAULT_LIMIT = 100
@@ -183,7 +212,7 @@ async def describe_event_source(
 @router.post("", response_model=EventSource, status_code=201)
 async def create_event_source(
     body: EventSourceCreate,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person_dep,
     session: AsyncSession = Depends(get_session),
 ) -> EventSource:
     """Register a new event source in the requesting tenant.
@@ -241,7 +270,7 @@ async def create_event_source(
 async def update_event_source(
     slug: str,
     body: EventSourceUpdate,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person_dep,
     session: AsyncSession = Depends(get_session),
 ) -> EventSource:
     """Partially update an event source.
@@ -281,7 +310,7 @@ async def update_event_source(
 @router.delete("/{slug}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
 async def delete_event_source(
     slug: str,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person_dep,
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Soft-delete an event source by slug.

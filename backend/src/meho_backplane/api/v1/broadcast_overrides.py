@@ -28,6 +28,8 @@ Every route is gated by ``Depends(require_role(TenantRole.TENANT_ADMIN))``
 hit 403 ``insufficient_role`` from
 :func:`~meho_backplane.auth.rbac.require_role` before the handler
 runs. Mirrors the same dependency surface every chassis route uses.
+``POST`` and ``DELETE`` also need a person: a machine login (agent,
+service or runner) gets 403 ``human_principal_required``.
 
 Tenant-scoping invariant
 ========================
@@ -90,12 +92,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import ensure_human_principal, require_role
 from meho_backplane.broadcast.overrides import invalidate_tenant_cache
 from meho_backplane.db.after_commit import clear_now_and_after_commit
 from meho_backplane.db.engine import get_session
 from meho_backplane.db.models import BroadcastOverride
 from meho_backplane.input_refusal import FixedMessageError
+from meho_backplane.middleware import verify_jwt_and_bind
 
 __all__ = ["router"]
 
@@ -126,6 +129,32 @@ _REGEX_LIKE_CHARS: Final[frozenset[str]] = frozenset("[](){}\\+?|^$")
 #: :mod:`~meho_backplane.api.v1.audit` and
 #: :mod:`~meho_backplane.api.v1.retrieve_usage`.
 _require_tenant_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+_require_jwt = Depends(verify_jwt_and_bind)
+_check_tenant_admin = require_role(TenantRole.TENANT_ADMIN)
+
+#: The 403 text a machine login gets on a broadcast-override write. Also the
+#: text of the MCP ``set`` and ``remove`` tools.
+MACHINE_OVERRIDE_WRITE_REMEDIATION: Final[str] = (
+    "broadcast-override writes are for people. A machine login (agent, "
+    "service or runner) can list override rules but cannot set or remove "
+    "them. A person changes a rule in the operator console or with the meho "
+    "CLI (`meho broadcast overrides set` or `remove`)."
+)
+
+
+def _require_admin_person(operator: Operator = _require_jwt) -> Operator:
+    """The gate of ``POST`` and ``DELETE``: a person, then ``tenant_admin``.
+
+    The person check runs first, so every machine login (agent, service or
+    runner) gets 403 ``human_principal_required``, also an agent, whose
+    role MEHO caps below ``tenant_admin``. A person with a lower role then
+    gets ``insufficient_role``.
+    """
+    ensure_human_principal(operator, remediation=MACHINE_OVERRIDE_WRITE_REMEDIATION)
+    return _check_tenant_admin(operator)
+
+
+_require_admin_person_dep = Depends(_require_admin_person)
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +471,7 @@ async def list_overrides(
 )
 async def create_override(
     payload: BroadcastOverrideCreate,
-    operator: Annotated[Operator, _require_tenant_admin],
+    operator: Annotated[Operator, _require_admin_person_dep],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> BroadcastOverride:
     """Create an override rule; broadcasts as ``op_class=write``."""
@@ -456,7 +485,7 @@ async def create_override(
 @router.delete("/{override_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_override(
     override_id: uuid.UUID,
-    operator: Annotated[Operator, _require_tenant_admin],
+    operator: Annotated[Operator, _require_admin_person_dep],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> None:
     """Delete an override rule owned by the operator's tenant."""

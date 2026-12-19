@@ -62,7 +62,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_role
+from meho_backplane.auth.rbac import ensure_human_principal, require_role
 from meho_backplane.conventions.schemas import (
     Convention,
     ConventionCreate,
@@ -79,6 +79,7 @@ from meho_backplane.conventions.service import (
 )
 from meho_backplane.db.engine import get_session
 from meho_backplane.mcp.server import RESOURCES_SUBSCRIBE_ENABLED
+from meho_backplane.middleware import verify_jwt_and_bind
 
 __all__ = ["router"]
 
@@ -91,7 +92,31 @@ router = APIRouter(prefix="/api/v1/conventions", tags=["conventions"])
 #: :mod:`~meho_backplane.api.v1.memory` and
 #: :mod:`~meho_backplane.api.v1.broadcast_overrides`.
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
-_require_tenant_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+_require_jwt = Depends(verify_jwt_and_bind)
+_check_tenant_admin = require_role(TenantRole.TENANT_ADMIN)
+
+#: The 403 text a machine login gets on a convention write.
+MACHINE_CONVENTION_WRITE_REMEDIATION: Final[str] = (
+    "convention writes are for people. A machine login (agent, service or "
+    "runner) can read conventions but cannot create, edit or delete them. A "
+    "person changes a convention in the operator console or with the meho "
+    "CLI (`meho conventions create`, `edit` or `delete`)."
+)
+
+
+def _require_admin_person(operator: Operator = _require_jwt) -> Operator:
+    """The gate of ``POST``, ``PATCH`` and ``DELETE``: a person, then ``tenant_admin``.
+
+    The person check runs first, so every machine login (agent, service or
+    runner) gets 403 ``human_principal_required``, also an agent, whose
+    role MEHO caps below ``tenant_admin``. A person with a lower role then
+    gets ``insufficient_role``.
+    """
+    ensure_human_principal(operator, remediation=MACHINE_CONVENTION_WRITE_REMEDIATION)
+    return _check_tenant_admin(operator)
+
+
+_require_admin_person_dep = Depends(_require_admin_person)
 
 #: Single service instance -- stateless (no held session / connection),
 #: so one module-level object is safe to share across requests.
@@ -303,7 +328,7 @@ async def show_convention(
 )
 async def create_convention(
     body: ConventionCreate,
-    operator: Annotated[Operator, _require_tenant_admin],
+    operator: Annotated[Operator, _require_admin_person_dep],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> Convention:
     """Create one convention; writes one history row in the same transaction.
@@ -346,7 +371,7 @@ async def create_convention(
 @router.patch("/{slug}", response_model=Convention)
 async def update_convention(
     body: ConventionUpdate,
-    operator: Annotated[Operator, _require_tenant_admin],
+    operator: Annotated[Operator, _require_admin_person_dep],
     session: Annotated[AsyncSession, Depends(get_session)],
     slug: Annotated[str, Path(max_length=_SLUG_MAX_LENGTH)],
 ) -> Convention:
@@ -397,7 +422,7 @@ async def update_convention(
     response_class=Response,
 )
 async def delete_convention(
-    operator: Annotated[Operator, _require_tenant_admin],
+    operator: Annotated[Operator, _require_admin_person_dep],
     session: Annotated[AsyncSession, Depends(get_session)],
     slug: Annotated[str, Path(max_length=_SLUG_MAX_LENGTH)],
 ) -> Response:

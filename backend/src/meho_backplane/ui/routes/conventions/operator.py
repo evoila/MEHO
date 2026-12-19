@@ -40,7 +40,7 @@ from fastapi import Depends, Request
 from meho_backplane.auth.operator import Operator
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
 from meho_backplane.ui.routes.connectors.operator import (
-    resolve_operator_or_403,
+    lift_person_admin,
     resolve_role_probe,
 )
 from meho_backplane.ui.routes.operator_read import require_ui_read_operator
@@ -79,9 +79,9 @@ class ConventionsWriteContext:
     ``operator`` is the real JWT-lifted
     :class:`~meho_backplane.auth.operator.Operator` carrying
     ``tenant_role`` -- resolved through
-    :func:`~meho_backplane.ui.routes.connectors.operator.resolve_operator_or_403`,
-    which 403s a non-``TENANT_ADMIN`` caller before the handler runs (the
-    server-side write gate). ``session_id`` lets a re-rendered modal mint
+    :func:`~meho_backplane.ui.routes.connectors.operator.lift_person_admin`,
+    which 403s a machine login or a non-``TENANT_ADMIN`` caller before the
+    handler runs (the server-side write gate). ``session_id`` lets a re-rendered modal mint
     a fresh CSRF token.
     """
 
@@ -112,19 +112,18 @@ async def resolve_read_context(
 
 
 async def resolve_write_context(
-    request: Request,
-    session_ctx: UISessionContext | None = None,
+    session_ctx: UISessionContext = _require_session_dep,
 ) -> ConventionsWriteContext:
-    """FastAPI dependency: lift the full operator + gate to tenant_admin.
+    """FastAPI dependency: lift the full operator + gate to a person with tenant_admin.
 
-    Used by every T2 write route. A non-admin caller raises 403 inside
-    :func:`resolve_operator_or_403` before the handler body runs -- the
-    server-side authority the read context's soft ``is_tenant_admin``
-    hint only optimistically mirrors in the template.
+    Used by every T2 write route. A machine login (agent, service or
+    runner) gets 403 ``human_principal_required`` and a non-admin person
+    gets 403 inside :func:`lift_person_admin`, both before the
+    form is read and before the handler body runs -- the server-side
+    authority the read context's soft ``is_tenant_admin`` hint only
+    optimistically mirrors in the template.
     """
-    if session_ctx is None:
-        session_ctx = await require_ui_session(request)
-    operator = await resolve_operator_or_403(request, session_ctx)
+    operator = await lift_person_admin(session_ctx)
     return ConventionsWriteContext(
         operator=operator,
         session_id=session_ctx.session_id,

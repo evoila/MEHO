@@ -410,7 +410,14 @@ this stage it exposes:
   mapping `IntegrityError` on the composite-unique index → 409;
   DELETE removes a rule and returns 204, returning 404 (NOT 403)
   when the id belongs to another tenant -- existence is not leaked
-  across tenant boundaries. Pydantic `BroadcastOverrideCreate` is
+  across tenant boundaries. POST and DELETE also need a person: a
+  service or agent login gets 403 `human_principal_required` (the
+  person check runs before the role check; a runner is stopped earlier
+  with `runner_scope_violation`). The console Overrides tab's create
+  and delete refuse all three the same way. The MCP `set` / `remove`
+  tools refuse service and runner logins through a `caller_check`
+  (an agent is refused earlier by the role check), and their handlers
+  check again; GET and the MCP `list` tool stay open to machine logins. Pydantic `BroadcastOverrideCreate` is
   `extra="forbid"` and runs two `model_validator(mode="after")`
   steps: the scope-pair invariant (`scope_field` and `scope_value`
   must both be set or both NULL) and the glob-not-regex blacklist
