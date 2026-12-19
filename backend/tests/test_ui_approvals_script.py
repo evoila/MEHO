@@ -178,6 +178,27 @@ def test_modal_without_script_fields_shows_no_script_block() -> None:
     assert 'aria-label="Proposed effect fields"' in body
 
 
+def test_modal_shows_a_file_body_with_its_line_breaks() -> None:
+    body = _render_modal(
+        {
+            "op_id": "linux.file.write",
+            "connector_id": "linux-ssh",
+            "op_class": "credential_write",
+            "preview": {
+                "target": "linux-1",
+                "path": "/etc/app.conf",
+                "content": "port: 5432\n<b>listen</b> 80;\n",
+                "content_bytes": 30,
+            },
+            "preview_populated": True,
+            "safety_level": "dangerous",
+        }
+    )
+    table = body.split('aria-label="Proposed effect fields"')[1].split("</table>")[0]
+    assert '<pre class="whitespace-pre-wrap text-xs">port: 5432\n&lt;b&gt;listen' in table
+    assert "<b>listen</b>" not in table
+
+
 def _text(size: int) -> str:
     line = "echo " + "a" * 58 + "\n"
     whole, rest = divmod(size, len(line))

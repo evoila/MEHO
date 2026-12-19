@@ -701,7 +701,8 @@ def test_bespoke_builders_registered_only_for_credential_class_writes() -> None:
 
 
 @pytest.mark.asyncio
-async def test_file_write_preview_echoes_shape_never_content() -> None:
+@pytest.mark.parametrize("agent_preview", [False, True], ids=["person", "agent"])
+async def test_file_write_preview_shows_the_content_to_a_person_only(agent_preview: bool) -> None:
     ctx = types.SimpleNamespace(
         params={
             "path": "/etc/app/conf.yaml",
@@ -710,20 +711,26 @@ async def test_file_write_preview_echoes_shape_never_content() -> None:
             "backup": True,
         },
         target=types.SimpleNamespace(name="linux-1"),
+        agent_preview=agent_preview,
     )
     preview = await _linux_file_write_preview(ctx)  # type: ignore[arg-type]
-    assert preview == {
+    expected = {
         "target": "linux-1",
         "path": "/etc/app/conf.yaml",
+        "content": _CONTENT_CANARY,
         "content_bytes": len(_CONTENT_CANARY.encode("utf-8")),
+        "content_pages": 1,
+        "content_sha256": hashlib.sha256(_CONTENT_CANARY.encode("utf-8")).hexdigest(),
         "backup_path": "/etc/app/conf.yaml.meho.bak",
         "validate_command": "nginx -t",
     }
-    assert _CONTENT_CANARY not in repr(preview)
+    if agent_preview:
+        del expected["content"]
+    assert preview == expected
 
 
 @pytest.mark.asyncio
-async def test_script_run_preview_shows_script_and_env_values_never_argument_values() -> None:
+async def test_script_run_preview_shows_script_env_values_and_argument_words() -> None:
     ctx = types.SimpleNamespace(
         params={
             "script": _SCRIPT_CANARY,
@@ -747,13 +754,14 @@ async def test_script_run_preview_shows_script_and_env_values_never_argument_val
         "script_sha256": hashlib.sha256(_SCRIPT_CANARY.encode("utf-8")).hexdigest(),
         "use_sudo": True,
         "argument_bytes": len(_ARG_CANARY.encode("utf-8")),
+        "argument_count": 2,
+        "arguments": _ARG_CANARY,
         "env_var_names": ["MEHO_ENV_NAME"],
         "env": {"MEHO_ENV_NAME": _ENV_VALUE_CANARY},
         "env_note": ENV_NOTE,
         "working_directory": "/opt/app",
         "timeout_seconds": 30,
     }
-    assert _ARG_CANARY not in repr(preview)
 
 
 # ---------------------------------------------------------------------------
@@ -858,12 +866,12 @@ async def test_preview_credential_class_writes_show_own_plan_with_switch_on(
     )
     assert envelope["status"] == "ok", envelope
     assert envelope["redacted_body"] is None
-    # No secret rides in the envelope. The script body is the one text that
-    # shows: it is the change the approver decides on, and it is not a secret
-    # value (the builder's own rule).
-    for secret in (_CONTENT_CANARY, _ARG_CANARY):
-        assert secret not in str(envelope)
+    # The file body is for a person only, so the agent's own preview keeps it
+    # out. The script and its argument words are the change the approver
+    # decides on, and they are not secret values (the builder's own rule).
+    assert _CONTENT_CANARY not in str(envelope)
     assert (_SCRIPT_CANARY in str(envelope)) == (op_id == "linux.script.run")
+    assert (_ARG_CANARY in str(envelope)) == (op_id == "linux.script.run")
 
 
 @pytest.mark.asyncio

@@ -257,6 +257,76 @@ async def test_the_write_handler_refuses_an_option_key_before_any_command(
         )
 
 
+#: Keys that ``sysctl`` would turn into a path outside ``/proc/sys``, or
+#: that have an empty part.
+_PATH_KEYS = [
+    "../../etc/shadow",
+    "net/../../../etc/shadow",
+    "net.ipv4/../../../../etc/passwd",
+    "/etc/shadow",
+    "net..ipv4.ip_forward",
+    "..",
+    ".",
+    "/",
+    "net.ipv4.",
+    ".net.ipv4",
+    "net//ipv4",
+    "net/./ipv4",
+]
+
+
+@pytest.mark.parametrize("key", _PATH_KEYS)
+def test_a_key_with_an_empty_part_is_refused(key: str) -> None:
+    with pytest.raises(ValueError, match="empty part"):
+        validate_sysctl_key(key)
+    # The same keys already always wait for a person.
+    assert sysctl_write_can_run_a_program({"key": key, "value": "1"}) is True
+
+
+@pytest.mark.parametrize("key", [None, 5, ["net.ipv4.ip_forward"], "", "net.ipv4.ip_forward;id"])
+def test_a_key_that_is_not_a_key_name_is_refused(key: Any) -> None:
+    with pytest.raises(ValueError, match="not a valid sysctl key"):
+        validate_sysctl_key(key)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "net.ipv4.ip_forward",
+        "net/ipv4/ip_forward",
+        "net/ipv4/conf/eth0.100/forwarding",
+        "vm.swappiness",
+    ],
+)
+def test_a_plain_key_is_still_a_key(key: str) -> None:
+    assert validate_sysctl_key(key) == key
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", _PATH_KEYS)
+async def test_the_read_handler_refuses_a_path_key_before_any_command(key: str) -> None:
+    with pytest.raises(ValueError, match="empty part"):
+        await linux_sysctl_read(_NoCommandConnector(), SimpleNamespace(), {"key": key})  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", _PATH_KEYS)
+async def test_the_write_handler_refuses_a_path_key_before_any_command(
+    key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _no_call(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the handler went past the key check")
+
+    monkeypatch.setattr(ops_write, "_resolve_sudo_password", _no_call)
+    monkeypatch.setattr(ops_write, "run_remote_bash_with_sudo", _no_call)
+    with pytest.raises(ValueError, match="empty part"):
+        await linux_sysctl_write(
+            _NoCommandConnector(),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            {"key": key, "value": "1"},
+        )
+
+
 def test_a_key_with_a_dash_inside_is_still_a_key() -> None:
     assert validate_sysctl_key("net.ipv4.conf.br-lan.forwarding") == (
         "net.ipv4.conf.br-lan.forwarding"

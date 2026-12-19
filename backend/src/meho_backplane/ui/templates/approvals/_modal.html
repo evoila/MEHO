@@ -1067,6 +1067,8 @@
                   <td class="font-mono [overflow-wrap:anywhere]">
                     {% if value is mapping or (value is sequence and value is not string) %}
                       <pre class="whitespace-pre-wrap text-xs">{{ value | tojson(indent=2) }}</pre>
+                    {% elif value is string and "\n" in value %}
+                      <pre class="whitespace-pre-wrap text-xs">{{ value }}</pre>
                     {% else %}
                       {{ value }}
                     {% endif %}
