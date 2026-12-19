@@ -21,7 +21,9 @@ An answer about clusters or repositories can hold a client private key:
 the ``keyData`` of a ``tlsClientConfig`` (``Cluster.config``) and the
 ``tlsClientCertKey`` of a repository. Their names do not look secret to the
 shared filter, and the key is base64 text with no PEM header to find, so
-the mask replaces them by :data:`LEFT_OUT` too, wherever they appear.
+the mask replaces them by :data:`LEFT_OUT` too, wherever they appear. A
+``tlsClientConfig`` that is not an object (a list, or JSON text) cannot be
+checked key by key, so the whole value is left out.
 
 The rule goes by the source block, not by the place of the block, so it
 covers ``spec.source``, ``spec.sources``, the sources in ``status`` and
@@ -146,8 +148,11 @@ def mask_answer(body: Any) -> Any:
         if _REPO_PRIVATE_KEY_FIELD in body:
             body[_REPO_PRIVATE_KEY_FIELD] = LEFT_OUT
         tls = body.get(_TLS_CLIENT_CONFIG_KEY)
-        if isinstance(tls, dict) and _TLS_PRIVATE_KEY_FIELD in tls:
-            tls[_TLS_PRIVATE_KEY_FIELD] = LEFT_OUT
+        if isinstance(tls, dict):
+            if _TLS_PRIVATE_KEY_FIELD in tls:
+                tls[_TLS_PRIVATE_KEY_FIELD] = LEFT_OUT
+        elif tls is not None:
+            body[_TLS_CLIENT_CONFIG_KEY] = LEFT_OUT
         for key, mask in _SOURCE_BLOCKS.items():
             block = body.get(key)
             if isinstance(block, dict):

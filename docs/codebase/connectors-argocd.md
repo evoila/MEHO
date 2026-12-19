@@ -254,6 +254,8 @@ It also masks the client private keys of clusters and repositories:
 `tlsClientCertKey`. The shared filter does not see these names as secret,
 and the key is base64 text with no PEM header to find. `argocd.cluster.list`
 drops `config` from the caller's answer, but the trace sees the raw answer.
+A `tlsClientConfig` that is not an object (a list, or JSON text) cannot be
+checked key by key, so the whole value is left out.
 
 Why a mask and not the `no-trace-body` tag: the hook sees the answer of
 every call through the shared JSON reader, so one rule covers the curated

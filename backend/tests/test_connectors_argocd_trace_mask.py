@@ -369,8 +369,21 @@ def test_the_trace_hook_masks_a_repository_client_key() -> None:
         {},
         {"keyData": None},
         {"keyData": {"nested": _MADE_UP_CLUSTER_KEY}},
+        [{"keyData": _MADE_UP_CLUSTER_KEY}],
+        json.dumps({"keyData": _MADE_UP_CLUSTER_KEY}),
+        0,
     ],
-    ids=["null", "text", "list", "empty", "null-key", "object-key"],
+    ids=[
+        "null",
+        "text",
+        "list",
+        "empty",
+        "null-key",
+        "object-key",
+        "list-with-key",
+        "json-text-with-key",
+        "number",
+    ],
 )
 def test_the_trace_hook_handles_an_odd_tls_client_config(tls_client_config: Any) -> None:
     answer = {"items": [{"name": "prod", "config": {"tlsClientConfig": tls_client_config}}]}
@@ -378,8 +391,27 @@ def test_the_trace_hook_handles_an_odd_tls_client_config(tls_client_config: Any)
     recorded = _hook(answer)
 
     assert _MADE_UP_CLUSTER_KEY not in json.dumps(recorded)
-    if isinstance(tls_client_config, dict) and "keyData" in tls_client_config:
-        assert recorded["items"][0]["config"]["tlsClientConfig"]["keyData"] == LEFT_OUT
+    tls = recorded["items"][0]["config"]["tlsClientConfig"]
+    if isinstance(tls_client_config, dict):
+        if "keyData" in tls_client_config:
+            assert tls["keyData"] == LEFT_OUT
+    elif tls_client_config is not None:
+        assert tls == LEFT_OUT
+
+
+@pytest.mark.parametrize(
+    "tls_client_config",
+    [[{"keyData": _MADE_UP_CLUSTER_KEY}], json.dumps({"keyData": _MADE_UP_CLUSTER_KEY})],
+    ids=["list-with-key", "json-text-with-key"],
+)
+def test_the_filtered_trace_holds_no_key_in_a_tls_client_config_that_is_not_an_object(
+    tls_client_config: Any,
+) -> None:
+    answer = {"items": [{"name": "prod", "config": {"tlsClientConfig": tls_client_config}}]}
+
+    redaction = _filtered(httpx.Response(200, json=answer))
+
+    assert _MADE_UP_CLUSTER_KEY not in json.dumps(redaction.response_body)
 
 
 def test_the_trace_hook_leaves_key_data_outside_a_tls_client_config() -> None:
