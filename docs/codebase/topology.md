@@ -1712,7 +1712,11 @@ row.
 graph-level **net delta** between two timestamps -- the heavy temporal
 query that surfaces what changed between `ts1` (exclusive) and `ts2`
 (inclusive). Each entry folds one resource's in-window history rows
-into one of `created` / `updated` / `removed`:
+into one of `created` / `updated` / `removed`. The fold itself, and the
+one-line timeline summaries, live in `topology/_query_helpers.py`:
+plain functions that read no settings and open no session. `query.py`
+imports every one of them back under the same name.
+
 
 * First in-window row is `created` AND last is not `removed` ->
   `created`.

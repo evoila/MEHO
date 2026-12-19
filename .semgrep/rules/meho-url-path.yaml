@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-url-path-from-params
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options:
+      # A helper call (quote(value, safe=""), quote_segment, path_param,
+      # int, a check that raises) is trusted. Only string building carries a value into the
+      # URL.
+      taint_assume_safe_functions: true
+      taint_assume_safe_indexes: true
+    message: >-
+      A value from the operation's params goes into a URL path without a
+      check. A value like "../../admin" or "a/b?x=1" then calls another
+      endpoint of the system than the one the operation names. Wrap each
+      value in urllib.parse.quote(value, safe=""), or check it with a helper
+      that raises on a bad value (for example path_param or quote_segment).
+    metadata:
+      category: security
+      cwe: "CWE-918: Server-Side Request Forgery (SSRF)"
+    paths:
+      include:
+        - "/backend/src/meho_backplane/connectors/**"
+    pattern-sources:
+      - pattern-either:
+          - pattern: params
+          - pattern: params.get(...)
+          - pattern: params.pop(...)
+          # str() and the string methods keep the value as it is, so they
+          # do not count as a check.
+          - pattern: str(<... params ...>)
+          - patterns:
+              - pattern: <... params ...>.$METHOD(...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: ^(strip|lstrip|rstrip|lower|upper|casefold|removeprefix|removesuffix|replace)$
+          # quote(value) with no safe= keeps "/" (the default is safe="/"),
+          # so "../../admin" stays as it is. Only safe="" is a check.
+          - pattern: urllib.parse.quote(<... params ...>)
+          - patterns:
+              - pattern-inside: |
+                  $VALUE = <... params ...>
+                  ...
+              - pattern: urllib.parse.quote(<... $VALUE ...>)
+    pattern-propagators:
+      # str() and the string methods keep the value as it is.
+      - patterns:
+          - pattern: $TO
+          - pattern: str($FROM)
+        from: $FROM
+        to: $TO
+      - patterns:
+          - pattern: $TO
+          - pattern: $FROM.$METHOD(...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(strip|lstrip|rstrip|lower|upper|casefold|removeprefix|removesuffix|replace)$
+        from: $FROM
+        to: $TO
+      # Only for an assignment: a propagator on the call itself makes
+      # every quote(...) call pass the value on, safe="" too.
+      - pattern: $TO = urllib.parse.quote($FROM)
+        from: $FROM
+        to: $TO
+    pattern-sinks:
+      # The whole f-string (also rf"", fr"" and F""): its text starts with
+      # "/" or "http(s)://" and has no space, so it is a URL and not a
+      # message. Semgrep reads files with
+      # a "type X = ..." line with an older parser that cannot match a
+      # pattern inside an f-string, so the sink is the whole string.
+      - patterns:
+          - pattern: $URL
+          - pattern: f"..."
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?i:f|rf|fr)(["'])(/|https?://)([^\s{}]|\{[^{}]*\})*\1$
+      # The older parser drops the quotes of a plain string, so they are
+      # optional here.
+      - patterns:
+          - pattern-either:
+              - pattern: $URL + $VALUE
+              - pattern: $URL.format(..., $VALUE, ...)
+              - pattern: $URL.format(..., $KEY=$VALUE, ...)
+              - pattern: $URL % $VALUE
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^["']?(/|https?://)[^\s"']*["']?$
+          - focus-metavariable: $VALUE

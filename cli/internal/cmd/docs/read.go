@@ -372,15 +372,15 @@ func detailMessage(body string) string {
 // when there is more to read.
 func printReadResult(w io.Writer, r *api.DocsReadResult) {
 	if r.Title != nil && *r.Title != "" {
-		fmt.Fprintf(w, "title:  %s\n", *r.Title)
+		fmt.Fprintf(w, "title:  %s\n", output.SafeText(*r.Title))
 	}
 	if r.SourceUrl != nil && *r.SourceUrl != "" {
-		fmt.Fprintf(w, "source: %s\n", *r.SourceUrl)
+		fmt.Fprintf(w, "source: %s\n", output.SafeText(*r.SourceUrl))
 	}
 	fmt.Fprintln(w)
 	switch {
 	case r.Text != nil:
-		fmt.Fprintln(w, strings.TrimRight(*r.Text, "\n"))
+		fmt.Fprintln(w, output.SafeLines(strings.TrimRight(*r.Text, "\n")))
 	case r.Disclosure == api.DocsReadResultDisclosureLink:
 		fmt.Fprintln(w, "The owner of this file allows only its link. Open the source to read it.")
 	default:
@@ -392,6 +392,6 @@ func printReadResult(w io.Writer, r *api.DocsReadResult) {
 	}
 	if r.Next != nil && *r.Next != "" {
 		fmt.Fprintln(w)
-		fmt.Fprintf(w, "next: %s\n", *r.Next)
+		fmt.Fprintf(w, "next: %s\n", output.SafeText(*r.Next))
 	}
 }

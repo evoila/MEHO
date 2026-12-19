@@ -96,7 +96,11 @@ from meho_backplane.connectors._shared.secret_readers import SecretReaders
 from meho_backplane.connectors._shared.system_operator import (
     synthesise_system_operator,
 )
-from meho_backplane.connectors.adapters.http import HttpConnector
+from meho_backplane.connectors.adapters.http import (
+    HttpConnector,
+    ResponseTooLargeError,
+    _read_capped_json_response,
+)
 from meho_backplane.connectors.hetzner_robot._topology import discover_robot_topology
 from meho_backplane.connectors.hetzner_robot.session import (
     HetznerRobotCredentialsLoader,
@@ -345,7 +349,7 @@ class HetznerRobotConnector(HttpConnector):
         client = await self._http_client(target)
         eff_operator = operator if operator is not None else synthesise_system_operator()
         headers = await self.auth_headers(target, eff_operator)
-        resp = await client.request("GET", path, headers=headers)
+        resp = await _read_capped_json_response(client, "GET", path, headers=headers)
         if resp.status_code == 401:
             raise RobotLoginRefusedError(
                 f"auth_failed: Hetzner Robot returned 401 for target "
@@ -462,7 +466,7 @@ class HetznerRobotConnector(HttpConnector):
         probed_at = datetime.now(UTC)
         try:
             payload = await self._get_robot_json(target, "/server")
-        except (httpx.HTTPError, OSError, RuntimeError) as exc:
+        except (httpx.HTTPError, OSError, RuntimeError, ResponseTooLargeError) as exc:
             return unreachable_fingerprint(
                 exc,
                 vendor="hetzner",
@@ -513,7 +517,7 @@ class HetznerRobotConnector(HttpConnector):
         probed_at = datetime.now(UTC)
         try:
             await self._get_robot_json(target, "/server")
-        except (httpx.HTTPError, OSError, RuntimeError) as exc:
+        except (httpx.HTTPError, OSError, RuntimeError, ResponseTooLargeError) as exc:
             return ProbeResult(
                 ok=False,
                 reason=f"{type(exc).__name__}: {exc}",

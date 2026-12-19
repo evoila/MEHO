@@ -384,8 +384,12 @@ RUN python -m pip uninstall -y pip
 #                --build-arg BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)`
 # (G2.4-T2 wires the exact invocation). When unset, /version falls back
 # to "unknown" so locally-built images don't crash on startup.
+# MEHO_VERSION is the release this image was built for (`v0.52.0`); CI
+# passes it only on a v* tag build. The UI version badge shows it, so the
+# badge is right also when the chart comes from a git checkout (#8359).
 ARG GIT_SHA=unknown
 ARG BUILD_DATE=unknown
+ARG MEHO_VERSION=unknown
 
 # OCI image annotations — the published image is self-describing and the
 # registry can link back to the source repo, license, and revision without
@@ -403,7 +407,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     GIT_SHA=${GIT_SHA} \
-    BUILD_DATE=${BUILD_DATE}
+    BUILD_DATE=${BUILD_DATE} \
+    MEHO_VERSION=${MEHO_VERSION}
 
 WORKDIR /app
 

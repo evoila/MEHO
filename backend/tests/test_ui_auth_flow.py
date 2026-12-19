@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -86,6 +87,7 @@ from meho_backplane.ui.auth.session_store import (
     load_session,
     reset_fernet_cache_for_testing,
 )
+from meho_backplane.ui.auth.verifier_store import PendingFlow
 from tests.conftest import (
     DEFAULT_AUDIENCE,
     DEFAULT_ISSUER,
@@ -170,6 +172,14 @@ def _bff_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_jwks_cache()
     reset_engine_for_testing()
     reset_read_revalidation_cache_for_testing()
+
+
+def _stored_flow(location: str) -> PendingFlow:
+    """The pending flow the login redirect to *location* stored, left in the store."""
+    state = parse_qs(urlparse(location).query)["state"][0]
+    flow = asyncio.run(get_verifier_store()._read(state))
+    assert flow is not None
+    return flow
 
 
 def _mock_oidc_metadata(
@@ -309,8 +319,11 @@ def test_login_fresh_sign_in_asks_keycloak_for_the_credentials_again() -> None:
         assert "prompt" not in params
         assert "max_age" not in params
     # The flag is kept out of the stored return path.
-    store = get_verifier_store()
-    assert {flow.return_to for flow in store._flows.values()} == {"/ui/approvals", "/ui/"}
+    assert asyncio.run(get_verifier_store().size()) == 3
+    assert [
+        _stored_flow(response.headers["location"]).return_to
+        for response in (fresh, plain, other_value)
+    ] == ["/ui/approvals", "/ui/approvals", "/ui/"]
 
 
 def test_login_persists_verifier_in_server_side_store_not_cookie() -> None:
@@ -327,9 +340,8 @@ def test_login_persists_verifier_in_server_side_store_not_cookie() -> None:
         client = TestClient(_build_app(), follow_redirects=False)
         response = client.get("/ui/auth/login")
     # The store has exactly one pending flow now.
-    store = get_verifier_store()
-    assert store.size() == 1
-    pending = next(iter(store._flows.values()))
+    assert asyncio.run(get_verifier_store().size()) == 1
+    pending = _stored_flow(response.headers["location"])
     # The only cookie the login redirect sets is the login-binding
     # cookie, and it does NOT carry the session cookie or the PKCE
     # verifier -- both stay server-side.
@@ -399,20 +411,16 @@ def test_login_sanitises_return_to_against_open_redirect(
         _mock_oidc_metadata(mock_router)
         client = TestClient(_build_app(), follow_redirects=False)
         if raw:
-            client.get(f"/ui/auth/login?return_to={raw}")
+            response = client.get(f"/ui/auth/login?return_to={raw}")
         else:
-            client.get("/ui/auth/login")
+            response = client.get("/ui/auth/login")
     # Pop the registered flow -- the stored ``return_to`` is what
     # the callback would honour. Inspecting it confirms the sanitiser
     # ran before the value reached storage.
-    store = get_verifier_store()
     # There's exactly one flow; the state value is whatever authlib
-    # generated. Iterate over the flows dict to read it.
-    assert store.size() == 1
-    # Reach into the dict directly -- this is a test-only invariant
-    # check; production code uses :meth:`pop`.
-    flows = store._flows
-    pending = next(iter(flows.values()))
+    # generated, on the redirect to Keycloak.
+    assert asyncio.run(get_verifier_store().size()) == 1
+    pending = _stored_flow(response.headers["location"])
     assert pending.return_to == expected_return_to
 
 
@@ -926,7 +934,7 @@ def test_login_sets_browser_binding_cookie_with_lax_httponly_secure() -> None:
     assert f"max-age={AUTHORIZATION_FLOW_TTL_SECONDS}" in lowered
     # The cookie value is the per-flow secret the store stashed -- not
     # the PKCE verifier, and distinct from the OAuth ``state``.
-    pending = next(iter(get_verifier_store()._flows.values()))
+    pending = _stored_flow(response.headers["location"])
     assert response.cookies[name] == pending.browser_binding
     assert pending.browser_binding != state
 
@@ -1636,7 +1644,7 @@ def test_read_path_within_drift_window_skips_revalidation() -> None:
 
 
 # ---------------------------------------------------------------------------
-# PKCE verifier store -- in-process semantics
+# PKCE verifier store -- one-time take and expiry
 # ---------------------------------------------------------------------------
 
 
@@ -1664,20 +1672,15 @@ def test_pkce_verifier_store_expires_past_ttl(
         store = PKCEVerifierStore()
         # First put -- normal.
         await store.put("state-stale", code_verifier="v1", return_to="/ui/", browser_binding="bs")
-        assert store.size() == 1
-        # Fast-forward monotonic time past the TTL by patching the
-        # store's internal time reference.
-        import meho_backplane.ui.auth.flow as flow_mod
+        assert await store.size() == 1
+        # Move the store's clock past the TTL.
+        import meho_backplane.ui.auth.verifier_store as store_mod
 
-        original = flow_mod.time.monotonic
-        monkeypatch.setattr(
-            flow_mod.time,
-            "monotonic",
-            lambda: original() + AUTHORIZATION_FLOW_TTL_SECONDS + 1,
-        )
+        later = store_mod._now() + timedelta(seconds=AUTHORIZATION_FLOW_TTL_SECONDS + 1)
+        monkeypatch.setattr(store_mod, "_now", lambda: later)
         # A fresh put triggers the reap and drops the stale entry.
         await store.put("state-fresh", code_verifier="v2", return_to="/ui/", browser_binding="bf")
-        assert store.size() == 1
+        assert await store.size() == 1
         assert await store.pop("state-stale") is None
         fresh = await store.pop("state-fresh")
         assert fresh is not None and fresh.code_verifier == "v2"

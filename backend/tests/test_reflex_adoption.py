@@ -403,6 +403,29 @@ async def test_announce_coverage_ignores_claim_created_after_op() -> None:
     assert agent.announce_coverage_pct == 0.0
 
 
+@pytest.mark.asyncio
+async def test_announce_coverage_uses_the_earliest_claim_of_the_session_only() -> None:
+    """Many claims in one session: the earliest counts. A claim with no session or of
+    another tenant covers nothing, even when it is earlier."""
+    await _seed_tenant(_TENANT_A)
+    await _seed_tenant(_TENANT_B)
+    a1, a2 = uuid.uuid4(), uuid.uuid4()
+    await _seed_dispatch(
+        tenant_id=_TENANT_A, op_id=_WRITE_OP, occurred_at=_at(200), agent_session_id=a1
+    )
+    await _seed_dispatch(
+        tenant_id=_TENANT_A, op_id=_WRITE_OP_2, occurred_at=_at(200), agent_session_id=a2
+    )
+    for second in (300, 150, 250):
+        await _seed_announce(tenant_id=_TENANT_A, run_id=a1, created_at=_at(second))
+    await _seed_announce(tenant_id=_TENANT_A, run_id=None, created_at=_at(100))
+    await _seed_announce(tenant_id=_TENANT_B, run_id=a2, created_at=_at(100))
+
+    agent = _surface(await _report(_TENANT_A), "agent")
+    assert agent.announce_coverage_write_ops == 2
+    assert agent.announce_coverage_announced == 1
+
+
 # ---------------------------------------------------------------------------
 # write-back rate
 # ---------------------------------------------------------------------------
@@ -641,6 +664,45 @@ def test_route_malformed_since_returns_400(client: TestClient) -> None:
         )
     assert resp.status_code == 400
     assert "whenever" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("query", "detail"),
+    [
+        ("since=91d", "at most 90 days"),
+        ("since=9999d", "at most 90 days"),
+        ("since=2000-01-01", "at most 90 days"),
+        ("since=100d&until=5d", "at most 90 days"),
+        ("since=1d&until=2d", "later than since"),
+        ("since=1d&until=1d", "later than since"),
+    ],
+    ids=["91-days", "far-back", "old-date", "wide-with-until", "reversed", "empty"],
+)
+def test_route_refuses_a_window_that_is_too_wide_or_empty(
+    client: TestClient, query: str, detail: str
+) -> None:
+    """A window wider than 90 days, reversed or empty → 400; nothing is read."""
+    key = _make_rsa_keypair("kid-A")
+    token = _mint_token(key, sub="op-1", tenant_role=TenantRole.OPERATOR.value)
+    with respx.mock as router:
+        _mock_discovery_and_jwks(router, _public_jwks(key))
+        resp = client.get(
+            f"/api/v1/audit/reflex?{query}", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 400
+    assert detail in resp.json()["detail"]
+
+
+@pytest.mark.parametrize("query", ["since=90d", "since=95d&until=5d"])
+def test_route_accepts_a_window_of_exactly_90_days(client: TestClient, query: str) -> None:
+    key = _make_rsa_keypair("kid-A")
+    token = _mint_token(key, sub="op-1", tenant_role=TenantRole.OPERATOR.value)
+    with respx.mock as router:
+        _mock_discovery_and_jwks(router, _public_jwks(key))
+        resp = client.get(
+            f"/api/v1/audit/reflex?{query}", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 200
 
 
 @pytest.mark.asyncio

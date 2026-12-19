@@ -33,6 +33,7 @@ spec:
         # to the Kubernetes API, which this Job needs.
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: core-ca-publish
+        {{- include "meho.imagePodLabels" . | nindent 8 }}
     spec:
       # Same as the `secrets` Job; the Job itself exits 0 on every reason.
       restartPolicy: Never

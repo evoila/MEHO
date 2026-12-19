@@ -417,8 +417,9 @@ async def test_post_json_form_encoded_body() -> None:
 async def test_post_json_extra_headers_merged() -> None:
     """_post_json adds extra_headers to auth_headers; the sign-in header stays.
 
-    A call header that clashes with a sign-in header is refused (see
-    ``test_call_header_with_a_reserved_name_is_refused_before_any_request``).
+    A caller's header that clashes with a sign-in header is refused (see
+    ``test_call_header_with_a_reserved_name_is_refused_before_any_request``);
+    connector code's own headers may replace one (``test_connectors_call_headers.py``).
     """
     conn = _ConcreteHttpConnector()
     target = _make_target()
@@ -1032,6 +1033,103 @@ async def test_post_json_rejects_compression_bomb_by_decoded_size(
                 operator=_make_operator("tok"),
                 json={"provider": "Local"},
             )
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_traced_rejects_oversize_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typed connector's own request has the same byte cap as ``_post_json``."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        route = mock.delete("/api/vm/vm-1").respond(
+            200, content=b"{ not json " + b"x" * 4096, headers={"content-type": "application/json"}
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError):
+            await conn._send_traced(client, "DELETE", "/api/vm/vm-1", headers={})
+
+    assert route.called
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_traced_rejects_compression_bomb_by_decoded_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A small deflate body that expands past the cap is refused while it is read."""
+    monkeypatch.setattr(http_adapter, "_MAX_RESPONSE_BYTES", 1024)
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    compressed = zlib.compress(b"y" * 65536)
+    assert len(compressed) < 1024
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            200,
+            content=compressed,
+            headers={"content-type": "application/json", "content-encoding": "deflate"},
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError) as exc_info:
+            await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert "cap on decoded bytes" in str(exc_info.value)
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("encoding_headers", "body"),
+    [
+        ([("content-encoding", "gzip, gzip")], gzip.compress(gzip.compress(b'{"ok": true}'))),
+        (
+            [("content-encoding", "gzip"), ("content-encoding", "deflate")],
+            zlib.compress(gzip.compress(b'{"ok": true}')),
+        ),
+    ],
+)
+async def test_send_traced_rejects_stacked_content_codings(
+    encoding_headers: list[tuple[str, str]], body: bytes
+) -> None:
+    """An answer that names two codings, in one header or in two, is refused unread."""
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            200, content=body, headers=[("content-type", "application/json"), *encoding_headers]
+        )
+        client = await conn._http_client(target)
+        with pytest.raises(ResponseTooLargeError) as exc_info:
+            await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert "at most one" in str(exc_info.value)
+    await conn.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_traced_returns_an_error_answer_as_it_is() -> None:
+    """Under the cap, the answer comes back unchanged and unchecked: the caller reads the status."""
+    conn = _ConcreteHttpConnector()
+    target = _make_target()
+
+    async with respx.mock(base_url="https://vcenter.example.com") as mock:
+        mock.post("/api/vm").respond(
+            503,
+            content=gzip.compress(b'{"error": "busy"}'),
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+        )
+        client = await conn._http_client(target)
+        resp = await conn._send_traced(client, "POST", "/api/vm", headers={}, json={"name": "w"})
+
+    assert resp.status_code == 503
+    assert resp.json() == {"error": "busy"}
     await conn.aclose()
 
 
@@ -2819,7 +2917,9 @@ async def test_call_header_with_a_reserved_name_is_refused_before_any_request(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["X-API-Key", "x-api-key"])
 async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name: str) -> None:
-    """A header the connector sets for sign-in cannot be replaced, in any case."""
+    """A caller's header cannot replace one the connector sets for sign-in, in any case."""
+    from meho_backplane.connectors._shared.call_headers import CallHeaders
+
     conn = _ApiKeyHttpConnector()
     async with respx.mock(base_url="https://vcenter.example.com", assert_all_called=False) as mock:
         route = mock.get("/api/items").respond(200, json={})
@@ -2829,14 +2929,14 @@ async def test_call_header_that_names_a_connector_sign_in_header_is_refused(name
                 "GET",
                 "/api/items",
                 operator=_make_operator("tok"),
-                extra_headers={name: _FORGED_SECRET},
+                extra_headers=CallHeaders({name: _FORGED_SECRET}),
             )
         with pytest.raises(ValueError, match="may not be set by a call") as post_error:
             await conn._post_json(
                 _make_target(),
                 "/api/items",
                 operator=_make_operator("tok"),
-                extra_headers={name: _FORGED_SECRET},
+                extra_headers=CallHeaders({name: _FORGED_SECRET}),
             )
     assert not route.called
     for error in (get_error, post_error):

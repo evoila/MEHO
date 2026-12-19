@@ -74,6 +74,15 @@ from meho_backplane.connectors._shared.log_host import (
     host_for_log,
     unreadable_location_error,
 )
+from meho_backplane.connectors.adapters import http as http_adapter
+from meho_backplane.connectors.adapters.http import (
+    ResponseTooLargeError,
+    _body_over_cap_error,
+    _content_codings,
+    _reject_oversize_content_length,
+    _reject_stacked_content_codings,
+    _WireCappedStream,
+)
 from meho_backplane.connectors.net.allowlist import (
     ProbeNotAllowedError,
     assert_probe_allowed,
@@ -188,7 +197,10 @@ _NET_HTTP_PROBE_RESPONSE_SCHEMA: dict[str, Any] = {
             "description": (
                 "Null on a clean terminal response; otherwise a code: "
                 "invalid_url, blocked_redirect, too_many_redirects, "
-                "timeout, dns_failure, refused, tls_error, unreachable. A "
+                "timeout, dns_failure, refused, tls_error, unreachable, "
+                "body_too_large (the body was over the size limit or named "
+                "more than one content coding; body_size and body_sha256 "
+                "are then null). A "
                 "URL host outside MEHO_NETDIAG_PROBE_ALLOWLIST is not "
                 "reported here — it fails the dispatch with "
                 "connector_probe_refused."
@@ -271,8 +283,8 @@ _NET_HTTP_PROBE_RESPONSE_SCHEMA: dict[str, Any] = {
         "error_detail": {
             "type": ["array", "null"],
             "description": (
-                "On a connection-level failure, the actual mapped "
-                "exception chain as innermost-first {type, message} "
+                "On a connection-level failure or a body_too_large "
+                "answer, the actual mapped exception chain as innermost-first {type, message} "
                 "entries (bounded, each message truncated) — the "
                 "evidence behind the 'reason' code. Null on a clean "
                 "response or a pre-dial rejection (invalid_url). Never "
@@ -521,11 +533,25 @@ async def _consume_body_size_and_hash(response: httpx.Response) -> tuple[int, st
     in memory or returned. This is the anti-exfil floor: the caller gets
     size + hash, never content. A HEAD response carries no body, so this
     returns ``(0, <sha256 of empty>)``.
+
+    The read stops under the same response-body cap as every connector
+    call: the bytes on the wire and the decoded bytes each stay under it,
+    and a body that names more than one content coding is refused before
+    it is read. Past the cap it raises :exc:`ResponseTooLargeError`, so no
+    size or hash of a part of the body is ever reported.
     """
+    codings = _content_codings(response)
+    if response.request.method != "HEAD":
+        _reject_oversize_content_length(response)
+        _reject_stacked_content_codings(codings)
+    if isinstance(response.stream, httpx.AsyncByteStream):
+        response.stream = _WireCappedStream(response.stream)
     hasher = hashlib.sha256()
     size = 0
     async for chunk in response.aiter_bytes():
         size += len(chunk)
+        if size > http_adapter._MAX_RESPONSE_BYTES:
+            raise _body_over_cap_error("decoded bytes")
         hasher.update(chunk)
     return size, hasher.hexdigest()
 
@@ -856,7 +882,22 @@ async def _walk_redirects(
             # Terminal (non-redirect) response: capture TLS before the
             # stream is consumed, then measure the body without holding it.
             tls = _tls_summary(response)
-            body_size, body_sha256 = await _consume_body_size_and_hash(response)
+            try:
+                body_size, body_sha256 = await _consume_body_size_and_hash(response)
+            except ResponseTooLargeError as exc:
+                return _result(
+                    url=url,
+                    method=method,
+                    reachable=True,
+                    reason="body_too_large",
+                    status=response.status_code,
+                    headers=_headers_dict(response),
+                    redirect_chain=redirect_chain,
+                    tls=tls,
+                    timing_ms=_elapsed_ms(started),
+                    final_url=_origin(request.url),
+                    error_detail=_error_detail(exc),
+                )
             return _result(
                 url=url,
                 method=method,

@@ -60,6 +60,7 @@ minimalism -- no unreliable heuristic sniffing.
 from __future__ import annotations
 
 import base64
+import json
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -72,6 +73,7 @@ from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.vault import VaultClientError
 from meho_backplane.connectors._shared.execute_shim import dispatch_as_shim
 from meho_backplane.connectors._shared.fingerprint import unreachable_fingerprint
+from meho_backplane.connectors._shared.path_segments import cleaned_path, has_dot_segment
 from meho_backplane.connectors._shared.system_operator import synthesise_system_operator
 from meho_backplane.connectors._shared.vault_creds import (
     CredentialsReadError,
@@ -80,6 +82,7 @@ from meho_backplane.connectors._shared.vault_creds import (
     strip_credential_value,
 )
 from meho_backplane.connectors.adapters.http import HttpConnector
+from meho_backplane.connectors.prometheus.answer import PrometheusAnswerError, success_envelope
 from meho_backplane.connectors.prometheus.ops import PROMETHEUS_OPS
 from meho_backplane.connectors.prometheus.ops_read import PrometheusReadOps
 from meho_backplane.connectors.schemas import (
@@ -90,6 +93,7 @@ from meho_backplane.connectors.schemas import (
 from meho_backplane.connectors.target_form import CredentialField, CredentialWay, TargetField
 
 __all__ = [
+    "PrometheusAnswerError",
     "PrometheusConnector",
     "PrometheusReadOnlyError",
     "PrometheusSecretLoader",
@@ -165,13 +169,19 @@ def _enforce_read_only(method: str, logical_path: str) -> None:
     The gate is deliberately structural: GET-only **and** a
     ``/api/v1/`` path-allowlist. ``logical_path`` is the API-relative
     path (before any per-target prefix is applied), compared against the
-    allowlist minus its query string. A leading traversal segment
-    (``..``) is rejected too, so a crafted ``/api/v1/../-/reload`` cannot
-    escape the prefix check.
+    allowlist minus its query string. A ``.`` or ``..`` segment is
+    rejected too, also percent-encoded (``%2e%2e``), so a crafted
+    ``/api/v1/../-/reload`` cannot escape the prefix check.
     """
     if method.upper() != "GET":
         raise PrometheusReadOnlyError(
             f"prometheus connector is read-only: method {method!r} is not permitted (GET only)"
+        )
+    if "#" in logical_path:
+        # httpx drops a fragment before the request leaves, so
+        # ``/api/v1/..#x`` reaches the server as ``/api/v1/..`` -> ``/api/``.
+        raise PrometheusReadOnlyError(
+            f"prometheus connector rejects a '#' in the request path {logical_path!r}"
         )
     path_only = logical_path.split("?", 1)[0]
     if not path_only.startswith(_ALLOWED_PATH_PREFIX):
@@ -179,14 +189,23 @@ def _enforce_read_only(method: str, logical_path: str) -> None:
             f"prometheus connector is read-only: path {logical_path!r} is outside the "
             f"{_ALLOWED_PATH_PREFIX!r} allowlist"
         )
-    if any(path_only.startswith(blocked) for blocked in _BLOCKED_PATH_PREFIXES):
+    if has_dot_segment(path_only):
+        raise PrometheusReadOnlyError(
+            f"prometheus connector rejects path traversal in {logical_path!r}"
+        )
+    # The server decodes the path and collapses ``//`` before it routes it,
+    # so ``%61dmin``, ``/%2fadmin``, ``%5cadmin`` and ``admin;x`` are all
+    # ``admin`` there. The blocklist checks that cleaned path, and the bare
+    # ``/api/v1/admin`` too. ``has_dot_segment`` above already refused a
+    # path whose decoding never settles, so ``cleaned`` is not ``None``.
+    cleaned = cleaned_path(path_only) or path_only
+    if any(
+        cleaned == blocked.rstrip("/") or cleaned.startswith(blocked)
+        for blocked in _BLOCKED_PATH_PREFIXES
+    ):
         raise PrometheusReadOnlyError(
             f"prometheus connector is read-only: path {logical_path!r} is on the admin "
             f"blocklist (admin / TSDB-delete endpoints are unreachable by construction)"
-        )
-    if ".." in path_only.split("/"):
-        raise PrometheusReadOnlyError(
-            f"prometheus connector rejects path traversal in {logical_path!r}"
         )
 
 
@@ -369,10 +388,20 @@ class PrometheusConnector(PrometheusReadOps, HttpConnector):
         and the per-target prefix is applied only afterwards. Delegates to
         the base :meth:`HttpConnector._request_json` (idempotent-GET retry
         + ``auth_headers``).
+
+        A 200 answer must be a Prometheus success envelope
+        (:func:`success_envelope`); a body that is not JSON, not an object,
+        or not ``"status": "success"`` raises :class:`PrometheusAnswerError`.
         """
         _enforce_read_only("GET", logical_path)
         wire_path = self._wire_path(target, logical_path)
-        return await self._get_json(target, wire_path, operator=operator, params=params)
+        try:
+            payload = await self._get_json(target, wire_path, operator=operator, params=params)
+        except json.JSONDecodeError as exc:
+            raise PrometheusAnswerError(
+                "prometheus answered with a body that is not JSON; the answer is not used"
+            ) from exc
+        return success_envelope(payload)
 
     async def _ready(self, target: Target, operator: Operator) -> bool | None:
         """Best-effort ``GET /-/ready`` -- ``True``/``False`` or ``None`` on error.
@@ -449,6 +478,7 @@ class PrometheusConnector(PrometheusReadOps, HttpConnector):
             VaultClientError,
             CredentialsReadError,
             PrometheusReadOnlyError,
+            PrometheusAnswerError,
         ) as exc:
             result = unreachable_fingerprint(
                 exc,
@@ -529,6 +559,7 @@ class PrometheusConnector(PrometheusReadOps, HttpConnector):
             VaultClientError,
             CredentialsReadError,
             PrometheusReadOnlyError,
+            PrometheusAnswerError,
         ) as exc:
             return ProbeResult(
                 ok=False,

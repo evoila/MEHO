@@ -69,7 +69,12 @@ from meho_backplane.connectors._shared.system_operator import (
     synthesise_system_operator,
 )
 from meho_backplane.connectors._shared.vault_creds import CredentialsReadError
-from meho_backplane.connectors.adapters.http import HttpConnector, follow_no_redirect
+from meho_backplane.connectors.adapters.http import (
+    HttpConnector,
+    ResponseTooLargeError,
+    _read_capped_json_response,
+    follow_no_redirect,
+)
 from meho_backplane.connectors.proxmox.ops import (
     PROXMOX_READ_OPS,
     READ_METHODS,
@@ -137,6 +142,7 @@ _IDENTITY_ERRORS: tuple[type[BaseException], ...] = (
     OSError,
     VaultClientError,
     CredentialsReadError,
+    ResponseTooLargeError,
 )
 
 
@@ -294,7 +300,9 @@ class ProxmoxConnector(HttpConnector):
                 return cached
             client = await self._http_client(target)
             with login_request():
-                resp = await client.post(
+                resp = await _read_capped_json_response(
+                    client,
+                    "POST",
                     _TICKET_PATH,
                     data={"username": creds.username, "password": creds.password},
                     extensions=self._request_extensions(target),

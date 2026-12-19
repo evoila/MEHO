@@ -13,7 +13,7 @@ Six ops in the ``identity`` group:
 
 * ``vault.identity.oidc.role.list`` / ``.read`` and
   ``vault.identity.oidc.key.list`` / ``.read`` -- safe, no approval. An
-  empty list (Vault ``404``) is ``{"keys": []}``; an unknown name on a read
+  empty list (Vault ``404`` with no error) is ``{"keys": []}``; an unknown name on a read
   is the underlying :class:`hvac.exceptions.InvalidPath`.
 * ``vault.identity.oidc.role.delete`` / ``vault.identity.oidc.key.delete``
   -- dangerous, need approval. Vault's delete of a missing name succeeds.
@@ -43,8 +43,9 @@ import hvac.exceptions
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.send_check import to_thread_checked
 from meho_backplane.connectors.base import ConnectorUpstreamError
+from meho_backplane.connectors.vault.list_answer import list_or_empty
 from meho_backplane.connectors.vault.ops import vault_capability_preflight
-from meho_backplane.connectors.vault.ops_auth import _extract_data, _extract_keys
+from meho_backplane.connectors.vault.ops_auth import _extract_data
 from meho_backplane.connectors.vault.ops_identity_oidc_schemas import (
     VAULT_IDENTITY_OIDC_KEY_DELETE_LLM_INSTRUCTIONS,
     VAULT_IDENTITY_OIDC_KEY_DELETE_PARAMETER_SCHEMA,
@@ -174,11 +175,8 @@ async def vault_identity_oidc_role_list(
     there are no roles; that is ``{"keys": []}``.
     """
     async with vault_client_for_target(operator, target) as client:
-        try:
-            payload = await to_thread_checked(client.secrets.identity.list_roles)
-        except hvac.exceptions.InvalidPath:
-            return {"keys": []}
-    return {"keys": _extract_keys(payload)}
+        keys = await list_or_empty(client.secrets.identity.list_roles)
+    return {"keys": keys}
 
 
 async def vault_identity_oidc_role_read(
@@ -221,11 +219,8 @@ async def vault_identity_oidc_key_list(
     ``{"keys": []}``.
     """
     async with vault_client_for_target(operator, target) as client:
-        try:
-            payload = await to_thread_checked(client.secrets.identity.list_named_keys)
-        except hvac.exceptions.InvalidPath:
-            return {"keys": []}
-    return {"keys": _extract_keys(payload)}
+        keys = await list_or_empty(client.secrets.identity.list_named_keys)
+    return {"keys": keys}
 
 
 async def vault_identity_oidc_key_read(

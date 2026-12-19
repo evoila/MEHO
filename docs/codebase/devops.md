@@ -541,12 +541,22 @@ the same image as the backplane (`{{ .Values.image.repository }}:{{ .Values.imag
 so the migrations applied match exactly the revision the rolling-out
 Deployment expects — a separate migration image would drift.
 
+The backplane pod reads its settings from `<release>-settings`
+(`templates/configmap.yaml`), a normal release object, so
+`helm upgrade --no-hooks` changes it too and `helm uninstall` deletes it.
+The Job runs before Helm creates or changes release objects, so it reads
+`<release>-config` (`templates/migrate-configmap.yaml`): a hook with the
+same data (`meho.configData` in `templates/_config.tpl`), made just before
+the Job. The pod's ConfigMap has a new name because Helm checks who owns
+an object before it runs any hook, and refuses to take over the hook
+`<release>-config` that an older chart made.
+
 Hook semantics:
 
 | Annotation | Value | Meaning |
 | --- | --- | --- |
 | `helm.sh/hook` | `pre-install,pre-upgrade` | Runs the Job both on a fresh `helm install` and every `helm upgrade` |
-| `helm.sh/hook-weight` | `"-10"` | Runs after the backplane ConfigMap hook (weight `-20`), which the Job reads, and after the core secrets hooks |
+| `helm.sh/hook-weight` | `"-10"` | Runs after the hook ConfigMap `<release>-config` (weight `-20`), which the Job reads, and after the core secrets hooks |
 | `helm.sh/hook-delete-policy` | `before-hook-creation,hook-succeeded` | Overwrites the previous Job on retry; GCs the Job once it exits 0. `hook-failed` is **intentionally absent** — failed Jobs stay in the namespace for `kubectl logs` forensics |
 
 Pod spec:
@@ -3935,23 +3945,33 @@ level, so a finding fails the required check.
 | `meho-yaml-unsafe-load` | a YAML load that is not safe (`yaml.load` without `SafeLoader`, `unsafe_load`, `full_load`) |
 | `meho-xml-stdlib-parse` | XML parsed with the standard library or `lxml` (use `defusedxml`) |
 | `meho-route-without-login` | a route with no signed-in caller or login check in its parameters and no `dependencies=`. A login check counts only as the type (`Operator`), inside `Depends(...)`/`Security(...)`, or as a module-level name such as `_require_operator`; a plain `verify_tls: bool` or `is_admin: bool` does not |
+| `meho-url-path-from-params` | in a connector, a value from `params` in a URL path (an f-string, `+`, `.format` or `%` that starts with `/` or `http(s)://`) without `quote(value, safe="")` or a checking helper. `str()`, `.strip()`-like methods and `quote(value)` with no `safe=` (it keeps `/`) are not a check |
+| `meho-limit-without-max` | a page size (`limit`, `page_size`, `per_page`, `max_results`, `max_rows`, `max_items`, `top_k`, `batch_size`) declared with `Query`, `Form`, `Body` or `Field` without `le=` or `lt=` |
+| `meho-yaml-read-unbounded` | YAML parsed from a whole read with no size cap (`read_text()`, `read()`, `request.body()`, `response.text`/`.content`, an open file) unless a check of `len(...)` against an upper bound raises first. A check for an empty or short text is not a cap |
+| `meho-archive-read-unbounded` | `extractall`, `shutil.unpack_archive`, `gzip`/`zlib`/`bz2`/`lzma.decompress`, `decompressobj().decompress(data)` without a max length (or with 0), `read()` with no size on a gzip/bz2/lzma stream or a zip member, and zip or tar member reads or extracts |
 
 The taint rules (`params` into a command or script) treat a call to a
 helper as safe, so a helper that builds and quotes the text is trusted.
 Only string building (f-string, `+`, `.format`, `.join`) carries a value
 through.
 
+Semgrep reads a file with a `type X = ...` line with an older parser. That
+parser cannot match a pattern inside an f-string, and it drops the quotes
+of a plain string. So `meho-url-path-from-params` matches the whole
+f-string, and its fixture `meho-url-path.type-alias.py` has such a line.
+
 Each rule has a fixture file in `.semgrep/rules/tests/` with the same
-name: `# ruleid:` marks a line the rule must report, `# ok:` a line it
-must not. The step "Test the MEHO rules" runs
+name (a second one may add a part, like `meho-url-path.type-alias.py`):
+`# ruleid:` marks a line the rule must report, `# ok:` a line it must not,
+and `# todoruleid:` a known miss. The step "Test the MEHO rules" runs
 `semgrep --test --config .semgrep/rules .semgrep/rules/tests`. Run the same
 command, and `semgrep scan --config .semgrep/rules --error .`, before you
 change a rule. Default Semgrep scans skip folders named `tests`, so the
 registry packs never read the fixtures.
 
 A reviewed exception goes in the rule, with the reason in a comment: a
-file in `paths.exclude` (the SQL, HTTP client, Vault and YAML rules) or a
-handler name and route path in the public-route list of
+file in `paths.exclude` (the SQL, HTTP client, Vault, YAML and limit
+rules) or a handler name and route path in the public-route list of
 `meho-route-without-login`. Do not use `# nosemgrep`: the reason then
 sits far from the rule, and some registry rules do not honour it.
 

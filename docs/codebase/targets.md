@@ -70,6 +70,23 @@ the text reaches the answer, the stored result and the audit row. The
 MCP tools add each `validation_errors` entry to the error message. Tests:
 `tests/test_targets_model_refusal_stores_no_value.py`.
 
+`targets.register` checks more before it waits
+(`_register_params_check` in `connectors/targets/ops.py`), so a call
+that would fail after approval is refused at once:
+
+- **Address with no DNS lookup.** An IP address in `host` or `fqdn` that
+  is not public and not on `MEHO_TARGET_SSRF_ALLOWLIST` is refused
+  (`assert_public_destination_without_dns` in `targets/ssrf_guard.py`).
+  An allowlist entry with a port admits only that port. A host name is
+  not looked up here; the approved call screens what it resolves to.
+- **`extras` a product needs.** A Keycloak target needs
+  `extras.managed_realm` as a plain realm name, and a Vault target's
+  `extras.vault_mount` must be a plain mount path. These are the checks
+  `create_target` runs.
+
+Each refusal names the field and the rule, never the sent value. Tests:
+`tests/test_targets_register_checks_before_wait.py`.
+
 `vpn_required` (boolean, default `false`) records that a
 VPN must be up to reach the target. MEHO does not act on it; it is
 shown to the people and agents that read the target (#5075). Every
@@ -224,7 +241,8 @@ list with its reason. `tests/cross/test_target_lookups_use_the_caller_view.py`
 reads every module of the package and fails on a read on no list. A few
 such reads keep only the rows inside the view themselves
 (`rows_in_view`): the Azure subscription set and the Azure inventory read,
-and the certificate pin of an HTTP probe.
+the certificate pin of an HTTP probe, and the Spaces overview and drift
+report.
 
 In tests, a test file that reads targets with no entrance is on one list,
 `tests/_target_view_test_default.py`, and gets the view of the whole

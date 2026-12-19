@@ -26,7 +26,8 @@ Route inventory
   HTTP 201. 409 on duplicate ``(tenant, name)``. Role: ``tenant_admin``.
 * ``DELETE /api/v1/agent-principals/{name}/revoke`` — revoke an agent
   (kill switch: disables Keycloak client + marks row revoked). Returns
-  the updated row. Role: ``tenant_admin``.
+  the updated row. Role: ``tenant_admin``, and the caller must be a
+  person (403 ``human_principal_required``).
 
 Tenant scoping
 --------------
@@ -67,7 +68,12 @@ from meho_backplane.auth.keycloak_admin import (
     KeycloakAdminNotConfiguredError,
 )
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_human_principal, require_role
+from meho_backplane.auth.rbac import (
+    ensure_human_principal,
+    require_human_principal,
+    require_role,
+)
+from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.operations.grant_touch import refuse_grant_change_without_touch
 from meho_backplane.scheduler.vault_credentials import (
     SCHEDULER_VAULT_TOKEN_INVALID_DETAIL,
@@ -85,9 +91,22 @@ _require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
 #: so a non-human ``principal_kind`` (agent / service / runner) cannot mint
 #: another agent principal over REST, even holding the ``tenant_admin`` role
 #: an agent principal is minted with — the REST half of
-#: :mod:`meho_backplane.mcp.human_only`'s policy. List / show / revoke keep
-#: their existing role gate.
+#: :mod:`meho_backplane.mcp.human_only`'s policy. List / show keep their
+#: role gate; revoke has its own person gate below.
 _require_human = Depends(require_human_principal)
+
+_REVOKE_NEEDS_PERSON: Final[str] = (
+    "only a person can revoke an agent principal. A person with the tenant_admin "
+    "role runs `meho agent-principal revoke <name>` with their own sign-in, or "
+    "revokes it in the operator console."
+)
+
+
+def _require_person_to_revoke(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
+    """Refuse a service, agent or runner login before a revoke runs."""
+    ensure_human_principal(operator, remediation=_REVOKE_NEEDS_PERSON)
+    return operator
+
 
 _OP_IDS: Final[dict[str, str]] = {
     "list": "agent_principal.list",
@@ -249,7 +268,11 @@ async def register_agent_principal(
         ) from exc
 
 
-@router.delete("/{name}/revoke", response_model=AgentPrincipalRead)
+@router.delete(
+    "/{name}/revoke",
+    response_model=AgentPrincipalRead,
+    dependencies=[Depends(_require_person_to_revoke)],
+)
 async def revoke_agent_principal(
     name: Annotated[str, Path(max_length=NAME_MAX_LENGTH)],
     operator: Operator = _require_admin,
@@ -258,7 +281,9 @@ async def revoke_agent_principal(
 
     Disables the Keycloak client (blocks new token grants) and marks
     the DB row ``revoked=true``. Returns the updated row.
-    ``tenant_admin`` only. Returns 404 when absent or already revoked.
+    Only a person with ``tenant_admin``: a service, agent or runner login
+    gets 403 ``human_principal_required``. Returns 404 when absent or
+    already revoked.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["revoke"],
