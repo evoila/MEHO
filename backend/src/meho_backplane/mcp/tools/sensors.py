@@ -31,6 +31,27 @@ delete target ``sensor_not_found`` -- the same codes the REST route
 surfaces. Each handler binds the same audit-side
 contextvars the REST handlers do so an MCP call produces an audit row
 identical in shape (modulo the ``method="MCP"`` distinction).
+
+What a sensor read returns to the model
+=======================================
+
+``meho_sensor_list`` and ``meho_sensor_results`` return values that the
+checked target sent back (``last_value`` / ``last_evidence``, and
+``value`` / ``evidence`` / ``reason`` of each result). A target can put
+any text there, so every string inside them is wrapped in the
+untrusted-text envelope
+(:func:`~meho_backplane.untrusted_text.wrap_untrusted_strings`), and both
+answers carry ``data_notice``.
+
+Both answers also stay under ``result_complete_response_wire_max_bytes``
+on the wire. When a page does not fit, its last rows are left out,
+``delivery`` is ``partial`` and the answer says where to go on:
+``next_offset`` for the list, ``next_cursor`` for the results. So paging
+still reaches every row. A list page that is full at ``limit`` while more
+sensors remain is also ``partial`` with ``next_offset``, and a results
+page with a ``next_cursor`` is ``partial`` too. A single row too
+large to send on its own is refused with ``output_too_large``: the CLI and
+REST still read it.
 """
 
 from __future__ import annotations
@@ -57,12 +78,15 @@ from meho_backplane.checks.service import (
     SensorRequiresSafeOperationError,
     SensorResultsCursorError,
     SensorTargetNeverAnsweredError,
+    _encode_results_cursor,
 )
 from meho_backplane.input_refusal import refusal_text
 from meho_backplane.mcp.human_only import ensure_human_mcp_caller, person_only_check
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
+from meho_backplane.mcp.wire_trim import keep_first_rows_that_fit
 from meho_backplane.settings import get_settings
+from meho_backplane.untrusted_text import with_data_notice, wrap_untrusted_strings
 
 #: Canonical operation identifiers bound into ``audit_op_id`` per tool.
 #: The same identifiers the REST routes use so a row's op_id is
@@ -83,9 +107,32 @@ _SENSOR_OP_IDS: Final[dict[str, str]] = {
 }
 
 
+#: The fields of a sensor whose value the checked target sent back.
+_TARGET_SENT_SENSOR_FIELDS: Final[tuple[str, ...]] = ("last_value", "last_evidence")
+
+#: The fields of a sensor result whose value the checked target sent back.
+_TARGET_SENT_RESULT_FIELDS: Final[tuple[str, ...]] = ("value", "evidence", "reason")
+
+
 def _row_to_dict(entry: SensorRead) -> dict[str, Any]:
     """Serialise a :class:`SensorRead` to the MCP wire dict."""
     return entry.model_dump(mode="json")
+
+
+def _wrapped(row: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+    """*row* with every string inside *fields* wrapped as untrusted data."""
+    return {
+        key: wrap_untrusted_strings(value) if key in fields else value for key, value in row.items()
+    }
+
+
+def _too_large(what: str, max_bytes: int, cli: str) -> McpInvalidParamsError:
+    """The refusal for one row that does not fit the wire limit on its own."""
+    return McpInvalidParamsError(
+        f"{what} is over the {max_bytes}-byte delivery limit, so it was not "
+        f"delivered (delivery unavailable). Read it with the CLI instead: `{cli}`.",
+        data={"reason": "output_too_large", "delivery": "unavailable"},
+    )
 
 
 def _require_sensor_id(arguments: dict[str, Any]) -> uuid.UUID:
@@ -121,15 +168,42 @@ async def _list_handler(
     limit = int(limit_raw)
     offset = int(offset_raw)
     service = SensorAdminService()
+    # One row more than the page, so the answer knows when more rows remain.
     sensors = await service.list_(
         operator.tenant_id,
         status=status if isinstance(status, str) else None,
         cadence_kind=cadence_kind if isinstance(cadence_kind, str) else None,
-        limit=limit,
+        limit=limit + 1,
         offset=offset,
     )
-    structlog.contextvars.bind_contextvars(audit_row_count=len(sensors))
-    return {"sensors": [_row_to_dict(s) for s in sensors]}
+    more_rows = len(sensors) > limit
+    rows = [_wrapped(_row_to_dict(s), _TARGET_SENT_SENSOR_FIELDS) for s in sensors[:limit]]
+    max_bytes = get_settings().result_complete_response_wire_max_bytes
+
+    def build(kept: int) -> dict[str, Any]:
+        answer: dict[str, Any] = {"sensors": rows[:kept], "delivery": "complete"}
+        if kept < len(rows):
+            answer["delivery"] = "partial"
+            answer["omitted_sensors"] = len(rows) - kept
+            answer["next_offset"] = offset + kept
+            answer["remediation"] = (
+                f"{len(rows) - kept} sensors were left out to keep this answer under "
+                f"{max_bytes} bytes. Call again with offset={offset + kept} to read them."
+            )
+        elif more_rows:
+            answer["delivery"] = "partial"
+            answer["next_offset"] = offset + kept
+            answer["remediation"] = (
+                f"More sensors than limit={limit}. "
+                f"Call again with offset={offset + kept} to read them."
+            )
+        return with_data_notice(answer)
+
+    answer, kept = keep_first_rows_that_fit(build, len(rows), max_bytes)
+    if kept == 0 and rows:
+        raise _too_large(f"sensor {rows[0]['id']}", max_bytes, "meho sensor list")
+    structlog.contextvars.bind_contextvars(audit_row_count=kept)
+    return answer
 
 
 register_mcp_tool(
@@ -146,7 +220,10 @@ register_mcp_tool(
             "connector_fit (the target's product and version, and a warning "
             "when the sensor's connector does not fit them). Optional "
             "filters: status ('active'|'paused'), cadence_kind "
-            "('interval'|'cron'). Tenant-scoped via the JWT; cross-tenant "
+            "('interval'|'cron'). Text the target sent back (last_value, "
+            "last_evidence) is wrapped as untrusted data. When more sensors "
+            "remain, delivery is 'partial': call again with next_offset. "
+            "Tenant-scoped via the JWT; cross-tenant "
             "listing is not exposed on the MCP transport."
         ),
         inputSchema={
@@ -549,8 +626,46 @@ async def _results_handler(
         raise McpInvalidParamsError(exc.error_code) from exc
     if page is None:
         raise McpInvalidParamsError("sensor_not_found")
-    structlog.contextvars.bind_contextvars(audit_row_count=len(page.items))
-    return page.model_dump(mode="json")
+    rows = [
+        _wrapped(item.model_dump(mode="json"), _TARGET_SENT_RESULT_FIELDS) for item in page.items
+    ]
+    max_bytes = get_settings().result_complete_response_wire_max_bytes
+
+    def build(kept: int) -> dict[str, Any]:
+        if kept == len(rows):
+            answer: dict[str, Any] = {
+                "items": rows,
+                "next_cursor": page.next_cursor,
+                "delivery": "complete",
+            }
+            if page.next_cursor is not None:
+                answer["delivery"] = "partial"
+                answer["remediation"] = "More rows remain. Send next_cursor to read them."
+            return with_data_notice(answer)
+        # The cursor of the last row sent, so the next page starts right after it.
+        return with_data_notice(
+            {
+                "items": rows[:kept],
+                "next_cursor": _encode_results_cursor(page.items[kept - 1].evaluated_at)
+                if kept
+                else None,
+                "delivery": "partial",
+                "omitted_items": len(rows) - kept,
+                "remediation": (
+                    f"{len(rows) - kept} rows were left out of this page to keep it under "
+                    f"{max_bytes} bytes. Send next_cursor to read them."
+                ),
+            }
+        )
+
+    answer, kept = keep_first_rows_that_fit(build, len(rows), max_bytes)
+    if kept == 0 and rows:
+        first = rows[0]["evaluated_at"]
+        raise _too_large(
+            f"the sensor result at {first}", max_bytes, f"meho sensor results {sensor_id}"
+        )
+    structlog.contextvars.bind_contextvars(audit_row_count=kept)
+    return answer
 
 
 register_mcp_tool(
@@ -567,7 +682,10 @@ register_mcp_tool(
             "evaluated_at ASC order. Binary filters only: from / to (inclusive "
             "ISO-8601 window), state (exact), limit (bounded); page via the "
             "opaque cursor (echo next_cursor back). Raw rows -- no smoothing, "
-            "downsampling, or aggregation (the client aggregates). "
+            "downsampling, or aggregation (the client aggregates). Text the "
+            "target sent back (value, evidence, reason) is wrapped as "
+            "untrusted data. When more rows remain, delivery is 'partial': "
+            "send next_cursor to read the rest. "
             "Tenant-scoped via the JWT; a cross-tenant / absent sensor id -> "
             "'sensor_not_found'."
         ),

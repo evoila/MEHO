@@ -489,7 +489,16 @@ Surfaces: REST (`api/v1/sensors.py`, registered in `main.py`), MCP
 (`mcp/tools/sensors.py`, auto-loaded), Go CLI (`cli/internal/cmd/sensor/`).
 Each surface carries the four verbs — `list` / `create` / `delete` plus the
 `results` trend query (#2756): `GET /api/v1/sensors/{id}/results`, the
-`meho_sensor_results` MCP tool, and `meho sensor results <id>`. REST and
+`meho_sensor_results` MCP tool, and `meho sensor results <id>`. On MCP,
+`meho_sensor_list` and `meho_sensor_results` wrap every string the target
+sent back (`last_value` / `last_evidence`; `value` / `evidence` / `reason`)
+in the untrusted-text envelope and carry `data_notice`. Both stay under
+`RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`: a page that does not fit loses
+its last rows, says `delivery: partial`, and gives `next_offset` (list) or
+`next_cursor` (results) to read on. A list page full at `limit` while more
+sensors remain is also `partial` with `next_offset`, and a results page
+with more rows after it is `partial` with `next_cursor`. One row too large on its own is refused
+with `output_too_large`; the CLI and REST still read it. REST and
 the CLI also carry **edit** (`PATCH /api/v1/sensors/{id}`,
 `meho sensor edit <id>`; see **Edit** below). **Pause and resume** are on
 all three surfaces (see **Pause and resume** below). A client cannot supply
