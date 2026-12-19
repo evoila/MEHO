@@ -11019,15 +11019,13 @@ type RunnerResultBatch struct {
 // depth), the principal context, and the resolved target descriptor
 // (“None“ for targetless synthetic ops such as “net.*“).
 //
-// Remote-write signing (#3189): a “caution“ / “remote-write“ item
-// additionally carries the centre's Ed25519 “signature“ over its
-// canonical payload and the “expires_at“ freshness bound the signature
-// covers, both verified in
+// Signing (#3189): an item delivered as a gateway command, at every tier,
+// carries the centre's Ed25519 “signature“ over its canonical payload and
+// the “expires_at“ freshness bound the signature covers, both verified in
 // :func:`~meho_backplane.runner.executor._screen_item` before execution.
-// Both are “None“ for a “safe“ read item (the recurring assignment
-// path materialises only “safe“ ops and never signs them) -- signing is
-// a write-tier property, so their absence on a “safe“ item is correct,
-// not a missing field.
+// Both are “None“ on a recurring assignment item (the materialiser builds
+// the assignment from “safe“ ops only and does not sign it), so their
+// absence there is correct, not a missing field.
 //
 // Connector packages (#5038): “package_set“ is the digest of the
 // connector package set the item needs
