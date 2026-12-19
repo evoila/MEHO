@@ -25,7 +25,11 @@ owned by #2500):
   (``satellite_write_allowlist``) — not the mint's, so an item allowlisted
   centrally is still refused if the edge config disagrees — failing closed at
   every step until the runner is authorised for the tier; only a ``SAFE``
-  item proceeds.
+  item proceeds. An item delivered as a gateway command (with a command id)
+  is signature-checked at every tier, so a write relabelled ``safe`` is
+  refused; an item without a command id (the recurring assignment) runs only
+  at the ``SAFE`` tier. An item whose principal is in another tenant than its
+  target is refused.
 * **connector package set** (#5038) — an item for an op that a connector
   package provides names the package set it needs (``package_set``). The
   runner refuses it when its own package set digest differs, with a text
@@ -75,9 +79,11 @@ from meho_backplane.runner.spool import ExecutedCommandStore
 from meho_backplane.runner.wire import RunnerResult, RunnerWorkItem
 from meho_backplane.runner.work_item_signing import (
     TARGETLESS_SCOPE,
+    SignedWorkItem,
     SigningKeyUnavailableError,
     load_verify_key,
     params_digest,
+    target_connection_digest,
     verify_remote_write_item,
 )
 
@@ -128,7 +134,9 @@ def _raw_result(
     )
 
 
-def _screen_item(item: RunnerWorkItem) -> str | None:
+def _screen_item(
+    item: RunnerWorkItem, *, command_id: str | None = None, runner_id: str | None = None
+) -> str | None:
     """Pre-import fail-closed screen: a refusal reason, or ``None`` to proceed.
 
     Mirrors the central mint's satellite-mint tier ladder (#3188) against the
@@ -145,14 +153,26 @@ def _screen_item(item: RunnerWorkItem) -> str | None:
             f"safety_level {item.safety_level!r} refused; dangerous/destructive "
             "ops and safe writes are never dispatched to a runner"
         )
-    if tier is SatelliteMintTier.REMOTE_WRITE:
-        # Mechanism 1 edge check (#3189): verify the centre's signature +
-        # freshness + target scope offline, before any allowlist re-check or
-        # import. A bad / expired / out-of-scope (or unsigned) item fails
-        # closed here.
-        signature_refusal = _verify_remote_write_signature(item)
+    tenant_refusal = _principal_tenant_refusal(item)
+    if tenant_refusal is not None:
+        return tenant_refusal
+    # Mechanism 1 edge check (#3189): the delivery path decides, not the
+    # item's own safety_level. An item delivered as a gateway command (it has a
+    # command id) runs only with a valid signature at every tier, and the
+    # signature binds the safety_level, so a write relabelled "safe" fails
+    # here. A remote-write item never runs without a command id. Checked
+    # before any allowlist re-check or import.
+    if command_id is not None:
+        signature_refusal = _verify_signature(item, command_id=command_id, runner_id=runner_id)
         if signature_refusal is not None:
             return signature_refusal
+    elif tier is SatelliteMintTier.REMOTE_WRITE:
+        return (
+            f"remote-write op {item.op_id!r} refused: a signed work item runs only "
+            "with its command id and this runner's id, so it cannot run twice or "
+            "on another runner"
+        )
+    if tier is SatelliteMintTier.REMOTE_WRITE:
         # Mechanism 2 edge re-check (#3190): the per-runner allowlist. The
         # DB-free runner screens the op against its **own** provisioning-config
         # allowlist (never the mint's, and never a field on the work item) —
@@ -193,52 +213,82 @@ def _package_set_refusal(item: RunnerWorkItem) -> str | None:
     return package_set_mismatch_message(runner_digest, item.package_set)
 
 
-def _verify_remote_write_signature(item: RunnerWorkItem) -> str | None:
-    """Verify a remote-write item's signature, or a fail-closed refusal reason.
+def _principal_tenant_refusal(item: RunnerWorkItem) -> str | None:
+    """Refuse an item whose principal is in another tenant than its target."""
+    descriptor = item.target_descriptor
+    if descriptor is None or descriptor.tenant_id == item.principal.tenant_id:
+        return None
+    return f"op {item.op_id!r} refused: the principal's tenant is not the target's tenant"
+
+
+def _verify_signature(
+    item: RunnerWorkItem, *, command_id: str | None, runner_id: str | None
+) -> str | None:
+    """Verify a gateway command's signature, or a fail-closed refusal reason.
 
     Mechanism 1's edge half (#3189): the DB-free runner independently verifies
     the centre's Ed25519 signature over the canonical work-item payload
-    (integrity over ``op_id`` + ``params_hash``, the ``target_scope`` binding)
-    and the ``expires_at`` freshness bound, using the verification (public) key
-    provisioned at enrollment. Every refusal reason names ``remote-write`` so
-    the tier is legible in the refusal log.
+    (:class:`~meho_backplane.runner.work_item_signing.SignedWorkItem`: op,
+    params digest, risk level, handler, target id and connection fields,
+    principal, command id, runner id, freshness bound), using the
+    verification (public) key provisioned at enrollment. *command_id* is the
+    id the item was delivered under and *runner_id* is this runner's own name,
+    never fields of the item. Every gateway command is signed, ``safe`` ones
+    too.
 
-    The order is integrity/scope first, then freshness: a tampered op/params or
-    a re-pointed target breaks the signature (caught first); a genuine but
-    stale capability has a valid signature but is refused by the ``expires_at``
-    check. An unsigned item, a missing freshness bound, or an unprovisioned
-    verification key all fail closed.
+    The order is integrity/scope first, then freshness: a changed op, params,
+    risk level, handler, target or principal, or an item meant for another
+    runner or command, breaks the signature (caught first); a genuine but
+    stale capability has a valid signature but is refused by the
+    ``expires_at`` check. An unsigned item, a missing freshness bound, a
+    missing command id or runner id, or an unprovisioned verification key all
+    fail closed. Running the same command twice is refused by
+    :func:`execute_command_once`, keyed on the signed command id.
     """
     from meho_backplane.settings import get_settings
 
-    prefix = f"remote-write op {item.op_id!r} refused"
+    prefix = f"gateway command for op {item.op_id!r} refused"
     if not item.signature:
         return (
-            f"{prefix}: work item is unsigned; the caution tier requires "
+            f"{prefix}: work item is unsigned; a gateway command runs only as "
             "a centrally-signed capability"
         )
     if item.expires_at is None:
         return f"{prefix}: signed work item carries no expires_at freshness bound"
+    if not command_id or not runner_id:
+        return (
+            f"{prefix}: a signed work item runs only with its command id and this "
+            "runner's id, so it cannot run twice or on another runner"
+        )
     try:
         verify_key = load_verify_key(get_settings().satellite_write_verify_key)
     except SigningKeyUnavailableError as exc:
         return f"{prefix}: {exc}"
 
-    target_scope = (
-        str(item.target_descriptor.id) if item.target_descriptor is not None else TARGETLESS_SCOPE
-    )
-    verified = verify_remote_write_item(
-        verify_key,
-        item.signature,
+    descriptor = item.target_descriptor
+    principal = item.principal
+    signed = SignedWorkItem(
         op_id=item.op_id,
         params_hash=params_digest(item.params),
-        target_scope=target_scope,
+        safety_level=item.safety_level,
+        handler_ref=item.handler_ref,
+        target_scope=str(descriptor.id) if descriptor is not None else TARGETLESS_SCOPE,
+        target_connection=target_connection_digest(
+            descriptor.model_dump(mode="json") if descriptor is not None else None
+        ),
+        principal_tenant_id=str(principal.tenant_id),
+        principal_sub=principal.sub,
+        principal_role=_build_operator(item).effective_tenant_role.value,
+        principal_kind=principal.principal_kind.value,
+        command_id=command_id,
+        runner_id=runner_id,
         expires_at=item.expires_at,
     )
-    if not verified:
+    if not verify_remote_write_item(verify_key, item.signature, signed):
         return (
-            f"{prefix}: signature verification failed "
-            "(tampered op/params, out-of-scope target, or wrong key)"
+            f"{prefix}: signature verification failed (changed op, params, risk "
+            "level, handler, target connection or principal, another command or "
+            "runner, or wrong key)"
         )
     if datetime.now(UTC) >= item.expires_at:
         return f"{prefix}: signed capability expired at {item.expires_at.isoformat()}"
@@ -351,6 +401,7 @@ async def execute_command_once(
     item: RunnerWorkItem,
     store: ExecutedCommandStore,
     *,
+    runner_id: str | None = None,
     effect_chain: EffectAuditChain | None = None,
 ) -> RunnerResult:
     """Execute a gateway command at most once, keyed on its UUID request id.
@@ -365,7 +416,9 @@ async def execute_command_once(
       returns a structured ``duplicate_delivery`` refusal — still no re-run.
 
     A first delivery records the id, executes via :func:`execute_work_item`,
-    stores the result, and returns it.
+    stores the result, and returns it. *runner_id* is this runner's own name;
+    a ``remote-write`` item's signature binds it and *command_id*, so the
+    item runs only here and only under the id this store has recorded.
     """
     if not store.record(command_id):
         prior = store.load_result(command_id)
@@ -391,12 +444,9 @@ async def execute_command_once(
             "no spooled result to re-submit",
         )
 
-    # Only thread the effect-audit seam when a chain is in play, so the no-audit
-    # path calls ``execute_work_item(item)`` with its original shape (#2500).
-    if effect_chain is None:
-        result = await execute_work_item(item)
-    else:
-        result = await execute_work_item(item, effect_chain=effect_chain, command_id=command_id)
+    result = await execute_work_item(
+        item, effect_chain=effect_chain, command_id=command_id, runner_id=runner_id
+    )
     store.store_result(command_id, result)
     return result
 
@@ -406,6 +456,7 @@ async def execute_work_item(
     *,
     effect_chain: EffectAuditChain | None = None,
     command_id: str | None = None,
+    runner_id: str | None = None,
 ) -> RunnerResult:
     """Execute *item* locally and return a structured :class:`RunnerResult`.
 
@@ -413,8 +464,14 @@ async def execute_work_item(
     ``remote-write`` capability, the mutation is bracketed by a tamper-evident
     intent/outcome pair on the runner's store-and-forward effect chain (#3193);
     a ``safe`` item or an omitted chain executes exactly as before.
+
+    With a *command_id* the item is a gateway command: it runs only with a
+    valid signature over that id and this runner's *runner_id*, at every tier.
+    Without one, only a ``safe`` item runs; a ``remote-write`` item is refused.
     """
-    refusal = _package_set_refusal(item) or _screen_item(item)
+    refusal = _package_set_refusal(item) or _screen_item(
+        item, command_id=command_id, runner_id=runner_id
+    )
     if refusal is not None:
         _log.warning(
             "runner_item_refused",

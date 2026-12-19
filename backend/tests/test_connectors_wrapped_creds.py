@@ -381,7 +381,12 @@ async def test_executor_refuses_remote_write_without_wrapped_credential(
         RunnerPrincipal,
         RunnerWorkItem,
     )
-    from meho_backplane.runner.work_item_signing import params_digest, sign_remote_write_item
+    from meho_backplane.runner.work_item_signing import (
+        SignedWorkItem,
+        params_digest,
+        sign_remote_write_item,
+        target_connection_digest,
+    )
     from meho_backplane.settings import get_settings
 
     monkeypatch.setattr(
@@ -400,9 +405,10 @@ async def test_executor_refuses_remote_write_without_wrapped_credential(
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     get_settings.cache_clear()
 
+    tenant_id = uuid.uuid4()
     descriptor = ResolvedTargetDescriptor(
         id=uuid.uuid4(),
-        tenant_id=uuid.uuid4(),
+        tenant_id=tenant_id,
         name="vc-a",
         product="vmware",
         host="vc-a.example.internal",
@@ -412,10 +418,21 @@ async def test_executor_refuses_remote_write_without_wrapped_credential(
     params: dict[str, object] = {}
     signature = sign_remote_write_item(
         signing_key,
-        op_id="vmware.vm.tag_set",
-        params_hash=params_digest(params),
-        target_scope=str(descriptor.id),
-        expires_at=expires_at,
+        SignedWorkItem(
+            op_id="vmware.vm.tag_set",
+            params_hash=params_digest(params),
+            safety_level="caution",
+            handler_ref="meho_backplane.connectors.vmware.ops.tag_set",
+            target_scope=str(descriptor.id),
+            target_connection=target_connection_digest(descriptor.model_dump(mode="json")),
+            principal_tenant_id=str(tenant_id),
+            principal_sub="runner-svc",
+            principal_role="read_only",
+            principal_kind="service",
+            command_id="cmd-1",
+            runner_id="runner-1",
+            expires_at=expires_at,
+        ),
     )
     item = RunnerWorkItem(
         check_ref="chk-rw",
@@ -424,7 +441,7 @@ async def test_executor_refuses_remote_write_without_wrapped_credential(
         handler_ref="meho_backplane.connectors.vmware.ops.tag_set",
         safety_level="caution",
         principal=RunnerPrincipal(
-            sub="runner-svc", tenant_id=uuid.uuid4(), tenant_role=TenantRole.READ_ONLY
+            sub="runner-svc", tenant_id=tenant_id, tenant_role=TenantRole.READ_ONLY
         ),
         target_descriptor=descriptor,
         params=params,
@@ -432,7 +449,7 @@ async def test_executor_refuses_remote_write_without_wrapped_credential(
         expires_at=expires_at,
     )
 
-    result = await executor.execute_work_item(item)
+    result = await executor.execute_work_item(item, command_id="cmd-1", runner_id="runner-1")
 
     assert result.status == "refused"
     assert result.result is None
