@@ -278,7 +278,7 @@ def _verify_signature(
         ),
         principal_tenant_id=str(principal.tenant_id),
         principal_sub=principal.sub,
-        principal_role=principal.tenant_role.value,
+        principal_role=_build_operator(item).effective_tenant_role.value,
         principal_kind=principal.principal_kind.value,
         command_id=command_id,
         runner_id=runner_id,

@@ -1125,7 +1125,7 @@ async def _finalize_mint(
                 target_connection=signing.target_connection,
                 principal_tenant_id=str(operator.tenant_id),
                 principal_sub=operator.sub,
-                principal_role=operator.tenant_role.value,
+                principal_role=operator.effective_tenant_role.value,
                 principal_kind=operator.principal_kind.value,
                 command_id=str(command.id),
                 runner_id=runner_id,

@@ -176,7 +176,7 @@ def _signed_principal(operator: Operator | None = None) -> dict[str, str]:
     return {
         "principal_tenant_id": str(operator.tenant_id),
         "principal_sub": operator.sub,
-        "principal_role": operator.tenant_role.value,
+        "principal_role": operator.effective_tenant_role.value,
         "principal_kind": operator.principal_kind.value,
     }
 
@@ -1635,6 +1635,66 @@ async def test_safe_mint_is_signed_with_its_risk_level_and_principal(
             signature,
             replace(signed, **change),  # type: ignore[arg-type]
         )
+
+
+async def test_mint_signs_the_role_a_platform_admin_runs_with(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A platform admin with only a Reader group counts as ``tenant_admin``.
+
+    The signature binds that role, the one every role check reads
+    (``effective_tenant_role``), not the raw Reader group. An item that
+    names the Reader group does not verify.
+    """
+    await _seed_tenant()
+    handler_ref = "meho_backplane.connectors.net.ops.net_ping"
+    _patch_lookup(monkeypatch, _descriptor(safety_level="safe", handler_ref=handler_ref))
+    admin = Operator(
+        sub="platform-admin-sub",
+        raw_jwt="",
+        tenant_id=_TENANT,
+        tenant_role=TenantRole.READ_ONLY,
+        principal_kind=PrincipalKind.USER,
+        platform_admin=True,
+        role_from_platform_admin=True,
+    )
+    assert admin.effective_tenant_role is TenantRole.TENANT_ADMIN
+
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as session:
+        result = await mint_gateway_command(
+            session,
+            operator=admin,
+            connector_id=_CONNECTOR_ID,
+            op_id=_OP_ID,
+            target=None,
+            params=dict(_PARAMS),
+            runner_id=_RUNNER,
+        )
+        command = result.command
+        assert command is not None
+        signature, command_id, expires_at = command.signature, command.id, command.expires_at
+        await session.commit()
+
+    assert signature is not None
+    signed = SignedWorkItem(
+        op_id=_OP_ID,
+        params_hash=params_digest(_PARAMS),
+        safety_level="safe",
+        handler_ref=handler_ref,
+        target_scope=TARGETLESS_SCOPE,
+        target_connection=TARGETLESS_SCOPE,
+        **_signed_principal(admin),
+        command_id=str(command_id),
+        runner_id=_RUNNER,
+        expires_at=expires_at,
+    )
+    assert signed.principal_role == TenantRole.TENANT_ADMIN.value
+    verify_key = load_verify_key(_VERIFY_KEY_B64)
+    assert verify_remote_write_item(verify_key, signature, signed)
+    assert not verify_remote_write_item(
+        verify_key, signature, replace(signed, principal_role=TenantRole.READ_ONLY.value)
+    )
 
 
 async def test_safe_mint_refused_without_signing_key(monkeypatch: pytest.MonkeyPatch) -> None:
