@@ -1522,6 +1522,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#4-turn-on-mfa" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Turn on MFA
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3566,6 +3577,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#4-turn-on-mfa" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Turn on MFA
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3806,9 +3828,12 @@ ADFS) work the same way. Only the clicks in Part 1 differ.</p>
 <li>If a private CA signs authentik's certificate: that CA as a PEM file.
   Keycloak calls authentik directly to get the login result, so it must
   trust this certificate.</li>
-<li>Every person who will use MEHO has an email address, a first name and
-  a last name in authentik. If one is missing, Keycloak shows the person
-  a short form to fill it in at their first login.</li>
+<li>Every person who will use MEHO has an email address and a name in
+  authentik. authentik has one <strong>Name</strong> field only. Keycloak puts the
+  whole name into the first name, so at their first login it asks each
+  person once for a last name. This is expected. The web console then
+  shows the name with the last name added, for example "Rita Reader
+  Reader".</li>
 </ul>
 <h2 id="how-the-groups-work">How the groups work<a class="headerlink" href="#how-the-groups-work" title="Permanent link">&para;</a></h2>
 <p>A new MEHO realm has three role groups. Each group gives a role:</p>
@@ -3911,6 +3936,21 @@ the install notes print the exact address.</p>
 </code></pre></div>
 <p><code>jwks_uri</code> must be set, and the list of signing methods must hold
 <code>RS256</code>.</p>
+<h3 id="4-turn-on-mfa">4. Turn on MFA<a class="headerlink" href="#4-turn-on-mfa" title="Permanent link">&para;</a></h3>
+<p>If your authentik already asks everyone for a second login step (MFA),
+skip this step.</p>
+<p>By default, authentik lets a person in without MFA when they have no
+authenticator set up. To make every person set one up:</p>
+<ol>
+<li>Open <strong>Flows and Stages &gt; Stages</strong>, find
+   <code>default-authentication-mfa-validation</code>, and click <strong>Edit</strong>.</li>
+<li><strong>Device Classes</strong>: pick <strong>TOTP</strong> (an authenticator app).</li>
+<li><strong>Not configured action</strong>: pick <strong>Force the user to configure an
+   authenticator</strong> (in authentik's docs: <strong>Configure</strong>). authentik then
+   makes the person set up an authenticator at their next login.</li>
+<li><strong>Configuration stages</strong>: pick <code>default-authenticator-totp-setup</code>.</li>
+<li>Click <strong>Update</strong>.</li>
+</ol>
 <h2 id="part-2-meho-built-in-keycloak">Part 2: MEHO (built-in Keycloak)<a class="headerlink" href="#part-2-meho-built-in-keycloak" title="Permanent link">&para;</a></h2>
 <p>This part is for an install with <code>coreKeycloak.enabled: true</code>. The keys
 of the built-in Keycloak are described in the chart's
@@ -4162,51 +4202,60 @@ values from <a href="../#values-file-for-your-own-parts">the install trail, Valu
 difference: <code>iss</code> is <code>https://&lt;keycloak-host&gt;/realms/&lt;realm&gt;</code>.</p>
 <h2 id="what-admins-must-know">What admins must know<a class="headerlink" href="#what-admins-must-know" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Removal takes effect at the next company login.</strong> Keycloak checks
+<li>
+<p><strong>Removal takes effect at the next company login.</strong> Keycloak checks
   the groups only when the person logs in through authentik. While the
   person's Keycloak session lasts, a new MEHO login reuses it and does
   not ask authentik. A login that is still running keeps working, and so
   does a long login for Claude Code (an offline login, up to 48 hours
   without use). To cut
   access now, also sign the person out in Keycloak, or disable the user
-  there: open <strong>Users &gt;</strong> the person <strong>&gt; Sessions</strong>, click
-  <strong>Logout all sessions</strong>, then <strong>Revoke</strong> on any row of type
-  <strong>Offline</strong>. A MEHO token already issued stays valid until it
-  expires, which takes a few minutes.</li>
-<li><strong>MFA is authentik's job.</strong> Keycloak does not check it again. Turn on
-  MFA in authentik for everyone who uses MEHO.</li>
-<li><strong>The emergency way in when authentik is down.</strong> The local Keycloak
+  there. In the Keycloak admin console, open <strong>Users &gt;</strong> the person:</p>
+<ul>
+<li><strong>Consents</strong>: click <strong>Revoke</strong> on every <code>meho-*</code> client. This
+  ends the long logins: <code>meho-cli</code> (command line), <code>meho-mcp-code</code>
+  (Claude Code), <code>meho-mcp-desktop</code> (Claude Desktop) and <code>meho-mcp</code>
+  (other MCP clients). The <strong>Sessions</strong> tab often shows nothing for
+  these logins, so the Consents tab is the one that counts.</li>
+<li><strong>Sessions</strong>: click <strong>Logout all sessions</strong>. This ends the
+  browser login.</li>
+</ul>
+<p>A MEHO token already issued stays valid until it expires, which
+takes a few minutes.
+- <strong>MFA is authentik's job.</strong> Keycloak does not check it again. Turn on
+  MFA in authentik for everyone who uses MEHO
+  (<a href="#4-turn-on-mfa">Part 1, step 4</a>).
+- <strong>The emergency way in when authentik is down.</strong> The local Keycloak
   accounts still work. With the built-in Keycloak, these are the two
   people the install made (their passwords are in the Secret
-  <code>&lt;release&gt;-core-first-login</code>). Two ways:<ul>
-<li>Set <code>coreKeycloak.companyLogin.autoRedirect: false</code> and run
+  <code>&lt;release&gt;-core-first-login</code>). Two ways:
+- Set <code>coreKeycloak.companyLogin.autoRedirect: false</code> and run
   <code>helm upgrade</code>. Keycloak shows its own login form again. Set it
   back to <code>true</code> when authentik works again. With your own
   Keycloak, clear <strong>Default Identity Provider</strong> on the
   <strong>Identity Provider Redirector</strong> instead (Part "Your own
-  Keycloak", step 2.4).</li>
-<li>For one login only: open the Keycloak login address with an
+  Keycloak", step 2.4).
+- For one login only: open the Keycloak login address with an
   empty <code>kc_idp_hint=</code> added at the end. Keycloak then shows its
   login form instead of sending you to authentik. MEHO's own login
   screens do not add this, so do it by hand: start the web console
   login, copy the Keycloak address (it starts with
   <code>https://&lt;host&gt;/auth/realms/meho/protocol/openid-connect/auth?</code>)
   from the browser's developer tools, add <code>&amp;kc_idp_hint=</code>, and
-  open it in the same browser.</li>
-</ul>
-</li>
-<li><strong>A company user with the same name as a local account.</strong> If an
+  open it in the same browser.
+- <strong>A company user with the same name as a local account.</strong> If an
   authentik user has the user name or email of a local Keycloak account
   (for example <code>admin</code>), Keycloak does not link the two by itself. It
   asks the person to prove that they own the local account first, for
-  example with its password.</li>
-<li><strong>Group changes:</strong> to move a person to another role, move them to
+  example with its password.
+- <strong>Group changes:</strong> to move a person to another role, move them to
   another group in authentik. The next company login gives the new
-  role.</li>
-<li><strong>Turning the company login off.</strong> Setting
+  role.
+- <strong>Turning the company login off.</strong> Setting
   <code>coreKeycloak.companyLogin.enabled: false</code> does not remove the login
   from Keycloak. To show the local login form again, keep <code>enabled</code> on
-  and set <code>autoRedirect: false</code>.</li>
+  and set <code>autoRedirect: false</code>.</p>
+</li>
 </ul>
 <h3 id="reach-the-keycloak-admin-console">Reach the Keycloak admin console<a class="headerlink" href="#reach-the-keycloak-admin-console" title="Permanent link">&para;</a></h3>
 <p>The steps above that sign a person out, or add the two rights, need the
@@ -4269,9 +4318,19 @@ Keycloak admin console. With the built-in Keycloak:</p>
 <td>Keep one group per person in authentik.</td>
 </tr>
 <tr>
-<td>Keycloak asks for a name or an email</td>
-<td>authentik did not send that field.</td>
-<td>Give the person a first name, a last name and an email in authentik.</td>
+<td>Keycloak asks for a last name at the first login</td>
+<td>authentik sends one name only. Keycloak puts it into the first name.</td>
+<td>Nothing to fix. The person types a last name once.</td>
+</tr>
+<tr>
+<td>Keycloak asks for an email</td>
+<td>authentik did not send an email.</td>
+<td>Give the person an email in authentik.</td>
+</tr>
+<tr>
+<td>The install waits, and Keycloak stays in <code>Init</code></td>
+<td>The CA ConfigMap is missing. Check with <code>kubectl get events -n &lt;namespace&gt;</code> and look for <code>FailedMount ... configmap "company-login-ca" not found</code>.</td>
+<td>Create the ConfigMap (Part 2, step 1). Keycloak then starts by itself.</td>
 </tr>
 </tbody>
 </table>
