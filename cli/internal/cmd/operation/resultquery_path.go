@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/evoila/meho/cli/internal/output"
 )
 
 // Path mode of `meho operation result-query` (#4888): the --path read of a
@@ -71,7 +73,7 @@ func printPathReadResult(w io.Writer, r *ResultQueryResult) {
 	if r.ValueType == "array" {
 		end := r.Offset + r.ReturnedRows
 		fmt.Fprintf(w, "%s — path %q (array) — items %d..%d of %d, returned %d\n",
-			r.HandleID, *r.Path, r.Offset, end, r.TotalRows, r.ReturnedRows)
+			output.SafeText(r.HandleID), *r.Path, r.Offset, end, r.TotalRows, r.ReturnedRows)
 		if r.ReturnedRows == 0 {
 			fmt.Fprintln(w, "  (empty window — the offset is past the end of the array)")
 			return
@@ -83,7 +85,7 @@ func printPathReadResult(w io.Writer, r *ResultQueryResult) {
 		printTextPart(w, r)
 		return
 	}
-	fmt.Fprintf(w, "%s — path %q (%s)\n", r.HandleID, *r.Path, r.ValueType)
+	fmt.Fprintf(w, "%s — path %q (%s)\n", output.SafeText(r.HandleID), *r.Path, output.SafeText(r.ValueType))
 	if len(r.Value) == 0 {
 		return
 	}
@@ -96,7 +98,7 @@ func printPathReadResult(w io.Writer, r *ResultQueryResult) {
 func printTextPart(w io.Writer, r *ResultQueryResult) {
 	end := r.Offset + *r.ReturnedChars
 	fmt.Fprintf(w, "%s — path %q (string) — chars %d..%d of %d, returned %d\n",
-		r.HandleID, *r.Path, r.Offset, end, *r.TotalChars, *r.ReturnedChars)
+		output.SafeText(r.HandleID), *r.Path, r.Offset, end, *r.TotalChars, *r.ReturnedChars)
 	if r.Truncated {
 		fmt.Fprintf(w, "  note: more follows — continue with --offset %d\n", end)
 	}
@@ -109,7 +111,7 @@ func printTextPart(w io.Writer, r *ResultQueryResult) {
 		printIndentedJSON(w, r.Value)
 		return
 	}
-	fmt.Fprintln(w, text)
+	fmt.Fprintln(w, output.SafeLines(text))
 }
 
 // printRows pretty-prints each row on its own.
@@ -122,12 +124,13 @@ func printRows(w io.Writer, rows []json.RawMessage) {
 // printIndentedJSON re-indents the raw bytes without decoding them, so a
 // number keeps every digit the backplane stored (decoding into `any` would
 // turn an integer above 2^53 into a rounded float64). Bytes that are not
-// valid JSON print as they are.
+// valid JSON print as they are. Control, bidi and other characters a
+// terminal does not print as text show as visible escapes.
 func printIndentedJSON(w io.Writer, raw json.RawMessage) {
 	var buf bytes.Buffer
 	if err := json.Indent(&buf, raw, "", "  "); err != nil {
-		fmt.Fprintln(w, string(raw))
+		fmt.Fprintln(w, output.SafeLines(string(raw)))
 		return
 	}
-	fmt.Fprintln(w, buf.String())
+	fmt.Fprintln(w, output.SafeLines(buf.String()))
 }

@@ -361,10 +361,8 @@ usable for the rest.
 
 A fresh ingest stores the four write ops with
 `requires_approval=false` (the parser gives `POST` / `PUT` the
-`caution` level). Turn approval on after every ingest, either with
-the one-shot script described in
-[`github-write-ops-approval.md`](./github-write-ops-approval.md) or
-with `meho connector edit-op` (there is **no** `meho operation
+`caution` level). Turn approval on after every ingest with
+`meho connector edit-op` (there is **no** `meho operation
 annotate` verb):
 
 ```bash
@@ -959,7 +957,7 @@ log — the same pattern every meho agent runtime uses.
 | `github-app-credential.md` operator recipe | producer | landed at T2 [#1222](https://github.com/evoila/meho/issues/1222) |
 | `gh/3` catalog entry | producer | landed (T3), in the digit-prefix form (T8) |
 | `gh.composite.pr_status_summary` | producer | landed (T4) |
-| `requires_approval=true` on 4 write ops | producer | landed (T5) as the one-shot script in `backend/scripts/annotate_github_write_ops.py` |
+| `requires_approval=true` on 4 write ops | producer | landed (T5); now done with `meho connector edit-op` (Step 6) |
 | Parser extension to inline `#/components/responses/*` | producer | landed (T7) — Step 4's live ingest works |
 | `meho-prod` App provisioned on the `evoila` org | consumer | pending — applied by the dogfooding lab operator before first-day on-ramp |
 | Operator follows this runbook end to end against `evoila/meho` PR #754 in ≤45 min | consumer | pending — the closing-comment artefact on Initiative #1220 |

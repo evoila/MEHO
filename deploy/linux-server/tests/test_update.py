@@ -362,6 +362,61 @@ class UpdateFlowTests(UpdateTestCase):
         self.assertIn("This run updates it to 0.37.0.", result.stdout)
 
 
+class KeycloakConsoleUpdateTests(UpdateTestCase):
+    """The update keeps the state of meho-host keycloak-console: an open
+    Keycloak admin console stays open, a closed one stays closed. meho-host
+    writes the state into the key keycloak_console of the install record
+    (test_meho_host_keycloak_console.py), and the update writes the values
+    file again from the record."""
+
+    CONSOLE_LINE = '    "keycloak_console": false,\n'
+
+    def set_console(self, line: str) -> None:
+        record = self.machine.host_path(INSTALL_RECORD)
+        text = record.read_text()
+        self.assertIn(self.CONSOLE_LINE, text)
+        record.write_text(text.replace(self.CONSOLE_LINE, line))
+
+    def console(self) -> tuple[object, str]:
+        """keycloak_console of the record, and the lines of coreKeycloak.ingress
+        in the values file."""
+        record = json.loads(self.host_text(INSTALL_RECORD))
+        values = self.host_text(PLACE_VALUES)
+        start = values.index("  ingress:\n")
+        end = values.index("\n", start + len("  ingress:\n")) + 1
+        return record["options"]["keycloak_console"], values[start:end]
+
+    def test_a_first_install_keeps_the_console_closed(self) -> None:
+        self.assertEqual((False, "  ingress:\n    exposeAdmin: false\n"), self.console())
+
+    def test_an_open_console_stays_open(self) -> None:
+        self.set_console('    "keycloak_console": true,\n')
+
+        self.assert_succeeds(self.machine.run("--confirm-backup"))
+
+        self.assertEqual((True, "  ingress:\n    exposeAdmin: true\n"), self.console())
+
+    def test_a_closed_console_stays_closed(self) -> None:
+        self.assert_succeeds(self.machine.run("--confirm-backup"))
+
+        self.assertEqual((False, "  ingress:\n    exposeAdmin: false\n"), self.console())
+
+    def test_a_record_of_an_older_install_sh_keeps_the_console_closed(self) -> None:
+        self.set_console("")
+
+        self.assert_succeeds(self.machine.run("--confirm-backup"))
+
+        self.assertEqual((False, "  ingress:\n    exposeAdmin: false\n"), self.console())
+
+    def test_a_value_changed_by_hand_stops_the_update(self) -> None:
+        self.set_console('    "keycloak_console": "yes",\n')
+
+        self.assert_fails_once(
+            self.machine.run("--confirm-backup"), "cannot use: keycloak_console", HINT
+        )
+        self.assertNotIn(HELM_UPGRADE, self.machine.calls())
+
+
 class AnswersTests(InstallTestCase):
     """An install with its own answers, updated on a machine whose own name
     and random tenant id changed since."""

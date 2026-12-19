@@ -1,0 +1,10 @@
+{
+  "name": "meho-license-tools",
+  "version": "0.0.0",
+  "description": "The license-checker that dependency-license-check.yml runs. Installed with `npm ci --ignore-scripts` from the committed lock. Not published.",
+  "private": true,
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "license-checker": "25.0.1"
+  }
+}

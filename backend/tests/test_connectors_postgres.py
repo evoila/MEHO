@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import re
 import threading
 import time
 import uuid
@@ -60,8 +61,10 @@ from meho_backplane.connectors.postgres import (
     assert_read_only_sql,
 )
 from meho_backplane.connectors.postgres import connector as connector_module
+from meho_backplane.connectors.postgres import queries as queries_module
 from meho_backplane.connectors.postgres import session as session_module
 from meho_backplane.connectors.postgres.connector import _classify_fingerprint_error
+from meho_backplane.connectors.postgres.queries import CURATED_SETTINGS
 from meho_backplane.connectors.postgres.session import (
     ALLOWED_FIRST_KEYWORDS,
     DEFAULT_STATEMENT_TIMEOUT_MS,
@@ -771,6 +774,154 @@ async def test_activity_omits_query_text(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "query" not in result["sessions"][0]
 
 
+def test_activity_sql_reads_only_a_hidden_flag_from_the_query_text() -> None:
+    """The query text is compared on the server; only a boolean comes back."""
+    selected = queries_module._ACTIVITY_SQL.split("FROM", 1)[0]
+    assert "AS details_hidden" in selected
+    assert not re.search(r"^\s*query\s*,?$", selected, re.MULTILINE)
+
+
+@pytest.mark.asyncio
+async def test_activity_with_hidden_sessions_is_not_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A login without pg_read_all_stats sees other sessions with no state.
+
+    Those rows must not read as "not idle": the answer says it is not complete.
+    """
+    conn = _FakeConn(
+        fetch_result=[
+            {"pid": 1, "state": "active", "details_hidden": False},
+            {"pid": 2, "state": None, "details_hidden": True},
+            {"pid": 3, "state": None, "details_hidden": True},
+        ]
+    )
+    _patch_connection(monkeypatch, conn)
+    result = await PostgresConnector().activity(_make_operator(), _PgTarget(), {})
+    assert result["hidden_sessions"] == 2
+    assert result["complete"] is False
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [{"pid": 1, "state": "idle", "details_hidden": False}],
+        # A NULL flag is not a hidden session (the SQL folds NULL to false).
+        [{"pid": 1, "state": "idle", "details_hidden": None}],
+    ],
+)
+@pytest.mark.asyncio
+async def test_activity_with_every_session_visible_is_complete(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]
+) -> None:
+    """No hidden session (also an empty list) gives complete=true."""
+    _patch_connection(monkeypatch, _FakeConn(fetch_result=rows))
+    result = await PostgresConnector().activity(_make_operator(), _PgTarget(), {})
+    assert result["hidden_sessions"] == 0
+    assert result["complete"] is True
+
+
+@pytest.mark.asyncio
+async def test_settings_lists_names_the_server_did_not_return(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unknown or unreadable name is listed in missing, never dropped silently."""
+    conn = _FakeConn(fetch_result=[{"name": "work_mem", "setting": "4096"}])
+    _patch_connection(monkeypatch, conn)
+    result = await PostgresConnector().settings(
+        _make_operator(),
+        _PgTarget(),
+        {"names": ["work_mem", "no_such_setting", "Work_Mem", "no_such_setting"]},
+    )
+    assert [row["name"] for row in result["settings"]] == ["work_mem"]
+    # Names are matched as written, and an asked name is listed once.
+    assert result["missing"] == ["no_such_setting", "Work_Mem"]
+    assert result["complete"] is False
+
+
+@pytest.mark.asyncio
+async def test_settings_curated_set_with_an_empty_answer_is_not_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty pg_settings answer is never a complete curated read."""
+    _patch_connection(monkeypatch, _FakeConn(fetch_result=[]))
+    result = await PostgresConnector().settings(_make_operator(), _PgTarget(), {})
+    assert result["settings"] == []
+    assert result["missing"] == list(CURATED_SETTINGS)
+    assert result["complete"] is False
+
+
+@pytest.mark.asyncio
+async def test_settings_with_every_name_returned_is_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every asked name has a row: complete=true and nothing missing."""
+    rows = [{"name": name, "setting": "x"} for name in CURATED_SETTINGS]
+    _patch_connection(monkeypatch, _FakeConn(fetch_result=rows))
+    result = await PostgresConnector().settings(_make_operator(), _PgTarget(), {})
+    assert result["missing"] == []
+    assert result["complete"] is True
+
+
+@pytest.mark.asyncio
+async def test_second_tenant_reads_with_its_own_operator_and_own_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two tenants on one connector: each call connects as its own operator.
+
+    The second tenant's partial answer does not change the first tenant's.
+    """
+    other = Operator(
+        sub="op-reads-pg-b",
+        name="PG Reads Operator B",
+        email=None,
+        raw_jwt="op.reads.pg.b.jwt",
+        tenant_id=UUID("00000000-0000-0000-0000-0000000000d4"),
+        tenant_role=TenantRole.OPERATOR,
+    )
+    target_b = _PgTarget(secret_ref="targets/b/pg")
+    target_b.tenant_id = other.tenant_id
+    conn_a = _FakeConn(fetch_result=[{"name": "work_mem", "setting": "4096"}])
+    conn_b = _FakeConn(fetch_result=[])
+    connect = AsyncMock(side_effect=[conn_a, conn_b])
+    monkeypatch.setattr(connector_module, "connect_read_only", connect)
+
+    operator_a = _make_operator()
+    result_a = await PostgresConnector().settings(
+        operator_a, _PgTarget(secret_ref="targets/a/pg"), {"names": ["work_mem"]}
+    )
+    result_b = await PostgresConnector().settings(other, target_b, {"names": ["work_mem"]})
+
+    assert result_a["complete"] is True
+    assert result_b["complete"] is False
+    assert result_b["missing"] == ["work_mem"]
+    assert connect.await_args_list[0].args[1] is operator_a
+    assert connect.await_args_list[1].args[1] is other
+    assert connect.await_args_list[1].args[0].tenant_id == other.tenant_id
+
+
+@pytest.mark.asyncio
+async def test_activity_and_settings_never_carry_the_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A made-up password reaches asyncpg only, never a result or a log line."""
+    conn = _FakeConn(fetch_result=[{"pid": 1, "name": "work_mem", "details_hidden": True}])
+    monkeypatch.setattr(session_module.asyncpg, "connect", AsyncMock(return_value=conn))
+    install_fake_client(monkeypatch, secret={"username": "pg_ro", "password": _CANARY_PASSWORD})
+    target = _PgTarget(secret_ref="targets/op-reads/pg")
+
+    with structlog.testing.capture_logs() as logs:
+        activity = await PostgresConnector().activity(_make_operator(), target, {})
+        settings = await PostgresConnector().settings(
+            _make_operator(), target, {"names": ["work_mem", "ssl"]}
+        )
+
+    assert activity["complete"] is False
+    assert settings["missing"] == ["ssl"]
+    assert _CANARY_PASSWORD not in repr(activity) + repr(settings) + repr(logs)
+
+
 @pytest.mark.asyncio
 async def test_replication_primary_reports_standbys_with_lag_seconds_and_lsn_text(
     monkeypatch: pytest.MonkeyPatch,
@@ -965,6 +1116,20 @@ async def test_fingerprint_unreachable_maps_to_not_reachable(
     assert fp.extras["error"] == "OSError: connect_failed"
     assert fp.reason == "connect_failed"
     assert "connection refused" not in fp.extras["error"]
+
+
+@pytest.mark.asyncio
+async def test_fingerprint_with_no_row_is_not_reachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No fingerprint row is a broken answer, never a reachable server with no version."""
+    conn = _FakeConn(fetchrow_result=None, fetch_result=[{"name": "app", "size_bytes": 1}])
+    _patch_connection(monkeypatch, conn)
+    fp = await PostgresConnector().fingerprint(_PgTarget(), _make_operator())
+    assert fp.reachable is False
+    assert fp.version is None
+    assert fp.extras["error"].startswith("ValueError")
+    assert conn.closed is True
 
 
 @pytest.mark.asyncio

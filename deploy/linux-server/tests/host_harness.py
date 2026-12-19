@@ -388,7 +388,9 @@ RKE2_STUB = textwrap.dedent("""\
 # only to the Go template the bundle uses, and the two public certificates
 # of the console's TLS Secret only to the template of the check, which
 # prints tls.crt, the line "#ca.crt" and ca.crt; any other request for
-# Secret content fails, so the bundle cannot read them in another way.
+# Secret content fails, so the bundle cannot read them in another way. The
+# paths of the Ingress meho (kube_ingress_paths) are the answer to the
+# template of the keycloak-console line: "<path>|<Service>|<port>" each.
 KUBECTL_STUB = textwrap.dedent("""\
     rc=$(cat "$MEHO_FAKE/kubectl_rc")
     [ "$rc" = 0 ] || exit "$rc"
@@ -413,6 +415,9 @@ KUBECTL_STUB = textwrap.dedent("""\
         exit 1 ;;
       *"get secrets"*) cat "$MEHO_FAKE/kube_secret_names" ;;
       *"get all,"*) cat "$MEHO_FAKE/kube_objects" ;;
+      *"get ingress meho -o jsonpath="*)
+        cat "$MEHO_FAKE/kube_ingress_paths"
+        exit "$(cat "$MEHO_FAKE/kube_ingress_rc")" ;;
       *"get events"*) cat "$MEHO_FAKE/kube_events" ;;
       *"describe node"*) cat "$MEHO_FAKE/kube_node_describe" ;;
       *) echo "error: the fake kubectl does not know: $*" >&2; exit 1 ;;
@@ -460,6 +465,11 @@ DEFAULT_ANSWERS = {
         "3h          Normal   Started   pod/meho-keycloak-0   Started container keycloak\n"
     ),
     "kube_node_describe": "Name:   meho.example.com\nConditions:   Ready True\n",
+    # The paths of the Ingress meho with the Keycloak admin console closed.
+    "kube_ingress_paths": (
+        "/|meho|8000\n/auth/realms/meho|meho-keycloak|8080\n/auth/resources|meho-keycloak|8080\n"
+    ),
+    "kube_ingress_rc": "0",
     "rke2_rc": "0",
     "rke2_cert_table": certificate_table(
         ("client-admin.crt", "system:admin", 365, "OK"),

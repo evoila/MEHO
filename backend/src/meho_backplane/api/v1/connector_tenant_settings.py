@@ -41,7 +41,9 @@ rows, and its own rows are the switch); 409 ``connector_id_ambiguous`` when
 two or more stored connectors have this id text (the message names each
 of them, and nothing is read or stored). A tenant that a call runs a
 built-in operation for can always turn it off here. Every change writes
-one audit row (``meho_connector_tenant_setting``).
+one audit row (``meho_connector_tenant_setting``). The two writes need a
+person with ``tenant_admin``: a service or runner login gets 403
+``human_principal_required``.
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import status as http_status
 from pydantic import BaseModel, ConfigDict
 
+from meho_backplane.api.v1.connectors_ingest import require_admin_person
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import authorize_tenant_scope, require_role
 from meho_backplane.operations.tenant_operation_settings import (
@@ -71,7 +74,7 @@ __all__ = ["TenantSettingBody", "router"]
 router = APIRouter(prefix="/api/v1/connectors", tags=["connectors"])
 
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
-_require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
+_require_admin_person = Depends(require_admin_person)
 _TENANT_QUERY = Query(
     default=None,
     description=(
@@ -165,7 +168,7 @@ async def set_tenant_operation_setting_endpoint(
     connector_id: str,
     op_id: str,
     body: TenantSettingBody,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
     tenant_id: UUID | None = _TENANT_QUERY,
 ) -> TenantOperationSettingItem:
     """Turn one built-in operation on or off for the tenant, or back to the install default.
@@ -194,7 +197,7 @@ async def set_tenant_group_setting_endpoint(
     connector_id: str,
     group_key: str,
     body: TenantSettingBody,
-    operator: Operator = _require_admin,
+    operator: Operator = _require_admin_person,
     tenant_id: UUID | None = _TENANT_QUERY,
 ) -> TenantGroupSettingResponse:
     """Turn every built-in operation in one group on or off for the tenant, or back to default."""

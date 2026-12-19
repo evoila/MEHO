@@ -77,8 +77,8 @@ Ops:
 | `postgres.schemas` | `pg_namespace` | user schemas (system + `information_schema` excluded) |
 | `postgres.tables` | `pg_stat_user_tables` + size helpers | vacuum/analyze stats + total/table/index bytes |
 | `postgres.indexes` | `pg_stat_user_indexes` + `pg_relation_size` | scan counters + index size |
-| `postgres.activity` | `pg_stat_activity` | sessions; **query text omitted** (may hold literal secrets) |
-| `postgres.settings` | `pg_settings` | curated set by default; `names` filter overrides |
+| `postgres.activity` | `pg_stat_activity` | sessions; **query text omitted** (may hold literal secrets); `complete: false` when some sessions are hidden from the login |
+| `postgres.settings` | `pg_settings` | curated set by default; `names` filter overrides; names with no row are listed in `missing` |
 | `postgres.replication` | `pg_stat_replication` + `pg_stat_wal_receiver` + `pg_is_in_recovery()` / `pg_last_xact_replay_timestamp()` | physical streaming replication health + standby lag; symmetric (standbys on the primary, `wal_receiver` on the standby); LSNs cast to canonical `X/Y` text, `*_lag` as float seconds; **`conninfo` omitted** (holds the primary DSN) |
 | `postgres.query` | any read-only statement | first-keyword allowlisted + admin functions denied + no superuser role + server read-only; row-capped |
 
@@ -245,6 +245,16 @@ operator-less probe path resolves here), `tcp_unreachable` (`OSError`), and
   TLS-required target is registered.
 - `postgres.activity` deliberately omits the in-flight `query` text (it can
   contain literal credential values); state/wait/timing columns are returned.
+  A login without `pg_read_all_stats` sees other roles' sessions with no
+  state, wait or timing. The server compares the query text with
+  `<insufficient privilege>` and sends back only the `details_hidden` flag;
+  the answer counts those rows in `hidden_sessions` and sets `complete: false`,
+  so "no idle-in-transaction session" is never read from a partial list.
+- `postgres.settings` lists every asked name with no row in `missing` and sets
+  `complete: false`. `pg_settings` leaves out a name it does not know and a
+  setting the login may not read, so a gap is not proof the setting is unset.
+- `fingerprint()` treats a missing fingerprint row as a broken answer
+  (`reachable: false`), never a reachable server with no version.
 - Catalog stats are per-database — pass `database` to inspect a database other
   than the default `postgres`.
 

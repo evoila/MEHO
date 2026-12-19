@@ -137,24 +137,24 @@ func postProbe(
 // the explicit "what did this connector report just now?" answer
 // and want every field visible.
 func printFingerprint(w io.Writer, fp *api.FingerprintResult) {
-	fmt.Fprintf(w, "%-14s %s\n", "vendor:", fp.Vendor)
-	fmt.Fprintf(w, "%-14s %s\n", "product:", fp.Product)
+	fmt.Fprintf(w, "%-14s %s\n", "vendor:", output.SafeText(fp.Vendor))
+	fmt.Fprintf(w, "%-14s %s\n", "product:", output.SafeText(fp.Product))
 	if v := strDeref(fp.Version); v != "" {
-		fmt.Fprintf(w, "%-14s %s\n", "version:", v)
+		fmt.Fprintf(w, "%-14s %s\n", "version:", output.SafeText(v))
 	}
 	if b := strDeref(fp.Build); b != "" {
-		fmt.Fprintf(w, "%-14s %s\n", "build:", b)
+		fmt.Fprintf(w, "%-14s %s\n", "build:", output.SafeText(b))
 	}
 	if e := strDeref(fp.Edition); e != "" {
-		fmt.Fprintf(w, "%-14s %s\n", "edition:", e)
+		fmt.Fprintf(w, "%-14s %s\n", "edition:", output.SafeText(e))
 	}
 	fmt.Fprintf(w, "%-14s %t\n", "reachable:", fp.Reachable)
 	// Render in the same RFC3339Z shape the backend's
 	// model_dump(mode="json") emits.
 	fmt.Fprintf(w, "%-14s %s\n", "probed_at:", fp.ProbedAt.UTC().Format("2006-01-02T15:04:05Z"))
-	fmt.Fprintf(w, "%-14s %s\n", "probe_method:", fp.ProbeMethod)
+	fmt.Fprintf(w, "%-14s %s\n", "probe_method:", output.SafeText(fp.ProbeMethod))
 	if fp.Extras != nil && len(*fp.Extras) > 0 {
-		fmt.Fprintf(w, "%-14s %s\n", "extras:", formatProbeExtras(*fp.Extras))
+		fmt.Fprintf(w, "%-14s %s\n", "extras:", output.SafeText(formatProbeExtras(*fp.Extras)))
 	}
 }
 

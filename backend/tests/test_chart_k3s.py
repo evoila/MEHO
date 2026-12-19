@@ -120,11 +120,12 @@ def test_values_k3s_wires_the_console_secret() -> None:
         assert env[name]["valueFrom"]["secretKeyRef"]["name"] == "meho-core-ui-auth"
 
 
-def test_values_k3s_turns_on_the_network_rules_of_keycloak_and_openbao() -> None:
+def test_values_k3s_lets_traefik_into_keycloak_but_not_openbao() -> None:
     docs = _render()
-    keycloak_from = docs["NetworkPolicy/meho-keycloak"]["spec"]["ingress"][0]["from"]
+    assert "NetworkPolicy/meho-keycloak" in docs
+    login_from = docs["NetworkPolicy/meho-keycloak-ingress"]["spec"]["ingress"][0]["from"]
     vault_from = docs["NetworkPolicy/meho-vault"]["spec"]["ingress"][0]["from"]
-    assert _FROM_KUBE_SYSTEM in keycloak_from
+    assert login_from == [_FROM_KUBE_SYSTEM]
     assert _FROM_KUBE_SYSTEM not in vault_from
 
 

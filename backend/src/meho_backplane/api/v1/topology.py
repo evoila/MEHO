@@ -152,7 +152,7 @@ from meho_backplane.db.models import (
     GraphEdgeKind,
     GraphNode,
 )
-from meho_backplane.operations.deny_reasons import READ_SCOPE_DENIED
+from meho_backplane.operations.live_read_gate import LiveReadDeniedError
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.topology.annotate import (
     AutoEdgeDeletionError,
@@ -185,7 +185,6 @@ from meho_backplane.topology.query import (
     released_edge_properties,
 )
 from meho_backplane.topology.refresh import RefreshResult, refresh_target_topology
-from meho_backplane.topology.refresh_read_scope import RefreshReadScopeDeniedError
 from meho_backplane.topology.resolvers import NodeNotFoundError, resolve_node
 from meho_backplane.topology.schemas import (
     TopologyDiffResult,
@@ -750,8 +749,12 @@ async def refresh(
     changes (both fields null).
 
     A service login with a read scope refreshes only targets inside that
-    scope. For any other target it gets 403 ``read_scope_denied``, and
-    MEHO does not call the connector.
+    scope. For any other target it gets 403 ``read_scope_denied``. An agent
+    needs a grant that lets it run ``topology.refresh`` on the target at
+    once; else it gets 403 ``agent_no_grant`` or ``agent_grant_denied``.
+    In a hosted agent run, the run's agent needs that grant. A revoked
+    agent login gets 403 ``policy_denied``. In each case MEHO does not
+    call the connector.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_REFRESH,
@@ -765,10 +768,10 @@ async def refresh(
         raise _no_matching_connector_http(target.product, exc) from exc
     except AmbiguousConnectorResolution as exc:
         raise _ambiguous_connector_http(target.product, exc) from exc
-    except RefreshReadScopeDeniedError as exc:
+    except LiveReadDeniedError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail={"error": READ_SCOPE_DENIED, "message": exc.reason},
+            detail={"error": exc.code, "message": exc.reason},
         ) from exc
     _log.info(
         "topology_refresh_route_completed",

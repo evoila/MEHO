@@ -496,9 +496,20 @@ upgrade_os_packages() {
 # install_os_packages <file>: only on the appliance (form-2 design, section
 # 7, step 3; form-1 design, section 7).
 install_os_packages() {
+    local log
     unpack_os_packages "$1"
     read_os_packages_index "$OS_PACKAGES_WORK"
     upgrade_os_packages "$OS_PACKAGES_WORK"
+    # CIS 6.1.4.1 wants files in /var/log at 0640 or less, but apt sets
+    # history.log and eipp.log.xz back to 0644, eipp.log.xz even on the dry
+    # run in upgrade_os_packages. The first start set them to 0640 once
+    # (at_most_0640 in firststart.sh), so the update does it again after the
+    # last apt run. Links stay as they are, so chmod never follows one.
+    for log in "${HOST_ROOT}"/var/log/apt/*; do
+        if [[ -f $log && ! -L $log ]]; then
+            chmod u-x,g-wx,o-rwx "$log"
+        fi
+    done
     remove_os_packages_work
     trap - EXIT
     if [[ -f ${HOST_ROOT}${REBOOT_REQUIRED_FILE} ]]; then

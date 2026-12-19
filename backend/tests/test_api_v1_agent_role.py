@@ -131,6 +131,16 @@ _ADMIN_WRITES: list[tuple[str, str, str, dict[str, Any] | None]] = [
     ("principal-unblock", "DELETE", "/api/v1/principals/blocked/demo", None),
 ]
 
+# Only a person may make these changes. That check runs before the role check,
+# so an agent login gets human_principal_required, not insufficient_role.
+_PERSON_ONLY_PATHS: frozenset[str] = frozenset(
+    {
+        "/api/v1/runner-principals/demo/write-allowlist",
+        "/api/v1/agent-principals/demo/revoke",
+        "/api/v1/checks/assignment/demo",
+    }
+)
+
 
 @pytest.fixture(autouse=True)
 def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
@@ -253,7 +263,7 @@ async def test_agent_token_is_refused_on_tenant_admin_writes(
     response = await _send(ac, method, path, body, _admin_token(key, principal_kind="agent"))
 
     assert response.status_code == 403, response.text
-    if path.startswith(_PERSON_FIRST_PREFIXES) or path.endswith("/write-allowlist"):
+    if path.startswith(_PERSON_FIRST_PREFIXES) or path in _PERSON_ONLY_PATHS:
         # Only a person may do these writes; that check runs before the role check.
         assert response.json()["detail"].startswith("human_principal_required")
     else:

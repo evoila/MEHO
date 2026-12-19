@@ -50,6 +50,10 @@ Exports:
   ``<soapenv:Fault>`` body and carries the parsed fault on an exception.
   The core error builders use it to fill ``upstream_fault``, so it must not
   live in a connector folder.
+* :mod:`meho_backplane.connectors._shared.url_safety` — ``vendor_segment``
+  and ``vendor_path`` check each value a connector puts into a vendor URL
+  path and refuse ``..``, ``/``, ``%2f`` and other unsafe values with a
+  fixed error that never holds the value.
 
 New cross-connector shared modules land alongside these — keep each
 module focused on a single concern (auth, retries, pagination, etc.)

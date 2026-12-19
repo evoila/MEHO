@@ -4,6 +4,8 @@
 """The open runner enrollment route has limits and always leaves its audit row.
 
 * One source address gets 429 after the per-minute limit; the answer text is fixed.
+  These tests set the clock, so a real minute change cannot reset the count.
+* A new minute starts a new count; another source address has its own count.
 * A code over 256 characters gets 403 with no database read.
 * The audit row "enrollment started" is saved with the claim. When it cannot
   be written, Keycloak is not called and the same code and key work on a retry.
@@ -87,6 +89,30 @@ def valkey() -> Iterator[FakeValkey]:
         yield fake
 
 
+#: The first second of a one-minute window (a multiple of 60).
+_WINDOW_START = 1_700_000_040.0
+
+
+class FakeClock:
+    """The time the limits read; a test moves it with :meth:`advance`."""
+
+    def __init__(self, now: float) -> None:
+        self.now = now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock() -> Iterator[FakeClock]:
+    fake = FakeClock(_WINDOW_START)
+    with patch(f"{LIMITS}.time.time", fake):
+        yield fake
+
+
 def _set_limit(monkeypatch: pytest.MonkeyPatch, value: int) -> None:
     monkeypatch.setenv("RUNNER_ENROLL_RATE_PER_MINUTE", str(value))
     get_settings.cache_clear()
@@ -103,18 +129,59 @@ _STARTED = "runner.principal.key_enrollment_started"
 
 @pytest.mark.asyncio
 async def test_a_source_over_the_limit_gets_429_with_a_fixed_text(
-    client: TestClient, valkey: FakeValkey, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, valkey: FakeValkey, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _set_limit(monkeypatch, 3)
+    clock.advance(59)  # the last second of the minute
     answers = [client.post(_ENROLL, json={"enrollment_code": "x"}) for _ in range(5)]
     assert [a.status_code for a in answers] == [422, 422, 422, 429, 429]
     assert answers[3].json() == {"detail": "enrollment_rate_limited"}
-    assert 1 <= int(answers[3].headers["Retry-After"]) <= 60
+    assert answers[3].headers["Retry-After"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_a_new_minute_starts_a_new_count(
+    client: TestClient, valkey: FakeValkey, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_limit(monkeypatch, 2)
+
+    def statuses(count: int) -> list[int]:
+        return [
+            client.post(_ENROLL, json={"enrollment_code": "x"}).status_code for _ in range(count)
+        ]
+
+    assert statuses(3) == [422, 422, 429]
+    first = client.post(_ENROLL, json={"enrollment_code": "x"})
+    assert first.headers["Retry-After"] == "60"
+    clock.advance(59)  # still the same minute
+    assert statuses(1) == [429]
+    clock.advance(1)  # the next minute
+    assert statuses(3) == [422, 422, 429]
+    clock.advance(60 * 5)  # some minutes later
+    assert statuses(3) == [422, 422, 429]
+
+
+@pytest.mark.asyncio
+async def test_each_source_address_has_its_own_count(
+    valkey: FakeValkey, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from meho_backplane.auth.runner_enrollment_limits import (
+        EnrollRateLimitError,
+        enforce_enroll_request_limit,
+    )
+
+    _set_limit(monkeypatch, 1)
+    await enforce_enroll_request_limit("192.0.2.1")
+    with pytest.raises(EnrollRateLimitError):
+        await enforce_enroll_request_limit("192.0.2.1")
+    await enforce_enroll_request_limit("192.0.2.2")
+    with pytest.raises(EnrollRateLimitError):
+        await enforce_enroll_request_limit("192.0.2.2")
 
 
 @pytest.mark.asyncio
 async def test_the_limit_comes_before_the_body_check_and_zero_turns_it_off(
-    client: TestClient, valkey: FakeValkey, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, valkey: FakeValkey, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _set_limit(monkeypatch, 1)
     assert client.post(_ENROLL, content=b"{not json").status_code == 422
