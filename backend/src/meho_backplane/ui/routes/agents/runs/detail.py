@@ -61,7 +61,7 @@ from meho_backplane.agent.invocation import (
 from meho_backplane.agent.run_events import RunEventsView, read_run_events
 from meho_backplane.auth.operator import Operator
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.agents.runs.operator import resolve_run_reader
 from meho_backplane.ui.routes.agents.runs.views import project_detail_to_view
 from meho_backplane.ui.templating import get_templates
@@ -170,14 +170,7 @@ def build_runs_detail_router() -> APIRouter:
             events = await read_run_events(operator, handle, audit_path=request.url.path)
             context = _build_context(detail, csrf_token=csrf_token, events=events)
         response = get_templates().TemplateResponse(request, template_name, context)
-        response.set_cookie(
-            key=CSRF_COOKIE_NAME,
-            value=csrf_token,
-            httponly=False,
-            secure=True,
-            samesite="strict",
-            path="/ui",
-        )
+        set_csrf_cookie(response, csrf_token)
         return response
 
     return router

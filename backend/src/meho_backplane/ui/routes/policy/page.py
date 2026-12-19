@@ -55,8 +55,7 @@ from meho_backplane.policy.model import AGENT_COLUMNS, CELL_LEVELS, cells_of
 from meho_backplane.policy.service import KEEP_REVISIONS, builtin_install_document, list_history
 from meho_backplane.policy.store import _documents
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.policy.edit import (
     POLICY_NEEDS_ADMIN,
     explain_form,

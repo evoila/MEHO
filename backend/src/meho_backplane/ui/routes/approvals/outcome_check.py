@@ -69,7 +69,7 @@ def build_outcome_check_router() -> APIRouter:
         note: str = Form(default="", max_length=MAX_REASON_LENGTH),
     ) -> HTMLResponse:
         """Record the check, then render the detail modal again."""
-        operator = await _routes._resolve_operator(session)
+        operator = await _routes.lift_ui_operator(session)
         try:
             async with get_sessionmaker()() as db_session:
                 await mark_outcome_checked(

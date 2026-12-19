@@ -43,6 +43,7 @@ from tests.test_ui_approvals import (
     _HX_HEADERS,
     _RESOLVE_OPERATOR,
     _REVIEWER_SUB,
+    _SOFT_LIFT,
     _TENANT_A,
     _authenticated_client,
     _bff_env,  # noqa: F401 -- autouse fixture: pins the BFF env for these tests
@@ -93,11 +94,18 @@ def _waiting_ops(body: str) -> list[str]:
 
 
 def _get_list(url: str, resolve_operator: AsyncMock) -> str:
-    """GET a list *url*, with *resolve_operator* standing in for the person check."""
+    """GET a list *url*, with *resolve_operator* standing in for the person check.
+
+    It stands in for both lifts: the page's role check and the shared soft
+    lift the Pending tab uses for the "waiting for you" order.
+    """
     session_id = _seed_session_sync(tenant_id=_TENANT_A)
     with respx.mock(assert_all_called=False):
         client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new=resolve_operator):
+        with (
+            patch(_RESOLVE_OPERATOR, new=resolve_operator),
+            patch(_SOFT_LIFT, new=resolve_operator),
+        ):
             response = client.get(url, headers=_HX_HEADERS)
     assert response.status_code == 200, response.text
     return response.text

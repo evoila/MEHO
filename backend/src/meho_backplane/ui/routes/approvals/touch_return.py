@@ -258,7 +258,7 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
             url=login_location(_back_page(touch)), status_code=status.HTTP_302_FOUND
         )
     await require_ui_operator(request, session)
-    operator = await _routes._resolve_operator(session)
+    operator = await _routes.lift_ui_operator(session)
     result, nonce, presence = await _touch_result(
         request, pending=pending, state=state, idp_error=idp_error, operator=operator
     )
@@ -321,7 +321,7 @@ async def finish_touch(
     if session.session_id != session_id:
         log.warning("ui_approval_touch_other_session", session_ref=session_ref(session_id))
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=_OTHER_SESSION_DETAIL)
-    operator = await _routes._resolve_operator(session)
+    operator = await _routes.lift_ui_operator(session)
     assert touch.result is not None
     recorded = [touch.result]
 

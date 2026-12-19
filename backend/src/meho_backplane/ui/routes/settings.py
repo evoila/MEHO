@@ -104,10 +104,9 @@ from meho_backplane.instance_settings.service import (
 from meho_backplane.targets.schemas import TargetCreate
 from meho_backplane.ui.auth.human import ensure_ui_human
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.reason import MAX_REASON_CHARS, clean_reason
-from meho_backplane.ui.roles import resolve_ui_operator
-from meho_backplane.ui.routes.connectors.operator import lift_operator_from_session
+from meho_backplane.ui.roles import lift_ui_operator, resolve_ui_operator
 from meho_backplane.ui.templating import get_templates
 
 __all__ = [
@@ -195,7 +194,7 @@ async def require_ui_settings_admin(
     The person check runs first, as on the REST import, so an agent,
     service or runner login learns the real reason.
     """
-    operator = await lift_operator_from_session(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     ensure_ui_human(operator)
     if _may_use_settings(operator):
         return operator
@@ -332,14 +331,7 @@ def _render(
     response = get_templates().TemplateResponse(
         request, template, {"csrf_token": csrf_token, **context}, status_code=status_code
     )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -412,7 +404,7 @@ async def _page_handler(
     not JSON. The preview and the apply answer such a person with JSON, as
     they are not pages.
     """
-    operator = await lift_operator_from_session(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     ensure_ui_human(operator)
     if not _may_use_settings(operator):
         _log.info(

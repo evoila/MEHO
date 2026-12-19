@@ -17,7 +17,6 @@ import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Final
 
-from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from meho_backplane.auth.caller_record import CALLER_KIND_KEY, caller_record_on
@@ -58,7 +57,6 @@ from meho_backplane.operations.approved_reveal import runs_when_called_again
 from meho_backplane.operations.grant_approval import is_rights_change, platform_admin_reason
 from meho_backplane.operations.people_behind import entries_of, people_behind_line
 from meho_backplane.operations.platform_admin_card import card_for_reader
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME
 from meho_backplane.ui.references import (
     OperationRef,
     resolve_operations,
@@ -81,7 +79,6 @@ __all__ = [
     "project_outcome",
     "project_request_to_view",
     "project_run_envelope",
-    "set_csrf_cookie",
 ]
 
 #: DaisyUI badge modifier per request status, for the history view's pill.
@@ -685,23 +682,3 @@ async def parked_request_chain(
             db_session, tenant_id=tenant_id, work_ref=row.work_ref
         )
     return _chain_position(positions.get(row.id))
-
-
-def set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the ``meho_csrf`` double-submit cookie on *response*.
-
-    Mirrors the SameSite=Strict + Secure + non-HttpOnly posture every UI
-    surface's CSRF cookie carries (HTMX must read it to populate
-    ``X-CSRF-Token``; the HMAC binding to the session id defeats the
-    cookie-injection vector JS-read would otherwise open). The cookie value
-    MUST equal the token the rendered modal echoes via ``hx-headers`` -- the
-    CSRF middleware rejects a mismatch.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )

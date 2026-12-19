@@ -79,7 +79,9 @@ from ._fresh_sign_in_proof import fresh_proof
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _TENANT_B = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 _ADMIN_SUB = "admin-b"
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes.lift_ui_operator"
+#: The shared soft lift the Pending tab uses for the "waiting for you" order.
+_SOFT_LIFT = "meho_backplane.ui.roles.lift_ui_operator"
 _HX_HEADERS = {"HX-Request": "true"}
 
 #: The tenant's stored policy when the import was planned, and after a change.
@@ -367,7 +369,8 @@ def _pending_tab(operator: Operator) -> str:
     with respx.mock(assert_all_called=False):
         client = TestClient(console_app(), follow_redirects=False)
         client.cookies.set(SESSION_COOKIE_NAME, str(session_id))
-        with patch(_RESOLVE_OPERATOR, new=AsyncMock(return_value=operator)):
+        lift = AsyncMock(return_value=operator)
+        with patch(_RESOLVE_OPERATOR, new=lift), patch(_SOFT_LIFT, new=lift):
             response = client.get("/ui/approvals/list?tab=pending", headers=_HX_HEADERS)
     assert response.status_code == 200, response.text
     return response.text

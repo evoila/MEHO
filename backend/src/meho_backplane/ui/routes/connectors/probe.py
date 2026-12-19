@@ -93,7 +93,7 @@ from meho_backplane.operations._errors_target_secret import target_secret_error_
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.targets.secret_field_map import check_secret_field_map_sources
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.detail import _project_target
 from meho_backplane.ui.routes.connectors.operator import resolve_operator_or_403
 from meho_backplane.ui.templating import get_templates
@@ -295,14 +295,7 @@ async def _do_probe(
         "connectors/_fingerprint_card.html",
         context,
     )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

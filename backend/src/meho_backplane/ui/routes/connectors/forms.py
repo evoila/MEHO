@@ -98,7 +98,7 @@ from meho_backplane.targets.high_risk import high_risk_view
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.targets.schemas import TargetCreate, TargetUpdate
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.forms_declared import (
     DeclaredForm,
     check_declared,
@@ -124,23 +124,6 @@ __all__ = [
 ]
 
 _log = structlog.get_logger(__name__)
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Mirror the chassis CSRF cookie posture for the modal renders.
-
-    Same attributes T1's list / detail / probe renders set so the
-    freshly-minted double-submit token lines up with the cookie the
-    browser sends back on the form submit.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _product_options() -> list[str]:
@@ -220,7 +203,7 @@ async def render_create_modal(
         "connectors/_create_modal.html",
         _build_form_context(csrf_token, mode="create"),
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -281,7 +264,7 @@ async def render_edit_modal(
         "connectors/_edit_modal.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -717,7 +700,7 @@ async def render_delete_modal(
         "connectors/_delete_modal.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -806,5 +789,5 @@ def _render_form_with_errors(
         context,
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response

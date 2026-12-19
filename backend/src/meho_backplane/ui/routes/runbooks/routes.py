@@ -77,7 +77,7 @@ RBAC
 Both routes require ``operator`` minimum, enforced by
 :func:`~meho_backplane.ui.auth.middleware.require_ui_operator`. The
 admin-vs-operator distinction the opacity-floor branch needs is resolved
-by re-verifying the session's access token (see :func:`_resolve_role`),
+by re-verifying the session's access token (see :func:`resolve_ui_operator`),
 not carried on the session row.
 
 References
@@ -95,11 +95,11 @@ from dataclasses import dataclass
 from typing import Annotated, Final, Literal
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import StringConstraints
 
-from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.operator import TenantRole
 from meho_backplane.runbooks.run_service import RunbookRunService
 from meho_backplane.runbooks.schemas import (
     ListTemplatesFilter,
@@ -110,17 +110,10 @@ from meho_backplane.runbooks.service import (
     RunbookTemplateService,
     TemplateNotFoundError,
 )
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.auth.refresh import (
-    SESSION_EXPIRED_DETAIL,
-    load_fresh_session,
-    verify_access_token_with_refresh,
-)
-from meho_backplane.ui.auth.session_ref import session_ref
-from meho_backplane.ui.auth.tenant import TenantChangedError, TenantRemovedError
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.query_filters import EMPTY_STR_TO_NONE
+from meho_backplane.ui.roles import resolve_ui_operator
 from meho_backplane.ui.routes.kb.render import pygments_css, render_markdown
 from meho_backplane.ui.routes.runbooks.driver import register_driver_routes
 from meho_backplane.ui.routes.runbooks.editor_routes import register_editor_routes
@@ -170,89 +163,19 @@ class _DetailView:
     steps_rendered: list[dict[str, object]]
 
 
-async def _resolve_role(session_ctx: UISessionContext) -> Operator | None:
-    """Re-verify the session's access token to lift the operator's role.
-
-    :class:`UISessionContext` carries ``operator_sub`` + ``tenant_id`` only,
-    so the admin-vs-operator distinction the opacity floor needs is resolved
-    by decrypting the stored access token and re-running the chassis JWT
-    chain (the same lift
-    :mod:`meho_backplane.ui.routes.connectors.operator` performs) through
-    :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`,
-    which silently refreshes once on the ``token_expired`` 401 before
-    re-verifying -- so an expired-but-refreshable token lifts the real role
-    instead of degrading the operator to the restricted view mid-session.
-
-    Fails **soft** for a *recoverable-later* hiccup (session row vanished
-    between the middleware check and here, JWKS transiently unreachable, a
-    malformed / bad-signature stored token, identity mismatch on the decoded
-    token): returns ``None`` so the caller treats the request as a plain
-    operator (no admin privilege). The opacity-floor branch is the safe
-    default; a transiently-unavailable role lift must never 5xx the read
-    surface.
-
-    The one exception is a **terminal** ``session_expired`` -- the BFF
-    session's access token aged out and its refresh failed, so the row is
-    dead and can never mint a fresh token. That must **not** degrade to the
-    restricted view: doing so silently drops a genuine ``tenant_admin`` onto
-    the opacity banner ("complete a run to unlock"), non-deterministically
-    per browser as each session's token expires (#2114). It is re-raised so
-    the app-level ``session_expired`` handler
-    (:mod:`meho_backplane.ui.auth.errors`) redirects the browser to
-    re-authenticate; after re-login the fresh token lifts the real role.
-    """
-    try:
-        decrypted = await load_fresh_session(session_ctx.session_id)
-        if decrypted is None:
-            return None
-        settings = get_settings()
-        _refreshed, operator = await verify_access_token_with_refresh(
-            decrypted,
-            expected_audience=settings.keycloak_audience,
-            request_tenant=session_ctx.tenant_id,
-        )
-    except (TenantChangedError, TenantRemovedError):
-        raise
-    except Exception as exc:
-        if (
-            isinstance(exc, HTTPException)
-            and exc.status_code == status.HTTP_401_UNAUTHORIZED
-            and exc.detail == SESSION_EXPIRED_DETAIL
-        ):
-            raise
-        log.info(
-            "ui_runbooks_role_lift_unavailable",
-            session_ref=session_ref(session_ctx.session_id),
-            reason=type(exc).__name__,
-        )
-        return None
-    # A token whose identity diverges from the session row is a security
-    # anomaly; treat it as "no admin" rather than honouring the elevated
-    # claim. The write surfaces (T2/T3) will gate hard; this read surface
-    # degrades to the restricted view.
-    if operator.sub != session_ctx.operator_sub or operator.tenant_id != session_ctx.tenant_id:
-        log.warning(
-            "ui_runbooks_role_lift_identity_mismatch",
-            session_sub=session_ctx.operator_sub,
-            token_sub=operator.sub,
-        )
-        return None
-    return operator
-
-
 async def _is_admin(session_ctx: UISessionContext) -> bool:
     """Resolve whether the session's operator is a ``tenant_admin``.
 
-    Thin wrapper over :func:`_resolve_role` returning just the admin verdict --
+    Thin wrapper over :func:`resolve_ui_operator` returning just the admin verdict --
     the catalog + list-fragment renders need the boolean (to show / hide the
     lifecycle row actions) but not the full :class:`Operator`. Fails soft to
     ``False`` (operator privileges) for a transient lift failure, so the row
     actions are hidden whenever the role lift can't complete. A terminal
-    ``session_expired`` propagates (via :func:`_resolve_role`) to the re-auth
+    ``session_expired`` propagates (via :func:`resolve_ui_operator`) to the re-auth
     redirect rather than degrading. The POST handlers re-check server-side, so
     a hidden-but-forged action is still a 403.
     """
-    operator = await _resolve_role(session_ctx)
+    operator = await resolve_ui_operator(session_ctx)
     return operator is not None and operator.effective_tenant_role == TenantRole.TENANT_ADMIN
 
 
@@ -273,23 +196,6 @@ def _render_steps(template: ShowTemplateResponse) -> list[dict[str, object]]:
         }
         for step in template.steps
     ]
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the JS-readable CSRF cookie on *response* (shared posture).
-
-    Mirrors the kb / dashboard surfaces: not ``HttpOnly`` (HTMX must read
-    it to echo ``X-CSRF-Token`` on any future state-changing request),
-    ``Secure`` + ``SameSite=Strict``, scoped to ``/ui``.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 async def _list_summaries(
@@ -334,7 +240,7 @@ async def _render_index(
     if request.headers.get("HX-Request") == "true":
         return get_templates().TemplateResponse(request, "runbooks/_list.html", context)
     response = get_templates().TemplateResponse(request, "runbooks/index.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -354,7 +260,7 @@ async def _render_list_fragment(
     403s the action. Filter swaps and the post-action ``runbooks-refresh``
     reload both re-render via this path, so a missing cookie refresh breaks the
     catalog row action on the second interaction. Mirrors the cookie posture of
-    :func:`_render_index` / :func:`_render_detail` (mint -> ``_set_csrf_cookie``).
+    :func:`_render_index` / :func:`_render_detail` (mint -> ``set_csrf_cookie``).
     """
     summaries = await _list_summaries(session.tenant_id, status, target_kind)
     csrf_token = mint_csrf_token(str(session.session_id))
@@ -368,7 +274,7 @@ async def _render_list_fragment(
         "active_surface": "runbooks",
     }
     response = get_templates().TemplateResponse(request, "runbooks/_list.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -387,7 +293,7 @@ async def _render_detail(
     collapses to the restricted state for an operator -- the same
     anti-enumeration posture the REST ``show`` route uses.
 
-    Soft-fail visibility (#2112). :func:`_resolve_role` returns the resolved
+    Soft-fail visibility (#2112). :func:`resolve_ui_operator` returns the resolved
     :class:`Operator` on a clean lift (admin or plain operator) and ``None``
     ONLY on a degraded lift -- a JWKS hiccup, a session-reload miss, a
     malformed stored token, or a token/session identity mismatch. A genuine
@@ -398,10 +304,10 @@ async def _render_detail(
     bypass doesn't exist"). We thread that as ``admin_lift_degraded`` so the
     restricted view can surface a diagnostic affordance (a note + a retry)
     instead of silently downgrading. A terminal ``session_expired`` never
-    reaches here -- :func:`_resolve_role` re-raises it to the app-level
+    reaches here -- :func:`resolve_ui_operator` re-raises it to the app-level
     re-auth redirect (#2114).
     """
-    operator = await _resolve_role(session)
+    operator = await resolve_ui_operator(session)
     is_admin = operator is not None and operator.effective_tenant_role == TenantRole.TENANT_ADMIN
     admin_lift_degraded = operator is None
     detail = await _resolve_detail(session, slug, version, is_admin=is_admin)
@@ -431,7 +337,7 @@ async def _render_detail(
         "page_title": f"{detail.template.slug} · Runbooks",
     }
     response = get_templates().TemplateResponse(request, "runbooks/detail.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

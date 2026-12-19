@@ -77,8 +77,7 @@ from meho_backplane.ui.auth.routes import (
 from meho_backplane.ui.auth.session_ref import session_ref
 from meho_backplane.ui.auth.touch_token import TOUCH_OK
 from meho_backplane.ui.auth.verifier_store import TouchFlow
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.approvals.step_limit import mark_refused, refuse_touch_start
 from meho_backplane.ui.routes.approvals.touch import _account_url, _to_keycloak
 from meho_backplane.ui.routes.approvals.touch_result import TOUCH_RESULT_TEXT

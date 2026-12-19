@@ -75,7 +75,7 @@ from meho_backplane.topology.health import (
 from meho_backplane.topology.identity_mode import not_legacy_scope
 from meho_backplane.topology.query import TopologyNodeListEntry, list_nodes
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.topology.path_queries import fetch_path_subgraph
 from meho_backplane.ui.routes.topology.queries import (
     DEFAULT_OVERLAY_DEPTH,
@@ -696,24 +696,6 @@ def _build_full_template_context(
     return base
 
 
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Pin the CSRF cookie on the response.
-
-    Same posture as the T1 tabular surface and the T2 full-graph
-    surface -- the cookie is intentionally not ``HttpOnly`` so HTMX
-    can read it to populate ``X-CSRF-Token`` on subsequent state-
-    changing actions.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
-
-
 async def _load_tenant_health_map(
     db_session: AsyncSession,
     tenant_id: uuid.UUID,
@@ -829,7 +811,7 @@ async def _render_full_inventory(
     context["health_summary"] = _summarize_health(node_ids, edges, health_map)
     template_name = "topology/_graph_data_island.html" if htmx_fragment else "topology/graph.html"
     response = get_templates().TemplateResponse(request, template_name, context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -897,7 +879,7 @@ async def _render_dependents_or_dependencies_overlay(
     )
     template_name = "topology/_graph_data_island.html" if htmx_fragment else "topology/graph.html"
     response = get_templates().TemplateResponse(request, template_name, context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -962,7 +944,7 @@ async def _render_path_overlay(
     )
     template_name = "topology/_graph_data_island.html" if htmx_fragment else "topology/graph.html"
     response = get_templates().TemplateResponse(request, template_name, context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -1004,7 +986,7 @@ def _render_overlay_error(
         context,
         status_code=status_code,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

@@ -73,7 +73,7 @@ SERVICE_SUB = "svc-probe-7"
 APPROVER_SUB = "person-probe-3"
 _AT_STEP = {"at": "step"}
 _MODULE = __name__
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.approvals.routes.lift_ui_operator"
 #: The words of a reason that lets a call run at once; never on a waiting step's row.
 RUNS_AT_ONCE = "runs at once"
 #: The stored reason of a wait the step rule makes; ``{}`` is the rule.

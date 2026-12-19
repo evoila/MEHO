@@ -829,7 +829,7 @@ async def _handle_logout_page(request: Request) -> Response:
     cookie there is nothing to sign out: 302 to the login page.
     """
     # Imported here: ``meho_backplane.ui.csrf`` imports this package.
-    from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+    from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 
     session_id = read_session_cookie(request.scope)
     if not session_id:
@@ -840,14 +840,7 @@ async def _handle_logout_page(request: Request) -> Response:
         "auth/sign_out.html",
         {"csrf_token": csrf_token, "sign_out_url": _LOGOUT_PATH},
     )
-    page.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(page, csrf_token)
     page.headers["cache-control"] = "no-store"
     return page
 

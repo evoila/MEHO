@@ -6483,7 +6483,7 @@ in-process (same in-process-audit binding the REST routes get).
 #3282).** The console decide path carries the **same** access model the
 Bearer REST plane adopted in #3243/#3270, reached through the *same*
 shared service gate rather than a console-local role check. The BFF
-reconstructs the full `Operator` via `_resolve_operator` →
+reconstructs the full `Operator` via `lift_ui_operator` →
 `verify_access_token_with_refresh` → `_operator_from_claims` (which lifts
 the orthogonal `approver` flag, `Operator.approver`; MEHO does not read an
 `approver` claim, and no role gives the flag today), then calls
@@ -6931,12 +6931,13 @@ the `sm:` width (640 px) as the switch point.
   order.
 - **The person check can fail.** The list pages are open with the session
   alone. To know who may approve, the Pending tab also checks the
-  session's sign-in (`routes._operator_or_none`, the same check the modal
-  makes). When that check fails for any reason (a session that ended, a
-  tenant switched in another tab, the sign-in service not reachable), the
-  list shows its plain order with no badge, and logs
-  `ui_approvals_waiting_order_skipped`. It never shows the badge without a
-  real check.
+  session's sign-in (the shared `ui.roles.resolve_ui_operator`). When the
+  token check cannot finish (the sign-in service not reachable, a bad
+  token), the list shows its plain order with no badge, and logs
+  `ui_role_lift_unavailable`. A session that ended or is gone, a token of
+  another person or tenant, or a tenant switched in another tab answers
+  401 (or reloads in the new tenant) instead of a list. It never shows the
+  badge without a real check.
 - **Rows.** Below `sm` a row stacks: the text wraps instead of being cut
   (`[overflow-wrap:anywhere] sm:truncate`), so the person sees who asks
   for what, and the Review / View button fills the row as a large touch

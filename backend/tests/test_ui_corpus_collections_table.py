@@ -217,7 +217,7 @@ def _client_with_role(
 
     The minted JWT drives BOTH the ``resolve_role_probe`` /
     ``resolve_operator_or_403`` role gate AND the corpus
-    ``_resolve_operator`` tenant-scope seam, so one token wires the whole
+    ``lift_ui_operator`` tenant-scope seam, so one token wires the whole
     handler without a patch.
     """
     keypair, jwks = _make_keypair_and_jwks()

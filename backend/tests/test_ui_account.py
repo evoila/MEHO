@@ -43,17 +43,18 @@ import warnings
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import respx
 from cryptography.fernet import Fernet
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
 from meho_backplane.auth.jwt import clear_jwks_cache
-from meho_backplane.auth.operator import TenantRole
+from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker, reset_engine_for_testing
 from meho_backplane.db.models import Tenant, WebSession
 from meho_backplane.settings import get_settings
@@ -703,3 +704,62 @@ def test_revoke_logs_the_session_ref_not_the_id() -> None:
     serialised = repr(captured)
     assert str(other) not in serialised
     assert str(session_id) not in serialised
+
+
+# ---------------------------------------------------------------------------
+# Page render: a swapped or dead session fails closed
+# ---------------------------------------------------------------------------
+
+#: The token check the shared lift runs; patched to hand back a chosen login.
+_VERIFY_TOKEN = "meho_backplane.ui.roles.verify_access_token_with_refresh"
+_SOFT_LIFT = "meho_backplane.ui.roles.lift_ui_operator"
+
+
+def _account_operator(*, sub: str, tenant_id: uuid.UUID) -> Operator:
+    return Operator(
+        sub=sub,
+        raw_jwt="header.payload.signature",
+        tenant_id=tenant_id,
+        tenant_role=TenantRole.TENANT_ADMIN,
+    )
+
+
+@pytest.mark.parametrize(
+    ("sub", "tenant_id"),
+    [(_OP_OTHER, _TENANT_A), (_OP_SELF, _TENANT_B)],
+    ids=["another-person", "second-tenant"],
+)
+def test_account_token_not_the_sessions_answers_401(sub: str, tenant_id: uuid.UUID) -> None:
+    """A token of another person or tenant answers 401; the page never shows its role or tenants."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_tenant(_TENANT_B, "tenant-b")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A, operator_sub=_OP_SELF)
+    swapped = _account_operator(sub=sub, tenant_id=tenant_id)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(_VERIFY_TOKEN, new_callable=AsyncMock, return_value=(None, swapped)):
+            response = client.get("/ui/account")
+
+    assert response.status_code == 401
+    assert "ui_session_identity_mismatch" in response.text
+    assert "tenant_admin" not in response.text
+
+
+@pytest.mark.parametrize("detail", ["session_expired", "ui_session_required"])
+def test_account_dead_or_gone_session_answers_401(detail: str) -> None:
+    """A dead or gone session is passed on as 401, not shown with an 'unknown' role."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A, operator_sub=_OP_SELF)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(
+            _SOFT_LIFT,
+            new_callable=AsyncMock,
+            side_effect=HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail),
+        ):
+            response = client.get("/ui/account")
+
+    assert response.status_code == 401
+    assert detail in response.text

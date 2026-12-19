@@ -110,7 +110,7 @@ from meho_backplane.agents.service import (
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.rbac import ensure_human_principal
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.agents import starting_grants
 from meho_backplane.ui.routes.agents.form_saves import save_create, save_edit
 from meho_backplane.ui.routes.agents.views import _fetch_agent_or_404
@@ -136,18 +136,6 @@ NAME_MAX: int = 128
 IDENTITY_REF_MAX: int = 256
 SYSTEM_PROMPT_MAX: int = 64 * 1024
 TURN_BUDGET_MAX_LEN: int = 8
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Mirror the chassis CSRF cookie posture for the modal renders."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _validation_errors_by_field(exc: ValidationError) -> dict[str, str]:
@@ -201,7 +189,7 @@ async def render_create_modal(
         "agents/_create_modal.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -230,7 +218,7 @@ async def render_edit_modal(
         "enabled": agent.enabled,
     }
     response = get_templates().TemplateResponse(request, "agents/_edit_modal.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -250,7 +238,7 @@ async def render_delete_modal(
         "agent": {"name": agent.name},
     }
     response = get_templates().TemplateResponse(request, "agents/_delete_modal.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -567,5 +555,5 @@ def _render_form_with_errors(
         context,
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response

@@ -32,5 +32,5 @@ async def require_ui_approvals_access(
     # Imported here: the routes module includes the routers that use this check.
     from meho_backplane.ui.routes.approvals import routes
 
-    require_approvals_access(await routes._resolve_operator(session))
+    require_approvals_access(await routes.lift_ui_operator(session))
     return session

@@ -49,8 +49,9 @@ from meho_backplane.db.engine import get_raw_session
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.render import parked_request_chain, set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import lift_ui_operator
+from meho_backplane.ui.routes.approvals.render import parked_request_chain
 from meho_backplane.ui.routes.connectors.credential_follow import CardFollow, follow_approval
 from meho_backplane.ui.routes.connectors.credential_plan import (
     CredentialPlan,
@@ -60,7 +61,6 @@ from meho_backplane.ui.routes.connectors.credential_plan import (
     read_stored_status,
 )
 from meho_backplane.ui.routes.connectors.forms import target_page_path
-from meho_backplane.ui.routes.connectors.operator import lift_operator_from_session
 from meho_backplane.ui.routes.vault.routes import _vault_connector_id
 from meho_backplane.ui.routes.vault.scope_refusal import record_scope_refusal
 from meho_backplane.ui.routes.vault.writes import (
@@ -207,7 +207,7 @@ async def _store_credential(
     name: str,
 ) -> HTMLResponse:
     """Read the form, run ``vault.kv.put`` and render the card with the answer."""
-    operator = await lift_operator_from_session(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     target = await _load_target(db_session, session_ctx.tenant_id, name)
     plan = await plan_credential_card(operator, target)
     if plan.state != "form":
@@ -280,7 +280,7 @@ def build_credential_router() -> APIRouter:
         With ``approval``, the card follows that approval request. With
         ``seen`` too, an unchanged state that still waits answers 204.
         """
-        operator = await lift_operator_from_session(session_ctx)
+        operator = await lift_ui_operator(session_ctx)
         target = await _load_target(db_session, session_ctx.tenant_id, name)
         plan = await plan_credential_card(operator, target)
         follow = (

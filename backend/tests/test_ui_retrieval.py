@@ -24,7 +24,7 @@ Acceptance criteria on issue #1888:
 Suite shape mirrors ``test_ui_corpus.py``: ``_build_app`` wires StaticFiles,
 the BFF auth router, the UI surface router (retrieval ahead of stubs),
 ``UISessionMiddleware`` outermost + ``CSRFMiddleware`` next. The operator-
-reconstruction seam (``_resolve_operator``) is patched to return a constructed
+reconstruction seam (``lift_ui_operator``) is patched to return a constructed
 :class:`Operator` so the tests do not need a live Keycloak / JWKS round-trip;
 the in-process ``retrieve`` is mocked at the route's import so the tests focus
 on the UI layer (the substrate is exercised in the retriever's own tests).
@@ -96,7 +96,11 @@ _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 
 #: The route-module symbol patched so the handlers get an operator without a
 #: live JWKS round-trip.
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.retrieval.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.retrieval.routes.lift_ui_operator"
+
+#: The page render goes through the shared soft lift, which calls the lift
+#: in ``ui.roles``; patched there for the ``GET`` tests.
+_RESOLVE_OPERATOR_SOFT = "meho_backplane.ui.roles.lift_ui_operator"
 
 #: The route-module symbol the diagnostics handler calls; mocked to control the
 #: returned hit list / raised failure without a live corpus + embedder.
@@ -261,7 +265,7 @@ def _operator(
     tenant_id: uuid.UUID,
     sub: str = "op-42",
 ) -> Operator:
-    """Build an :class:`Operator` the patched ``_resolve_operator`` returns."""
+    """Build an :class:`Operator` the patched ``lift_ui_operator`` returns."""
     return Operator(
         sub=sub,
         raw_jwt="header.payload.signature",
@@ -339,7 +343,7 @@ def test_retrieval_index_renders_diagnostics_tab_active_and_empty_results() -> N
 
     with respx.mock(assert_all_called=False):
         client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
+        with patch(_RESOLVE_OPERATOR_SOFT, new_callable=AsyncMock, return_value=operator):
             response = client.get("/ui/retrieval")
 
     assert response.status_code == 200, response.text
@@ -374,7 +378,7 @@ def test_run_buttons_carry_in_flight_spinner_and_disable_attrs() -> None:
 
     with respx.mock(assert_all_called=False):
         client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
+        with patch(_RESOLVE_OPERATOR_SOFT, new_callable=AsyncMock, return_value=operator):
             response = client.get("/ui/retrieval")
 
     assert response.status_code == 200, response.text
@@ -420,7 +424,7 @@ def test_index_source_kind_datalists_enumerate_distinct_visible_values() -> None
 
     with respx.mock(assert_all_called=False):
         client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
+        with patch(_RESOLVE_OPERATOR_SOFT, new_callable=AsyncMock, return_value=operator):
             response = client.get("/ui/retrieval")
 
     assert response.status_code == 200, response.text
@@ -463,7 +467,7 @@ def test_index_datalists_are_tenant_scoped() -> None:
 
     with respx.mock(assert_all_called=False):
         client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
+        with patch(_RESOLVE_OPERATOR_SOFT, new_callable=AsyncMock, return_value=operator):
             response = client.get("/ui/retrieval")
 
     assert response.status_code == 200, response.text
@@ -496,7 +500,7 @@ def test_index_datalists_exclude_other_principals_user_scoped_memory() -> None:
 
     with respx.mock(assert_all_called=False):
         client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
+        with patch(_RESOLVE_OPERATOR_SOFT, new_callable=AsyncMock, return_value=operator):
             response = client.get("/ui/retrieval")
 
     assert response.status_code == 200, response.text
@@ -1209,7 +1213,7 @@ def test_index_renders_only_diagnostics_and_usage_tabs() -> None:
 
     with respx.mock(assert_all_called=False):
         client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
+        with patch(_RESOLVE_OPERATOR_SOFT, new_callable=AsyncMock, return_value=operator):
             response = client.get("/ui/retrieval")
 
     assert response.status_code == 200, response.text
@@ -1250,3 +1254,70 @@ def test_retrieval_usage_literal_before_any_param_route() -> None:
         idx = retrieval_paths.index(literal)
         for path in retrieval_paths[:idx]:
             assert "{" not in path, f"param route {path!r} precedes the literal {literal!r}"
+
+
+# ---------------------------------------------------------------------------
+# Page render: a swapped or dead session fails closed
+# ---------------------------------------------------------------------------
+
+#: The token check the shared lift runs; patched to hand back a chosen login.
+_VERIFY_TOKEN = "meho_backplane.ui.roles.verify_access_token_with_refresh"
+
+
+def test_index_token_of_a_second_tenant_answers_401() -> None:
+    """A token for another tenant is not the session's: 401, never a page with empty lists."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_tenant(_TENANT_B, "tenant-b")
+    _seed_document(tenant_id=_TENANT_B, source="kb", kind="kb-entry", source_id="kb-b")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+    other_tenant = _operator(tenant_id=_TENANT_B)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(_VERIFY_TOKEN, new_callable=AsyncMock, return_value=(None, other_tenant)):
+            response = client.get("/ui/retrieval")
+
+    assert response.status_code == 401
+    assert "ui_session_identity_mismatch" in response.text
+    assert '<option value="kb"></option>' not in response.text
+
+
+@pytest.mark.parametrize(
+    "detail", ["session_expired", "ui_session_required", "ui_session_identity_mismatch"]
+)
+def test_index_dead_or_swapped_session_answers_401(detail: str) -> None:
+    """A dead, gone or swapped session is passed on as 401, not rendered as a viewer."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(
+            _RESOLVE_OPERATOR_SOFT,
+            new_callable=AsyncMock,
+            side_effect=HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail),
+        ):
+            response = client.get("/ui/retrieval")
+
+    assert response.status_code == 401
+    assert detail in response.text
+
+
+def test_index_token_check_outage_renders_empty_datalists() -> None:
+    """When the token check cannot finish, the page still renders with empty lists."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_document(tenant_id=_TENANT_A, source="kb", kind="kb-entry", source_id="kb-1")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(
+            _RESOLVE_OPERATOR_SOFT,
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("key server down"),
+        ):
+            response = client.get("/ui/retrieval")
+
+    assert response.status_code == 200, response.text
+    assert 'id="retrieval-source-options"' in response.text
+    assert '<option value="kb"></option>' not in response.text

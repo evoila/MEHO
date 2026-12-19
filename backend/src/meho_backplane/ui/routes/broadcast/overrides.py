@@ -89,7 +89,7 @@ from meho_backplane.api.v1.broadcast_overrides import (
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_session
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.operator import resolve_operator_or_403
 from meho_backplane.ui.templating import get_templates
 
@@ -169,14 +169,7 @@ def _render_overrides(
         ),
         status_code=status_code,
     )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

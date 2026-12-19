@@ -15,7 +15,7 @@ chunks. Acceptance criteria on issue #1917:
   a banner naming the failed leg -- never an ungrounded answer.
 
 Suite shape mirrors ``tests/test_ui_corpus.py``: the same BFF session +
-CSRF + ``_resolve_operator`` patch harness. The ``ask_docs`` pipeline is
+CSRF + ``lift_ui_operator`` patch harness. The ``ask_docs`` pipeline is
 mocked at the route's ``run_ask_pipeline`` import (the in-process pipeline
 is exercised end-to-end in ``tests/test_ask_docs_route.py``); these tests
 focus on the UI layer -- the toggle, the answer render, and the fail-open
@@ -90,7 +90,7 @@ _BACKPLANE_URL = "https://meho.test"
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 
 #: Patched so the handlers get an entitled operator without a JWKS round-trip.
-_RESOLVE_OPERATOR = "meho_backplane.ui.routes.corpus.routes._resolve_operator"
+_RESOLVE_OPERATOR = "meho_backplane.ui.routes.corpus.routes.lift_ui_operator"
 #: The Ask-mode pipeline the handler calls; mocked to control the outcome
 #: (answer / classified leg failure + retrieved chunks) without a live corpus
 #: / model. The BFF uses the structured ``run_ask_pipeline_capturing_retrieval``

@@ -47,10 +47,8 @@ from meho_backplane.operations.meta_tools import call_operation, preview_operati
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.ui.auth.human import ensure_ui_human
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.routes.connectors.operator import (
-    lift_operator_from_session,
-    resolve_human_admin_or_403,
-)
+from meho_backplane.ui.roles import lift_ui_operator
+from meho_backplane.ui.routes.connectors.operator import resolve_human_admin_or_403
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_high_risk_router"]
@@ -66,7 +64,7 @@ async def _admin_or_platform_admin(request: Request) -> Operator:
     Admin gets through here too: the policy gate refuses the call, and the
     answer says in one sentence who may ask.
     """
-    operator = await lift_operator_from_session(await require_ui_session(request))
+    operator = await lift_ui_operator(await require_ui_session(request))
     if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

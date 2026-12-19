@@ -62,12 +62,11 @@ from meho_backplane.memory import (
 )
 from meho_backplane.memory.schemas import TARGET_SCOPED
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.memory._modal_shared import (
     TARGET_NAME_MAX_LENGTH,
     build_common_template_context,
     scope_label,
-    set_csrf_cookie,
 )
 from meho_backplane.ui.templating import get_templates
 

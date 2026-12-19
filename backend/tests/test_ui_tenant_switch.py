@@ -67,6 +67,7 @@ from meho_backplane.db.models import (
 )
 from meho_backplane.middleware import RequestContextMiddleware
 from meho_backplane.settings import get_settings
+from meho_backplane.ui import roles as ui_roles
 from meho_backplane.ui.auth import (
     SESSION_COOKIE_NAME,
     UISessionMiddleware,
@@ -91,7 +92,6 @@ from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRFMiddleware, mint_csrf_t
 from meho_backplane.ui.paths import static_root_dir
 from meho_backplane.ui.routes import build_router as build_ui_router
 from meho_backplane.ui.routes.broadcast import stream as stream_module
-from meho_backplane.ui.routes.kb import routes as kb_routes
 from meho_backplane.ui.templating import reset_templating_for_testing
 from tests._oidc_jwt_helpers import AUDIENCE, ISSUER, make_rsa_keypair, mint_token, public_jwks
 from tests._oidc_jwt_helpers import mock_discovery_and_jwks as _mock_discovery_and_jwks
@@ -595,7 +595,7 @@ def test_switch_while_a_write_runs_is_refused(
     )
     session_id = _seed_session(token, tenant_id=_TENANT_A)
     client = _client(session_id)
-    original_load = kb_routes.load_fresh_session
+    original_load = ui_roles.load_fresh_session
 
     async def _load_after_a_switch_in_another_tab(loaded_id: uuid.UUID) -> Any:
         await save_session_tenant(
@@ -603,7 +603,7 @@ def test_switch_while_a_write_runs_is_refused(
         )
         return await original_load(loaded_id)
 
-    monkeypatch.setattr(kb_routes, "load_fresh_session", _load_after_a_switch_in_another_tab)
+    monkeypatch.setattr(ui_roles, "load_fresh_session", _load_after_a_switch_in_another_tab)
 
     response = client.post(
         "/ui/kb/new",

@@ -86,7 +86,7 @@ from meho_backplane.operations.ingest.payload import (
 )
 from meho_backplane.operations.tenant_operation_settings import tenant_setting_reaches
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.reason import clean_reason
 from meho_backplane.ui.routes.approvals.sign_in import fresh_sign_in_url
 from meho_backplane.ui.routes.connectors.review_attributes import load_group_attributes
@@ -130,26 +130,6 @@ OP_ID_MAX = 2048
 #: Set on the "Edit rejected" panel of a refused edit (400 / 403), so
 #: ``static/src/app/review-op-edit-refused.js`` swaps it into the row.
 REVIEW_EDIT_REFUSED_HEADER: Final[str] = "Meho-Review-Edit-Refused"
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the ``meho_csrf`` double-submit cookie on *response*.
-
-    Value MUST equal the token the rendered markup echoes via
-    ``hx-headers`` or the CSRF middleware rejects the next per-op edit
-    submit. Same SameSite=Strict + Secure + non-HttpOnly posture every UI
-    surface's CSRF cookie carries (HTMX must read it to populate
-    ``X-CSRF-Token``). Re-minted on every fragment render so a long-lived
-    drawer never drifts from the cookie.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _validate_connector_id(connector_id: str) -> None:
@@ -457,7 +437,7 @@ async def render_review_drawer(
         "connectors/_review_drawer.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -549,7 +529,7 @@ async def render_group_body(
         "connectors/_review_group_body.html",
         context,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -810,7 +790,7 @@ async def _render_edited_row(
         suggested=attributes.suggestions.get(op_id),
         state_changed=state_changed,
     )
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

@@ -75,7 +75,7 @@ from meho_backplane.db.timestamps import as_utc
 from meho_backplane.targets.high_risk import high_risk_view
 from meho_backplane.targets.never_answered import NEVER_ANSWERED_TEXT, never_answered_ids
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.connectors.operator import (
     OperatorRoleProbe,
     resolve_role_probe,
@@ -402,14 +402,7 @@ async def _render(
         "connectors/_table_rows.html" if _is_htmx_request(request) else "connectors/list.html"
     )
     response = get_templates().TemplateResponse(request, template_name, context)
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

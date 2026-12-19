@@ -1070,7 +1070,7 @@ def test_detail_draft_shows_edit_affordance() -> None:
 # Role-lift failure on the detail read surface (#2114)
 #
 # The detail page recomputes the admin verdict per request by re-verifying the
-# session's stored access token (``_resolve_role``). A *terminal* session
+# session's stored access token (``resolve_ui_operator``). A *terminal* session
 # expiry (token aged out + refresh failed) must NOT silently degrade a genuine
 # ``tenant_admin`` onto the opacity-restricted banner -- it must propagate the
 # ``session_expired`` 401 so the app-level handler redirects to re-auth. A
@@ -1090,19 +1090,19 @@ def _build_app_with_session_expired_handler() -> FastAPI:
 @pytest.mark.asyncio
 async def test_resolve_role_reraises_session_expired() -> None:
     """A terminal ``session_expired`` propagates (not swallowed to ``None``)."""
-    from meho_backplane.ui.routes.runbooks.routes import _resolve_role
+    from meho_backplane.ui.roles import resolve_ui_operator
 
     ctx = UISessionContext(session_id=uuid.uuid4(), operator_sub=_OPERATOR_SUB, tenant_id=_TENANT_A)
     expired = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=SESSION_EXPIRED_DETAIL)
     with (
-        patch(f"{_RB_ROUTES}.load_fresh_session", AsyncMock(return_value=object())),
+        patch("meho_backplane.ui.roles.load_fresh_session", AsyncMock(return_value=object())),
         patch(
-            f"{_RB_ROUTES}.verify_access_token_with_refresh",
+            "meho_backplane.ui.roles.verify_access_token_with_refresh",
             AsyncMock(side_effect=expired),
         ),
         pytest.raises(HTTPException) as excinfo,
     ):
-        await _resolve_role(ctx)
+        await resolve_ui_operator(ctx)
     assert excinfo.value.status_code == status.HTTP_401_UNAUTHORIZED
     assert excinfo.value.detail == SESSION_EXPIRED_DETAIL
 
@@ -1110,20 +1110,20 @@ async def test_resolve_role_reraises_session_expired() -> None:
 @pytest.mark.asyncio
 async def test_resolve_role_soft_fails_on_non_session_expired_401() -> None:
     """A non-expiry verification failure still fails soft to ``None`` (operator)."""
-    from meho_backplane.ui.routes.runbooks.routes import _resolve_role
+    from meho_backplane.ui.roles import resolve_ui_operator
 
     ctx = UISessionContext(session_id=uuid.uuid4(), operator_sub=_OPERATOR_SUB, tenant_id=_TENANT_A)
     bad_signature = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="signature_verification_failed"
     )
     with (
-        patch(f"{_RB_ROUTES}.load_fresh_session", AsyncMock(return_value=object())),
+        patch("meho_backplane.ui.roles.load_fresh_session", AsyncMock(return_value=object())),
         patch(
-            f"{_RB_ROUTES}.verify_access_token_with_refresh",
+            "meho_backplane.ui.roles.verify_access_token_with_refresh",
             AsyncMock(side_effect=bad_signature),
         ),
     ):
-        assert await _resolve_role(ctx) is None
+        assert await resolve_ui_operator(ctx) is None
 
 
 def test_detail_session_expired_redirects_admin_to_reauth() -> None:
@@ -1142,9 +1142,9 @@ def test_detail_session_expired_redirects_admin_to_reauth() -> None:
     client.cookies.set(SESSION_COOKIE_NAME, str(session_id))
     expired = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=SESSION_EXPIRED_DETAIL)
     with (
-        patch(f"{_RB_ROUTES}.load_fresh_session", AsyncMock(return_value=object())),
+        patch("meho_backplane.ui.roles.load_fresh_session", AsyncMock(return_value=object())),
         patch(
-            f"{_RB_ROUTES}.verify_access_token_with_refresh",
+            "meho_backplane.ui.roles.verify_access_token_with_refresh",
             AsyncMock(side_effect=expired),
         ),
     ):
@@ -1203,7 +1203,7 @@ def test_detail_admin_sees_full_steps_banner_clause_truthful() -> None:
 def test_detail_soft_failed_admin_lift_surfaces_diagnostic() -> None:
     """A degraded admin role lift surfaces a diagnostic, not a silent downgrade.
 
-    When ``_resolve_role`` fails soft (JWKS unreachable / session-reload miss /
+    When ``resolve_ui_operator`` fails soft (JWKS unreachable / session-reload miss /
     identity mismatch) it returns ``None``. A genuine plain operator instead
     yields a non-``None`` operator, so ``None`` uniquely marks "the admin lift
     could not complete". The restricted detail view then renders the
@@ -1218,7 +1218,7 @@ def test_detail_soft_failed_admin_lift_surfaces_diagnostic() -> None:
     client = _authenticated_client(session_id)
     # Force the soft-fail branch: the lift returns None (as it does on a
     # transient JWKS/session hiccup or identity mismatch).
-    with patch(f"{_RB_ROUTES}._resolve_role", AsyncMock(return_value=None)):
+    with patch(f"{_RB_ROUTES}.resolve_ui_operator", AsyncMock(return_value=None)):
         response = client.get("/ui/runbooks/rotate-cert")
 
     assert response.status_code == 200, response.text

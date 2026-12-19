@@ -14,17 +14,12 @@ Initiative #341 (G10.4 Memory UI), Task #877 (T1). The chassis
   server-side; never trusts a client-supplied role hint),
 * the create / promote handlers T2 #878 will add on this same router.
 
-The dependency loads the encrypted session row through the shared
-refresh seam (:func:`~meho_backplane.ui.auth.refresh.load_fresh_session`),
-decrypts the access token, and re-runs it through
+The dependency uses the shared strict lift
+(:func:`~meho_backplane.ui.roles.lift_ui_operator`): it loads the session
+row, re-checks the access token through
 :func:`~meho_backplane.ui.auth.refresh.verify_access_token_with_refresh`
-(G0.25 #1694, adopted memory-wide by #2056) to produce a
-fully-validated :class:`Operator`. That seam silently refreshes once on
-the ``token_expired`` 401 and re-verifies before failing closed to
-``session_expired`` -- so an expired-but-refreshable access token on a
-memory write no longer leaks the raw ``token_expired`` body to the
-browser (#2088). The JWT chain caches the JWKS in process so the
-round-trip is local-only after the first hit.
+(refreshing once on ``token_expired``, #2088), and rejects a token whose
+identity differs from the session row.
 
 Why not store the role on the session row
 -----------------------------------------
@@ -55,21 +50,13 @@ recall handlers.
 
 from __future__ import annotations
 
-import structlog
-from fastapi import HTTPException, Request, status
+from fastapi import Request
 
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
-from meho_backplane.ui.auth.refresh import (
-    load_fresh_session,
-    verify_access_token_with_refresh,
-)
-from meho_backplane.ui.auth.session_ref import session_ref
+from meho_backplane.ui.roles import lift_ui_operator
 
 __all__ = ["build_read_operator", "resolve_ui_operator"]
-
-_log = structlog.get_logger(__name__)
 
 
 def build_read_operator(session_ctx: UISessionContext) -> Operator:
@@ -105,30 +92,6 @@ def build_read_operator(session_ctx: UISessionContext) -> Operator:
     )
 
 
-def _assert_token_matches_session(
-    operator: Operator,
-    session_ctx: UISessionContext,
-) -> None:
-    """Reject a token whose ``sub`` / ``tenant_id`` diverges from the session row.
-
-    A mismatch is a security anomaly (token swapped under the same
-    session row); it must surface as 401, not a silently-honoured
-    cross-identity read.
-    """
-    if operator.sub != session_ctx.operator_sub or operator.tenant_id != session_ctx.tenant_id:
-        _log.warning(
-            "ui_memory_session_identity_mismatch",
-            session_sub=session_ctx.operator_sub,
-            session_tenant_id=str(session_ctx.tenant_id),
-            token_sub=operator.sub,
-            token_tenant_id=str(operator.tenant_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_identity_mismatch",
-        )
-
-
 async def resolve_ui_operator(
     request: Request,
     session_ctx: UISessionContext | None = None,
@@ -147,6 +110,8 @@ async def resolve_ui_operator(
       this dependency runs; if the session row vanished between the
       middleware check and now (revoked / expired in the gap), this
       raises ``401`` with ``ui_session_required``.
+    * A token whose ``sub`` / tenant differs from the session row raises
+      ``401`` with ``ui_session_identity_mismatch``.
     * An expired-but-refreshable access token is refreshed once and the
       write proceeds; a refresh that itself fails raises ``401`` with
       ``session_expired`` (the BFF error handler maps it to a login
@@ -169,18 +134,4 @@ async def resolve_ui_operator(
     """
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
-    decrypted = await load_fresh_session(session_ctx.session_id)
-    if decrypted is None:
-        _log.info("ui_memory_session_gone", session_ref=session_ref(session_ctx.session_id))
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ui_session_required",
-        )
-    settings = get_settings()
-    _refreshed, operator = await verify_access_token_with_refresh(
-        decrypted,
-        expected_audience=settings.keycloak_audience,
-        request_tenant=session_ctx.tenant_id,
-    )
-    _assert_token_matches_session(operator, session_ctx)
-    return operator
+    return await lift_ui_operator(session_ctx)

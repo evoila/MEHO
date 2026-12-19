@@ -45,7 +45,7 @@ the cookie; the token is minted on render and **re-minted** on every
 re-render that follows a consumed POST (a validation error, or a fork
 notice). The prior token was consumed by the request, so both the cookie
 and the ``hx-headers`` echo must refresh or every subsequent HTMX call 403s.
-:func:`set_csrf_cookie` is the shared cookie-set the read surface also uses.
+:func:`~meho_backplane.ui.csrf.set_csrf_cookie` is the shared cookie-set every UI surface uses.
 
 References
 ----------
@@ -80,36 +80,17 @@ from meho_backplane.runbooks.service import (
     TemplateNotFoundError,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.templating import get_templates
 
 __all__ = [
     "build_editor_context",
     "empty_step",
     "handle_editor_submit",
-    "set_csrf_cookie",
     "template_to_form_steps",
 ]
 
 log = structlog.get_logger(__name__)
-
-
-def set_csrf_cookie(response: Response, csrf_token: str) -> None:
-    """Set the JS-readable CSRF cookie on *response* (shared posture).
-
-    Mirrors the kb / dashboard surfaces: not ``HttpOnly`` (HTMX must read it
-    to echo ``X-CSRF-Token`` on any future state-changing request), ``Secure``
-    + ``SameSite=Strict``, scoped to ``/ui``. Shared by the read surface and
-    the authoring surface so the cookie attributes never drift between them.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 @dataclass(frozen=True)

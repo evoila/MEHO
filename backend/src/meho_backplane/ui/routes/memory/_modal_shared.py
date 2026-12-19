@@ -26,13 +26,10 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from fastapi.responses import HTMLResponse
-
 from meho_backplane.auth.operator import Operator
 from meho_backplane.memory import MemoryRbacResolver, MemoryScope
 from meho_backplane.memory.schemas import TARGET_SCOPED
 from meho_backplane.ui.auth.middleware import UISessionContext
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME
 from meho_backplane.ui.routes.memory.views import SLUG_MAX_LENGTH
 
 __all__ = [
@@ -41,7 +38,6 @@ __all__ = [
     "build_common_template_context",
     "parse_tags",
     "scope_label",
-    "set_csrf_cookie",
     "writable_scopes_for",
 ]
 
@@ -127,24 +123,6 @@ def scope_label(scope: MemoryScope) -> str:
         MemoryScope.TENANT: "Tenant",
         MemoryScope.TARGET: "Target",
     }[scope]
-
-
-def set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Mirror the dashboard's CSRF cookie posture for state-changing pages.
-
-    Local copy of :func:`meho_backplane.ui.routes.memory.views._set_csrf_cookie`
-    because the views module's helper is module-private; centralising
-    it across the memory modal surfaces here keeps the cookie attributes
-    aligned across create + promote without a third-party import.
-    """
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def build_common_template_context(

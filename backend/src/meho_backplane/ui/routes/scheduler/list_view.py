@@ -48,7 +48,7 @@ from fastapi.responses import HTMLResponse
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.scheduler.service import SchedulerAdminService
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.query_filters import EMPTY_STR_TO_NONE
 from meho_backplane.ui.routes.scheduler.operator import (
     OperatorRoleProbe,
@@ -158,14 +158,7 @@ async def _render(
     response = get_templates().TemplateResponse(request, template_name, context)
     if work_ref_error is not None:
         mark_work_ref_refused(response)
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
+    set_csrf_cookie(response, csrf_token)
     return response
 
 

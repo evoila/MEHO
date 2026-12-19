@@ -2980,7 +2980,7 @@ async def test_resolve_role_probe_reraises_session_expired() -> None:
     ctx = UISessionContext(session_id=uuid.uuid4(), operator_sub=_OP_ADMIN, tenant_id=_TENANT_A)
     expired = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=SESSION_EXPIRED_DETAIL)
     with (
-        patch(f"{_OPERATOR_MOD}._lift_operator", AsyncMock(side_effect=expired)),
+        patch("meho_backplane.ui.roles.lift_ui_operator", AsyncMock(side_effect=expired)),
         pytest.raises(HTTPException) as excinfo,
     ):
         await resolve_role_probe(None, ctx)
@@ -2997,7 +2997,7 @@ async def test_resolve_role_probe_soft_fails_on_non_session_expired_401() -> Non
     bad_signature = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="signature_verification_failed"
     )
-    with patch(f"{_OPERATOR_MOD}._lift_operator", AsyncMock(side_effect=bad_signature)):
+    with patch("meho_backplane.ui.roles.lift_ui_operator", AsyncMock(side_effect=bad_signature)):
         probe = await resolve_role_probe(None, ctx)
     assert probe.is_tenant_admin is False
     assert probe.is_operator is False
@@ -3018,7 +3018,7 @@ def test_detail_session_expired_redirects_to_reauth() -> None:
     client = TestClient(_build_app_with_session_expired_handler(), follow_redirects=False)
     client.cookies.set(SESSION_COOKIE_NAME, str(session_id))
     expired = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=SESSION_EXPIRED_DETAIL)
-    with patch(f"{_OPERATOR_MOD}._lift_operator", AsyncMock(side_effect=expired)):
+    with patch("meho_backplane.ui.roles.lift_ui_operator", AsyncMock(side_effect=expired)):
         response = client.get("/ui/connectors/expired-view", headers={"accept": "text/html"})
 
     assert response.status_code == 302, response.text

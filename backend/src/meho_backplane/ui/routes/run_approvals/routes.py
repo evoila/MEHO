@@ -48,11 +48,10 @@ from meho_backplane.operations.run_approvals import (
 )
 from meho_backplane.ui.auth.human import ensure_ui_human
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
-from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import lift_ui_operator
 from meho_backplane.ui.routes.approvals.sign_in import console_run_auth, fresh_sign_in_url
 from meho_backplane.ui.routes.approvals.step_limit import StepRefusal, mark_refused
-from meho_backplane.ui.routes.connectors.operator import lift_operator_from_session
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_run_approvals_router"]
@@ -82,7 +81,7 @@ def _bind(op: str, op_class: str, run_approval_id: uuid.UUID | None = None) -> N
 
 async def _reader(session_ctx: UISessionContext) -> Operator:
     """The person of the session, after the approvals read check of the REST routes."""
-    operator = await lift_operator_from_session(session_ctx)
+    operator = await lift_ui_operator(session_ctx)
     return require_approvals_access(operator)
 
 

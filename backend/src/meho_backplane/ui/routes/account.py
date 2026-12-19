@@ -83,15 +83,14 @@ from meho_backplane.ui.auth.session_store import (
     revoke_other_sessions,
     revoke_session,
 )
-from meho_backplane.ui.auth.tenant import TenantChangedError, TenantRemovedError
-from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
+from meho_backplane.ui.roles import resolve_ui_operator
 from meho_backplane.ui.routes.account_passkeys import (
     build_account_passkeys_router,
     passkeys_ready,
 )
 from meho_backplane.ui.routes.account_push import build_account_push_router
 from meho_backplane.ui.routes.account_tools import build_account_tools_router, tools_section
-from meho_backplane.ui.routes.connectors.operator import _lift_operator
 from meho_backplane.ui.routes.tenant import TenantChoice, tenant_choices
 from meho_backplane.ui.templating import get_templates
 from meho_backplane.web_push.keys import push_public_key
@@ -134,18 +133,11 @@ async def _lift_identity(session_ctx: UISessionContext) -> tuple[str, list[Tenan
     """Return the live role and the person's tenants from the freshly-verified token.
 
     The tenants carry the role in each (#5240). Fails soft like the role:
-    an empty list when the token cannot be lifted.
+    an empty list when the token check fails. A tenant change, a dead or
+    gone session, or a token of another person or tenant still raises.
     """
-    try:
-        operator = await _lift_operator(session_ctx)
-    except (TenantChangedError, TenantRemovedError):
-        raise
-    except Exception as exc:
-        _log.info(
-            "ui_account_role_lift_unavailable",
-            session_ref=session_ref(session_ctx.session_id),
-            reason=type(exc).__name__,
-        )
+    operator = await resolve_ui_operator(session_ctx)
+    if operator is None:
         return _ROLE_UNKNOWN, []
     role = operator.effective_tenant_role
     role_value = role.value if isinstance(role, TenantRole) else str(role)
@@ -236,7 +228,7 @@ async def _render_page(
         "tools_result": None,
     }
     response = get_templates().TemplateResponse(request, "account/index.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
 
 
@@ -255,20 +247,8 @@ async def _render_sessions_fragment(
         "csrf_token": csrf_token,
     }
     response = get_templates().TemplateResponse(request, "account/_sessions.html", context)
-    _set_csrf_cookie(response, csrf_token)
+    set_csrf_cookie(response, csrf_token)
     return response
-
-
-def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
-    """Set the double-submit ``meho_csrf`` cookie -- mirrors the feed surface."""
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=True,
-        samesite="strict",
-        path="/ui",
-    )
 
 
 def _logout_redirect() -> HTMLResponse:

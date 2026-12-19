@@ -37,13 +37,12 @@ from meho_backplane.runbooks.service import (
     TemplateNotFoundError,
 )
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_admin
-from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.csrf import mint_csrf_token, set_csrf_cookie
 from meho_backplane.ui.routes.kb.render import pygments_css, render_markdown
 from meho_backplane.ui.routes.runbooks.editor import (
     build_editor_context,
     empty_step,
     handle_editor_submit,
-    set_csrf_cookie,
     template_to_form_steps,
 )
 from meho_backplane.ui.templating import get_templates
