@@ -194,7 +194,10 @@ async def _refused(
 ) -> Response:
     """The touch card again, with *text* and a new match code; nothing is approved."""
     card = await _touch._render_card(request, session, request_id, reason=reason, notice=text)
-    card.status_code = status_code
+    # A card that failed closed itself (503: MEHO cannot tell about
+    # passkeys) keeps its status.
+    if card.status_code < status.HTTP_400_BAD_REQUEST:
+        card.status_code = status_code
     card.headers[PASSKEY_REFUSED_HEADER] = "1"
     card.headers["cache-control"] = "no-store"
     return card

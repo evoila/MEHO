@@ -34,6 +34,9 @@
     part_of       -- str | None: the composite operation the request is a step of
     passkeys_ready -- bool: ``BACKPLANE_URL`` lets this console use passkeys
     inline_touch  -- bool: the person has a MEHO passkey; the touch runs here
+    no_way_to_approve -- bool: MEHO could not tell whether the person has a
+                     MEHO passkey; the card shows ``refused`` and no button
+                     that approves (fail closed)
     risk_level    -- str: ``dangerous`` or ``destructive``
     target_name   -- str | None: the name of the request's target
     match_code    -- str: the 6 characters of the touch challenge
@@ -133,6 +136,7 @@
         This code names this request. It is good for {{ valid_seconds }} seconds.
       </p>
     </div>
+    {% if not no_way_to_approve %}
     <p class="mt-3 text-sm text-muted">
       {% if inline_touch %}
       Your browser asks for your passkey right here: Face ID, Touch ID,
@@ -163,6 +167,7 @@
         Approving runs the operation at once.
       {% endif %}
     </p>
+    {% endif %}
     <div class="mt-4 flex flex-wrap items-center justify-end gap-2">
       <button
         type="button"
@@ -196,7 +201,7 @@
           Touch to approve
         </button>
       </form>
-      {% else %}
+      {% elif not no_way_to_approve %}
       {{ keycloak_form("btn-primary", "touch-to-approve", "Touch to approve") }}
       {% endif %}
     </div>
@@ -209,7 +214,7 @@
       </div>
     </div>
     {% endif %}
-    {% if not (inline_touch and touch_required) %}
+    {% if not no_way_to_approve and not (inline_touch and touch_required) %}
     <div class="mt-4 border-t border-base-300 pt-3 text-sm" data-testid="approval-touch-no-passkey">
       {% if not inline_touch %}
       <p class="text-muted">

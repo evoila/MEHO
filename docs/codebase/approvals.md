@@ -5331,6 +5331,13 @@ Code: `ui/routes/approvals/passkey_touch.py` (the two routes),
   that way at once.
 * The person has none: the card is as before, with the way through
   Keycloak, and a link to `/ui/account` to add a MEHO passkey.
+* MEHO cannot tell (the database lookup of the person's passkeys failed):
+  the card comes back with status `503`, one sentence and the header
+  `Meho-Approval-Step-Refused`. It offers no way to approve: no touch
+  here, no sign-in page, no "Approve without a passkey". A failed lookup
+  never counts as "no passkey", so the card never switches to another
+  way without the person seeing it. This holds with `observe` and
+  `required`, and also for the card a refused touch sends back.
 
 **Routes.** Both need the `operator` role and the CSRF token, and refuse a
 login that is not a person (an agent, a service, the robot login of test

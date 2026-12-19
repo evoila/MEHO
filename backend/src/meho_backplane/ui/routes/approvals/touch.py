@@ -275,14 +275,15 @@ async def _link_card(
 
 
 async def _has_passkey(session: UISessionContext) -> bool:
-    """Whether the person has a MEHO passkey in this tenant (``False`` when MEHO cannot tell)."""
-    try:
-        async with get_sessionmaker()() as db_session:
-            rows = await list_passkeys(
-                db_session, tenant_id=session.tenant_id, user_sub=session.operator_sub
-            )
-    except PasskeyError:
-        return False
+    """Whether the person has a MEHO passkey in this tenant.
+
+    Raises :class:`PasskeyError` when MEHO cannot tell: a failed lookup is
+    never read as "no passkey".
+    """
+    async with get_sessionmaker()() as db_session:
+        rows = await list_passkeys(
+            db_session, tenant_id=session.tenant_id, user_sub=session.operator_sub
+        )
     return bool(rows)
 
 
@@ -310,15 +311,30 @@ async def _card(
     (:mod:`.passkey_touch`); the way through Keycloak shows only when the
     browser cannot ask for a passkey. Everyone else gets the way through
     Keycloak and a link to the account page, where they add a passkey.
+
+    When MEHO cannot tell whether the person has a passkey, the card comes
+    back with status 503 and one sentence, and offers no way to approve:
+    neither the touch here, nor the sign-in page, nor the approve without
+    a passkey. Nothing switches to another way without the person seeing it.
     """
     ready = passkeys_ready()
+    inline_touch = False
+    lookup_failed: StepRefusal | None = None
+    if ready:
+        try:
+            inline_touch = await _has_passkey(session)
+        except PasskeyError as exc:
+            lookup_failed = StepRefusal(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, text=exc.message
+            )
     csrf_token = mint_csrf_token(str(session.session_id))
     context: dict[str, object] = {
         "approval": approval,
         "asked_by": asked_by_name(approval),
         "part_of": part_of,
         "passkeys_ready": ready,
-        "inline_touch": ready and await _has_passkey(session),
+        "inline_touch": inline_touch,
+        "no_way_to_approve": lookup_failed is not None,
         "risk_level": approval_risk_level(approval),
         "target_name": target_name,
         "match_code": challenge.match_code,
@@ -326,7 +342,7 @@ async def _card(
         "valid_seconds": get_settings().approval_presence_touch_valid_seconds,
         "reason": reason,
         "notice": notice,
-        "refused": refused,
+        "refused": lookup_failed or refused,
         # Approving such a request runs nothing: the one who asked runs it once.
         "waits_for_requester": waits_for_requester(approval),
         # Of those, a call whose answer has a field only the caller gets:
@@ -342,6 +358,8 @@ async def _card(
     template = "approvals/touch_link.html" if as_page else "approvals/_touch.html"
     response = get_templates().TemplateResponse(request, template, context)
     set_csrf_cookie(response, csrf_token)
+    if lookup_failed is not None:
+        return mark_refused(response, lookup_failed)
     return response
 
 
@@ -507,6 +525,9 @@ async def _refused_start(
         reason=reason,
         refused=refusal,
     )
+    if card.status_code >= status.HTTP_400_BAD_REQUEST:
+        # The card itself failed closed (MEHO cannot tell about passkeys).
+        return card
     return mark_refused(card, refusal)
 
 

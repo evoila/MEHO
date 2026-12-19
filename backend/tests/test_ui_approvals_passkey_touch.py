@@ -11,8 +11,9 @@ A made-up passkey device (``tests/_webauthn_soft_authenticator.py``) answers
 the challenges with real signatures. The tests cover:
 
 * the card: the touch right here for a person with a MEHO passkey, the
-  link to the account page for a person without one, the readable name of
-  who asked and the composite operation;
+  link to the account page for a person without one, no way to approve
+  when MEHO cannot tell whether the person has a passkey, the readable
+  name of who asked and the composite operation;
 * a good touch approves, with ``observe`` and with ``required``, and the
   audit row names the touch method and MEHO's id of the passkey;
 * every bad case approves nothing: no user verification, a used or old
@@ -36,6 +37,7 @@ import pytest
 import respx
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from structlog.testing import capture_logs
 
 from meho_backplane.auth import webauthn_service as svc
@@ -50,6 +52,7 @@ from meho_backplane.ui.routes.approvals.passkey_touch import (
     PASSKEY_REFUSED_HEADER,
     passkey_binding,
 )
+from meho_backplane.ui.routes.approvals.step_limit import STEP_REFUSED_HEADER
 from tests._console_app import console_app_guard
 from tests._webauthn_soft_authenticator import SoftAuthenticator
 from tests.test_ui_approvals import (
@@ -213,6 +216,54 @@ def test_a_person_without_a_meho_passkey_gets_a_link_to_the_account_page() -> No
     assert 'data-testid="approval-touch-add-meho-passkey"' in card.text
     # The way through Keycloak stays the button of the card.
     assert f'hx-post="/ui/approvals/{touch.rid}/touch/start"' in card.text
+
+
+def _passkey_lookup_fails() -> Any:
+    """The database refuses the lookup of the person's passkeys."""
+    return patch.object(
+        svc, "_active_credentials", AsyncMock(side_effect=OperationalError("SELECT", {}, None))
+    )
+
+
+def _assert_no_way_to_approve(card: Any, rid: uuid.UUID) -> None:
+    assert card.status_code == 503, card.text
+    assert card.headers[STEP_REFUSED_HEADER] == "1"
+    assert "MEHO could not reach its database just now" in card.text
+    # No way to approve: not here, not on the sign-in page, not without a passkey.
+    assert "data-passkey-touch" not in card.text
+    assert "/touch/start" not in card.text
+    assert f"/ui/approvals/{rid}/approve" not in card.text
+    assert "No passkey yet?" not in card.text
+    assert _request_status(rid) == _PENDING
+
+
+@pytest.mark.parametrize("mode", ["observe", "required"])
+def test_when_meho_cannot_tell_about_passkeys_the_card_offers_no_way_to_approve(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    _set_mode(monkeypatch, mode)
+    touch = _Touch()
+    # The person has a passkey; a failed lookup must not read as "none".
+    _add_passkey(SoftAuthenticator())
+    with _passkey_lookup_fails():
+        card = touch.card("checked")
+    _assert_no_way_to_approve(card, touch.rid)
+
+
+@pytest.mark.parametrize("mode", ["observe", "required"])
+def test_a_refused_touch_whose_new_card_cannot_tell_about_passkeys_keeps_503(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    _set_mode(monkeypatch, mode)
+    touch = _Touch()
+    device = SoftAuthenticator()
+    _add_passkey(device)
+    challenge, options = _touch_and_options(touch)
+    credential = device.assertion(options, origin=_ORIGIN, uv=False)
+    with _passkey_lookup_fails():
+        answer = _finish(touch, challenge.id, credential)
+    _assert_no_way_to_approve(answer, touch.rid)
+    assert answer.headers[PASSKEY_REFUSED_HEADER] == "1"
 
 
 def test_a_passkey_in_another_tenant_does_not_count_on_the_card() -> None:
