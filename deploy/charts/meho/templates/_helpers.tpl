@@ -59,6 +59,16 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+The label of every pod that runs the MEHO image: the backplane and each of
+its Jobs. The Jobs leave out `meho.selectorLabels` (the backplane's
+NetworkPolicy selects by those), so the Tetragon policy of
+deploy/k8s-policies finds them all by this label instead.
+*/}}
+{{- define "meho.imagePodLabels" -}}
+app.kubernetes.io/part-of: {{ include "meho.name" . }}
+{{- end }}
+
+{{/*
 Effective backplane base URL (no trailing slash).
 
 Resolution order (mirrors backend mcp.auth.mcp_resource_uri's intent at

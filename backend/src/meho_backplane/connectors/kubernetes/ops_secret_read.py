@@ -105,8 +105,11 @@ from typing import TYPE_CHECKING, Any
 from kubernetes_asyncio import client
 
 from meho_backplane.connectors.kubernetes.ops import KubernetesOp
+from meho_backplane.operations.effect_sentence import register_effect_sentence
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from meho_backplane.auth.operator import Operator
     from meho_backplane.connectors.kubernetes.connector import KubernetesConnector
     from meho_backplane.connectors.kubernetes.kubeconfig import KubernetesTargetLike
@@ -385,3 +388,24 @@ SECRET_READ_OPS: tuple[KubernetesOp, ...] = (
 
 #: Collected by :func:`~meho_backplane.connectors.kubernetes.ops.collect_ops`.
 OPS: tuple[KubernetesOp, ...] = SECRET_READ_OPS
+
+
+def _read_to_ref_sentence(params: Mapping[str, Any]) -> str:
+    return (
+        f"MEHO reads the key {params.get('data_key')!r} of the Secret {params.get('name')!r} "
+        f"in the namespace {params.get('namespace')!r} and stores the value in Vault for the "
+        f"target name {params.get('register_as')!r}, in the field {params.get('field')!r}. "
+        "The answer holds the link to the stored value, never the value. "
+        "MEHO cannot undo this change."
+    )
+
+
+# The approver sees which Secret the call reads and where the value goes.
+register_effect_sentence(
+    "k8s.secret.read_to_ref",
+    _read_to_ref_sentence,
+    defaults=lambda _params: {
+        "data_key": DEFAULT_KUBECONFIG_DATA_KEY,
+        "field": DEFAULT_STAGE_FIELD,
+    },
+)

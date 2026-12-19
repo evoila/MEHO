@@ -313,7 +313,9 @@ def _change_routes() -> list[tuple[str, str, APIRoute]]:
 def _walk(client: TestClient, csrf: str) -> list[str]:
     """Send every change route as a Reader; return what went wrong."""
     problems: list[str] = []
-    for method, path, route in _change_routes():
+    # Sign-out ends the walk's session, so it goes last.
+    routes = sorted(_change_routes(), key=lambda found: found[1] == "/ui/auth/logout")
+    for method, path, route in routes:
         before = _approval_requests()
         response = client.request(method, path, headers=_csrf_headers(csrf), data={})
         if _approval_requests() != before:

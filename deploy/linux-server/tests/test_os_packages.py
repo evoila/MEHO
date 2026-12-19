@@ -41,7 +41,8 @@ PACKAGE_FIX = "use the OS-package file of the MEHO appliance release as it was p
 # The stub keeps what apt-get saw: the sources list, the files of the
 # repository, and DEBIAN_FRONTEND. "update" writes a package list into the
 # list folder, as apt does for an InRelease that names Packages, under the
-# name in apt_package_list. "-s dist-upgrade" prints apt_simulation.
+# name in apt_package_list. "-s dist-upgrade" prints apt_simulation and,
+# like apt 2.7, writes eipp.log.xz again with 0644.
 APT_GET_STUB = textwrap.dedent("""\
     list=""
     lists=""
@@ -63,6 +64,8 @@ APT_GET_STUB = textwrap.dedent("""\
         fi
         exit 0 ;;
       *" dist-upgrade "*)
+        eipp="${MEHO_TEST_ROOT:-}/var/log/apt/eipp.log.xz"
+        if [ -f "$eipp" ]; then chmod 0644 "$eipp"; fi
         cat "$MEHO_FAKE/apt_simulation"
         exit "$(cat "$MEHO_FAKE/apt_simulation_rc")" ;;
       *" upgrade "*)
@@ -292,6 +295,25 @@ class OsPackagesTests(UpdateTestCase):
 
         self.assert_succeeds(result)
         self.assertIn("[note] the new OS packages need a restart of this machine.", result.stdout)
+
+    def test_apt_logs_are_at_most_0640_after_the_update(self) -> None:
+        # CIS 6.1.4.1; real apt sets these two back to 0644, eipp.log.xz even
+        # on the dry run after the upgrade (#8254).
+        logs = ["/var/log/apt/history.log", "/var/log/apt/eipp.log.xz", "/var/log/apt/term.log"]
+        for log in logs:
+            self.machine.host_file(log, "apt log\n")
+            self.machine.host_path(log).chmod(0o644)
+        self.machine.host_path("/var/log/apt/term.log").chmod(0o600)
+        self.machine.host_file("/etc/outside", "not a log\n")
+        outside = self.machine.host_path("/etc/outside")
+        outside.chmod(0o644)
+        self.machine.host_path("/var/log/apt/link.log").symlink_to(outside)
+
+        self.assert_succeeds(self.run_update())
+
+        modes = [self.machine.host_path(log).stat().st_mode & 0o777 for log in logs]
+        self.assertEqual([0o640, 0o640, 0o600], modes)
+        self.assertEqual(0o644, outside.stat().st_mode & 0o777)
 
     def test_without_the_option_apt_does_not_run(self) -> None:
         result = self.machine.run("--confirm-backup")

@@ -34,13 +34,13 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Sensor, Target, Tenant
 from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
 from meho_backplane.mcp.tools.topology_refresh import _refresh_handler
+from meho_backplane.operations.live_read_gate import LiveReadDeniedError
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.topology.advisory import build_operation_topology_advisory
 from meho_backplane.topology.observe import upsert_observed_topology
 from meho_backplane.topology.query import TopologyNodeListEntry
 from meho_backplane.topology.refresh import RefreshResult
-from meho_backplane.topology.refresh_read_scope import RefreshReadScopeDeniedError
 from meho_backplane.ui.routes.topology.graph import _build_elements
 
 
@@ -332,7 +332,7 @@ async def test_meho_topology_refresh_mcp_tool(monkeypatch: pytest.MonkeyPatch) -
     with (
         patch(
             "meho_backplane.mcp.tools.topology_refresh.refresh_target_topology",
-            new=AsyncMock(side_effect=RefreshReadScopeDeniedError("out of scope")),
+            new=AsyncMock(side_effect=LiveReadDeniedError("read_scope_denied", "out of scope")),
         ),
         pytest.raises(McpPermissionDeniedError),
         bound_target_view(WHOLE_TENANT),
@@ -384,7 +384,7 @@ async def test_meho_topology_refresh_audit_row_carries_the_mcp_session(
                 "meho_backplane.topology.refresh.get_or_create_connector_instance",
                 return_value=_Connector(),
             ),
-            patch("meho_backplane.topology.refresh.ensure_refresh_in_read_scope", new=AsyncMock()),
+            patch("meho_backplane.topology.refresh.ensure_live_read_allowed", new=AsyncMock()),
             patch("meho_backplane.topology.refresh.forget_target_if_changed", new=AsyncMock()),
             bound_target_view(WHOLE_TENANT),
         ):
@@ -870,7 +870,7 @@ async def test_refresh_switch_off_skips_stitching_and_gated_populators(
             "meho_backplane.topology.refresh.get_or_create_connector_instance",
             return_value=_DummyConnector(),
         ),
-        patch("meho_backplane.topology.refresh.ensure_refresh_in_read_scope", new=AsyncMock()),
+        patch("meho_backplane.topology.refresh.ensure_live_read_allowed", new=AsyncMock()),
         patch("meho_backplane.topology.refresh.forget_target_if_changed", new=AsyncMock()),
     ):
         # Switch OFF: refresh writes node, does NOT write identities or stitch edges

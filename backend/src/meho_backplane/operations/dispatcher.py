@@ -315,7 +315,7 @@ from meho_backplane.auth.principal_block import (
     PrincipalBlockUnavailableError,
     raise_if_send_refused,
 )
-from meho_backplane.auth.principal_block_agents import agent_name_of_token
+from meho_backplane.auth.principal_block_agents import acting_agent_name
 from meho_backplane.auth.principal_block_run import (
     mark_request_sent,
     mark_step_refused,
@@ -353,7 +353,6 @@ from meho_backplane.db.models import (
 from meho_backplane.flight_recorder import attach_agent_trace_handle
 from meho_backplane.flight_recorder import capture as flight_recorder_capture
 from meho_backplane.no_store import mark_answer_holds_secret
-from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 from meho_backplane.operations._after_gate import AfterGateCheck, checks_after_gate
 from meho_backplane.operations._audit import (
     AuditCommitError,
@@ -377,6 +376,21 @@ from meho_backplane.operations._composite_steps import (
     mark_when_a_step_is_unknown,
     recording_steps,
     track_composite_steps,
+)
+from meho_backplane.operations._dispatch.descriptor_hints import (
+    _pagination_hint_from_descriptor,
+    _result_digest_from_descriptor,
+    _result_document_from_descriptor,
+    _result_handle_from_descriptor,
+    _result_objects_from_descriptor,
+    _result_ordering_from_descriptor,
+    _result_scalars_from_descriptor,
+)
+from meho_backplane.operations._dispatch.terminal_error import (
+    _composite_error_guidance,
+    _composite_error_summary,
+    _composite_terminal_error_code,
+    _terminal_error_inline_fields,
 )
 from meho_backplane.operations._errors import (
     MESSAGE_SOURCE_KEY,
@@ -564,7 +578,6 @@ from meho_backplane.operations.required_fields import (
     REQUIRED_FIELDS_CONTEXT_KEY,
     required_fields,
 )
-from meho_backplane.operations.result_document import json_text_bytes
 from meho_backplane.operations.reveal_console_only import (
     may_return_secret_values,
     reveal_refusal,
@@ -1162,7 +1175,7 @@ async def _execute_and_audit(
                 is_step=composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL,
                 login=(operator.sub, operator.tenant_id),
                 op_id=op_id,
-                agent_name=agent_name_of_token(operator),
+                agent_name=acting_agent_name(operator),
             ),
         ):
             result = await _execute_and_audit_inner(
@@ -1505,171 +1518,6 @@ async def _refuse_reveal(
     return with_audit_receipt(result, receipt)
 
 
-def _composite_terminal_error_code(descriptor: EndpointDescriptor, envelope: Any) -> str | None:
-    """The ``error_code`` when *envelope* is a composite terminal-error envelope, else ``None``.
-
-    #3809: a ``source_kind='composite'`` handler that hits a load-bearing sub-op
-    failure **returns** a plain-dict envelope carrying an ``issues[]`` entry with
-    ``severity == "error"`` (e.g. ``content_library.subscribed.create``'s
-    ``create_error`` / ``datastore_not_found`` / ``ambiguous_datastore``) instead
-    of raising. The dispatcher otherwise records that dict on the success path as
-    ``result_status='ok'`` / 200, so the failed mutation reads as success. This
-    predicate detects the marker so :func:`_execute_and_audit_inner` can re-route
-    the envelope through the error-audit path.
-
-    Rule: the signal
-    is an ``error``-severity issue, NOT the ``status`` sentinel. The sentinel
-    space is unbounded and mixes hard failures with legitimate soft refusals /
-    idempotency guards (``rule_exists``, ``not_powered_off``,
-    ``no_change_requested``) that must stay ``ok``, so a name-based partition
-    would misfire; the ``error``-severity issue is the disciplined,
-    author-controlled failure marker, and success / warning envelopes carry only
-    ``warning`` / ``info`` issues (a power-on that fails after a successful deploy
-    is a ``warning`` on the ``deployed`` envelope, not an ``error``). Scoped to
-    ``source_kind='composite'`` so an ingested / typed vendor payload that merely
-    contains an ``issues`` key is never reinterpreted. Returns the envelope's
-    ``status`` sentinel as the code, or ``"composite_error"`` when it carries none.
-    """
-    if descriptor.source_kind != "composite":
-        return None
-    if not isinstance(envelope, dict):
-        return None
-    issues = envelope.get("issues")
-    if not isinstance(issues, list):
-        return None
-    if not any(_is_error_issue(item) for item in issues):
-        return None
-    status = envelope.get("status")
-    return status if isinstance(status, str) and status else "composite_error"
-
-
-#: Envelope keys a composite terminal-error result keeps inline, verbatim, when
-#: the reducer moved the rest of the envelope behind a result handle.
-_TERMINAL_ERROR_INLINE_KEYS: tuple[str, ...] = ("status", "summary")
-
-#: How many ``issues[]`` entries a reduced terminal-error result keeps inline.
-#: Matches the reducer's default preview size.
-_TERMINAL_ERROR_INLINE_ISSUES = 5
-
-#: Budget for the inline ``issues`` list, in bytes of JSON text measured with
-#: :func:`json_text_bytes` (escaped, the way the MCP transport sends it). Half
-#: of the reducer's 4 KB inline threshold; the other half is left for the
-#: reducer's own summary fields, ``status`` and ``summary``.
-_TERMINAL_ERROR_ISSUES_BYTE_BUDGET = 2048
-
-#: Longest string value an inline issue entry may carry, in bytes of JSON text
-#: (a non-ASCII character costs six bytes, ``\u00fc``, not one). The same cap
-#: as the result's ``error`` line
-#: (:data:`~meho_backplane.operations._errors._EXC_MESSAGE_CAP`).
-_TERMINAL_ERROR_ISSUE_TEXT_CAP = 256
-
-_TERMINAL_ERROR_TEXT_CUT_MARK = "...<truncated>"
-
-
-def _is_error_issue(item: Any) -> bool:
-    return isinstance(item, dict) and item.get("severity") == "error"
-
-
-def _cut_text_to_bytes(text: str, cap: int) -> str:
-    """Cut *text* so its JSON text, cut mark included, is at most *cap* bytes."""
-    if json_text_bytes(text) - 2 <= cap:  # minus the enclosing quotes
-        return text
-    budget = cap - len(_TERMINAL_ERROR_TEXT_CUT_MARK)
-    used = 0
-    kept = 0
-    for char in text[:cap]:  # every character costs at least one byte
-        cost = json_text_bytes(char) - 2
-        if used + cost > budget:
-            break
-        used += cost
-        kept += 1
-    return text[:kept] + _TERMINAL_ERROR_TEXT_CUT_MARK
-
-
-def _cap_issue_text(item: Any) -> Any:
-    """Return *item* with every string value cut to the inline text cap."""
-    if not isinstance(item, dict):
-        return item
-    return {
-        key: _cut_text_to_bytes(value, _TERMINAL_ERROR_ISSUE_TEXT_CAP)
-        if isinstance(value, str)
-        else value
-        for key, value in item.items()
-    }
-
-
-def _bounded_issues(issues: list[Any]) -> dict[str, Any]:
-    """A bounded inline view of a terminal-error envelope's ``issues[]``.
-
-    Keeps at most :data:`_TERMINAL_ERROR_INLINE_ISSUES` entries, in their
-    original order, choosing the ``error``-severity entries first so the
-    reason for the failure is never pushed out by warnings. Every string value
-    is cut to :data:`_TERMINAL_ERROR_ISSUE_TEXT_CAP` bytes of JSON text, and
-    the list as a whole stays within :data:`_TERMINAL_ERROR_ISSUES_BYTE_BUDGET`
-    bytes: entries are added in rank order until the next one would not fit.
-    The first ranked entry (the error, when there is one) is always kept so
-    the reason for the failure stays visible. ``issues_total`` carries the
-    full count so the caller can tell the view from the whole list.
-    """
-    ranked = [i for i, item in enumerate(issues) if _is_error_issue(item)]
-    ranked += [i for i, item in enumerate(issues) if not _is_error_issue(item)]
-    kept: dict[int, Any] = {}
-    used = 2  # the enclosing brackets
-    for index in ranked[:_TERMINAL_ERROR_INLINE_ISSUES]:
-        capped = _cap_issue_text(issues[index])
-        cost = json_text_bytes(capped) + 1  # plus the separating comma
-        if kept and used + cost > _TERMINAL_ERROR_ISSUES_BYTE_BUDGET:
-            break
-        kept[index] = capped
-        used += cost
-    return {
-        "issues": [kept[index] for index in sorted(kept)],
-        "issues_total": len(issues),
-    }
-
-
-def _terminal_error_inline_fields(envelope: dict[str, Any]) -> dict[str, Any]:
-    """The failure fields a reduced terminal-error result keeps inline."""
-    inline = {key: envelope[key] for key in _TERMINAL_ERROR_INLINE_KEYS if key in envelope}
-    issues = envelope.get("issues")
-    if isinstance(issues, list):
-        inline.update(_bounded_issues(issues))
-    return inline
-
-
-def _composite_error_summary(error_code: str, envelope: dict[str, Any]) -> str:
-    """``"<sentinel>: <first error message>"`` for the error result's ``error`` line."""
-    issues = envelope.get("issues")
-    for item in issues if isinstance(issues, list) else []:
-        if isinstance(item, dict) and item.get("severity") == "error":
-            message = item.get("message")
-            if isinstance(message, str) and message:
-                return f"{error_code}: {message}"
-    return error_code
-
-
-def _composite_error_guidance(
-    descriptor: EndpointDescriptor, envelope: dict[str, Any]
-) -> str | None:
-    """The ``guidance`` of a composite terminal-error envelope, for ``extras.remediation``.
-
-    The envelope's ``guidance`` says what to do next (for example the right
-    the login likely lacks). It becomes ``extras.remediation``, so the audit
-    row of the run keeps it like the next step of a raised error (#7623).
-    ``None`` for an operation that sends or handles a secret: an older
-    connector could copy vendor text into ``guidance``, and the dispatcher
-    never hides a ``remediation`` (the rule of #4854). The envelope has
-    passed the error cleanup already.
-    """
-    op_class = descriptor_op_class(descriptor)
-    if op_class in CREDENTIAL_OP_CLASSES or sends_secret(
-        descriptor.op_id, descriptor.tags, op_class
-    ):
-        return None
-    guidance = envelope.get("guidance")
-    return guidance if isinstance(guidance, str) and guidance else None
-
-
 async def _reduce_composite_error_envelope(
     full_envelope: dict[str, Any],
     *,
@@ -1741,8 +1589,10 @@ async def _reduce_and_audit_composite_error(
 
     When the reducer hands out a handle, the failure fields are copied over its
     summary (#3813): ``status`` and ``summary`` verbatim, and a bounded view of
-    ``issues`` (:func:`_bounded_issues`) with ``issues_total``. So the caller
-    always sees why the call failed without a drill-in, and the inline result
+    ``issues``
+    (:func:`~meho_backplane.operations._dispatch.terminal_error._bounded_issues`)
+    with ``issues_total``. So the caller always sees why the call failed
+    without a drill-in, and the inline result
     stays small however many issues the handler returned. The full list is in
     the stored result (as the handle's rows when ``issues`` is the envelope's
     one list, or as the whole document otherwise) and in the audit row's raw
@@ -3366,167 +3216,6 @@ def _handle_metadata_for_audit(handle: ResultHandle | None) -> dict[str, Any] | 
     }
 
 
-def _pagination_hint_from_descriptor(descriptor: EndpointDescriptor) -> dict[str, Any] | None:
-    """Extract ``pagination_hint`` from a descriptor's ``llm_instructions``.
-
-    G0.15-T8 (#1219). Connectors that ship pagination-aware ops attach
-    a :class:`~meho_backplane.connectors.schemas.PaginationHint`-shaped
-    dict under ``llm_instructions.pagination_hint``; the reducer reads
-    it via the dispatcher-supplied context to build the
-    ``fetch_more.native_pagination`` envelope. Returning a plain dict
-    (rather than the validated :class:`PaginationHint`) keeps this
-    layer free of a Pydantic-import dependency on the connectors
-    schema; the reducer validates at consumption time.
-
-    ``None`` outcomes (op didn't register a hint, ``llm_instructions``
-    itself is ``None``, or the slot's value is not a dict) all flow
-    to the reducer as "no hint" -- the reducer emits the unavailable
-    branch with a curated rationale.
-    """
-    instructions = descriptor.llm_instructions
-    if not isinstance(instructions, dict):
-        return None
-    raw = instructions.get("pagination_hint")
-    if isinstance(raw, dict):
-        return raw
-    return None
-
-
-def _result_ordering_from_descriptor(descriptor: EndpointDescriptor) -> dict[str, Any] | None:
-    """Extract ``result_ordering`` from a descriptor's ``llm_instructions``.
-
-    G0.19-T1 (#1479). Connectors whose op returns a chronologically-ordered
-    collection (``k8s.logs`` emits oldest-first log lines) attach
-    ``{"sample": "tail"}`` under ``llm_instructions.result_ordering``; the
-    reducer reads it via the dispatcher-supplied context and samples the
-    *most-recent* rows for the inline preview instead of the oldest. Mirrors
-    :func:`_pagination_hint_from_descriptor` exactly -- a plain dict is
-    returned (not a validated model) so this layer stays free of a
-    connectors-schema import; the reducer interprets it.
-
-    ``None`` outcomes (op didn't register the hint, ``llm_instructions`` is
-    ``None``, or the slot's value is not a dict) all flow to the reducer as
-    "no ordering hint" -- it keeps the head-first default.
-    """
-    instructions = descriptor.llm_instructions
-    if not isinstance(instructions, dict):
-        return None
-    raw = instructions.get("result_ordering")
-    if isinstance(raw, dict):
-        return raw
-    return None
-
-
-def _result_scalars_from_descriptor(descriptor: EndpointDescriptor) -> dict[str, Any] | None:
-    """Extract ``result_scalars`` from a descriptor's ``llm_instructions``.
-
-    #3084. Connectors whose op returns a dict carrying poll-relevant scalars
-    next to the collection that reduces (the VCF Installer's ``Validation``:
-    ``id`` / ``executionStatus`` / ``resultStatus`` beside
-    ``validationChecks[]``) attach ``{"keys": [...]}`` under
-    ``llm_instructions.result_scalars``; the reducer reads it via the
-    dispatcher-supplied context and copies the listed scalar values into the
-    inline summary so the reduction never swallows the id the caller must
-    feed to the next call. Mirrors :func:`_result_ordering_from_descriptor`
-    exactly -- a plain dict is returned (not a validated model) so this
-    layer stays free of a connectors-schema import; the reducer interprets
-    it.
-
-    ``None`` outcomes (op didn't register the hint, ``llm_instructions`` is
-    ``None``, or the slot's value is not a dict) all flow to the reducer as
-    "no hint" -- the summary keeps its reduction-bookkeeping-only shape.
-    """
-    instructions = descriptor.llm_instructions
-    if not isinstance(instructions, dict):
-        return None
-    raw = instructions.get("result_scalars")
-    if isinstance(raw, dict):
-        return raw
-    return None
-
-
-def _result_objects_from_descriptor(descriptor: EndpointDescriptor) -> dict[str, Any] | None:
-    """Extract a bounded ``result_objects`` projection from an operation.
-
-    Connectors use ``{"objects": {"leaf": ["subject", "san"]}}`` when a
-    collection reduction needs to keep selected fields from a top-level object
-    inline. The reducer validates and bounds the projection; this layer only
-    keeps descriptor access out of the reducer, mirroring ``result_scalars``.
-    """
-    instructions = descriptor.llm_instructions
-    if not isinstance(instructions, dict):
-        return None
-    raw = instructions.get("result_objects")
-    if isinstance(raw, dict):
-        return raw
-    return None
-
-
-def _result_digest_from_descriptor(descriptor: EndpointDescriptor) -> dict[str, Any] | None:
-    """Extract ``result_digest`` from a descriptor's ``llm_instructions``.
-
-    #3122. Connectors whose op returns a dict-of-arrays with one dominant
-    collection that must reduce even though a sibling array is present (the VCF
-    Installer's ``SddcTask``: ``sddcSubTasks[]`` beside a populated
-    ``milestones[]``) attach ``{"collection": ..., "status_field": ...,
-    "active_states": [...], "failed_states": [...]}`` under
-    ``llm_instructions.result_digest``; the reducer reads it via the
-    dispatcher-supplied context to (1) reduce the named array instead of hitting
-    the multi-list detail-object exemption and (2) write a per-state count /
-    active-names / failed-rows digest inline. Mirrors
-    :func:`_result_scalars_from_descriptor` exactly — a plain dict is returned
-    (not a validated model) so this layer stays free of a connectors-schema
-    import; the reducer validates it.
-
-    ``None`` outcomes (op didn't register the hint, ``llm_instructions`` is
-    ``None``, or the slot's value is not a dict) all flow to the reducer as
-    "no hint" — it detects the collection heuristically and writes no digest.
-    """
-    instructions = descriptor.llm_instructions
-    if not isinstance(instructions, dict):
-        return None
-    raw = instructions.get("result_digest")
-    if isinstance(raw, dict):
-        return raw
-    return None
-
-
-def _result_document_from_descriptor(descriptor: EndpointDescriptor) -> dict[str, Any] | None:
-    """Extract ``result_document`` from a descriptor's ``llm_instructions``.
-
-    An op whose whole result other operations load by its handle (the
-    migration inventory reads) attaches ``{"always": true}`` under
-    ``llm_instructions.result_document``; the reducer then keeps the payload
-    as a document record whatever its size. A plain dict is returned, as for
-    the other hints; the reducer validates it. ``None`` when the op did not
-    register the hint.
-    """
-    instructions = descriptor.llm_instructions
-    if not isinstance(instructions, dict):
-        return None
-    raw = instructions.get("result_document")
-    if isinstance(raw, dict):
-        return raw
-    return None
-
-
-def _result_handle_from_descriptor(descriptor: EndpointDescriptor) -> dict[str, Any] | None:
-    """Extract ``result_handle`` from a descriptor's ``llm_instructions`` (#5143).
-
-    An op whose result other operations take by its handle registers
-    ``{"always": true}``; the reducer then stores even a small result and
-    returns a handle next to it. A plain dict is returned, as for the other
-    hints; the reducer checks it. ``None`` when the op did not register it.
-    """
-    instructions = descriptor.llm_instructions
-    if not isinstance(instructions, dict):
-        return None
-    raw = instructions.get("result_handle")
-    if isinstance(raw, dict):
-        return raw
-    return None
-
-
 async def _unavailable_delivery_result(
     *,
     op_id: str,
@@ -4324,7 +4013,7 @@ async def _handle_needs_approval(
         is_step=composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL,
         login=(operator.sub, operator.tenant_id),
         op_id=op_id,
-        agent_name=agent_name_of_token(operator),
+        agent_name=acting_agent_name(operator),
     ):
         # An op can turn on a check that runs before its call waits for
         # approval (``_park_check.register_park_check``). It refuses a param
@@ -4609,7 +4298,7 @@ async def new_call_refusal(
         operator.tenant_id,
         # After an approval: what the run that waited had sent.
         earlier_sent=earlier_run_sent_a_request(op_id),
-        agent_name=agent_name_of_token(operator),
+        agent_name=acting_agent_name(operator),
     )
     if blocked_result is not None:
         _log.info("dispatch_refused_principal_blocked", op_id=op_id, operator_sub=operator.sub)

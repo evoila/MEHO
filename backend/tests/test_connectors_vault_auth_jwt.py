@@ -34,6 +34,7 @@ Vault is faked in-process through ``tests/_vault_fakes.py``.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
@@ -43,6 +44,7 @@ from unittest.mock import AsyncMock
 import hvac.exceptions
 import pytest
 from sqlalchemy import func, select
+from structlog.testing import capture_logs
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.broadcast.events import classify_op
@@ -64,13 +66,13 @@ from meho_backplane.connectors.vault.ops_auth_jwt import (
     vault_auth_jwt_role_write_capability_preflight,
 )
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor, OperationGroup
+from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor, OperationGroup
 from meho_backplane.operations import dispatch
 from meho_backplane.operations._preview import _PERMISSION_PREFLIGHTS
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.schemas import Target
 
-from ._vault_fakes import install_fake_client
+from ._vault_fakes import empty_list_404, install_fake_client, missing_mount_404
 
 _ROLE = "ci-login"
 _ROLE_API_PATH = f"/v1/auth/jwt/role/{_ROLE}"
@@ -481,12 +483,46 @@ async def test_list_not_found_normalises_to_empty_keys(
     monkeypatch: pytest.MonkeyPatch, _registered_vault_typed_ops: None
 ) -> None:
     fake = install_fake_client(monkeypatch)
-    fake.adapter.raise_on_list["/v1/auth/jwt/role"] = hvac.exceptions.InvalidPath("none")
+    fake.adapter.raise_on_list["/v1/auth/jwt/role"] = empty_list_404()
 
     result = await _dispatch_vault(AUTH_JWT_OP_ROLE_LIST, {})
 
     assert result.status == "ok", result.error
     assert result.result == {"mount": "jwt", "keys": []}
+
+
+async def test_list_missing_mount_fails_and_leaves_no_answer_text(
+    monkeypatch: pytest.MonkeyPatch, _registered_vault_typed_ops: None
+) -> None:
+    """A LIST on a mount that does not exist is an error, not an empty list.
+
+    A made-up secret in Vault's 404 body reaches no result, log or audit row.
+    """
+    canary = "canary-made-up-secret-4848"
+    fake = install_fake_client(monkeypatch)
+    fake.adapter.raise_on_list["/v1/auth/nope/role"] = missing_mount_404(f"auth/nope/{canary}")
+
+    with capture_logs() as logs:
+        result = await _dispatch_vault(AUTH_JWT_OP_ROLE_LIST, {"mount": "nope"})
+
+    assert result.status == "error"
+    assert result.result is None
+    assert result.extras.get("exception_class") == "InvalidPath"
+    async with get_sessionmaker()() as session:
+        rows = (
+            (await session.execute(select(AuditLog).where(AuditLog.path == AUTH_JWT_OP_ROLE_LIST)))
+            .scalars()
+            .all()
+        )
+    assert rows
+    columns = [{c.key: getattr(row, c.key) for c in AuditLog.__mapper__.columns} for row in rows]
+    texts = {
+        "caller": result.model_dump_json(),
+        "log": json.dumps(logs, default=str),
+        "audit": json.dumps(columns, default=str),
+    }
+    for where, text in texts.items():
+        assert canary not in text, where
 
 
 # ---------------------------------------------------------------------------

@@ -114,8 +114,11 @@ RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
 #: The checks that refuse an agent or another machine login, by ``module:qualname``.
 HUMAN_CHECKS: Final[frozenset[str]] = frozenset(
     {
+        "meho_backplane.api.v1.agent_principals:_require_person_to_revoke",
         "meho_backplane.api.v1.approvals:_require_human_approver",
+        "meho_backplane.api.v1.checks:_require_person",
         "meho_backplane.api.v1.runner_principals:_require_person",
+        "meho_backplane.api.v1.runner_principals:_require_person_for_change",
         "meho_backplane.auth.rbac:require_human_principal",
     }
 )
@@ -143,7 +146,8 @@ OPEN_ROUTES: Final[dict[str, str]] = {
     "POST /api/v1/runner-principals/enroll": "A runner enrolls with a one-time code it was given.",
     "GET /ui/auth/login": "Starts the console sign-in.",
     "GET /ui/auth/callback": "The sign-in return from the identity provider.",
-    "GET /ui/auth/logout": "Ends the console session.",
+    "GET /ui/auth/logout": "Shows the sign-out page; it changes nothing.",
+    "POST /ui/auth/logout": "Ends the console session; the CSRF check runs first.",
     "GET /ui/auth/approval-sign-in": "Starts the fresh sign-in an approve asks for.",
     "GET /ui/auth/approval-callback": "The return of the fresh approval sign-in.",
     "MOUNT /ui/static": "Static console files: styles, scripts, images.",
@@ -330,7 +334,11 @@ def test_the_walk_sees_the_routes_of_the_app() -> None:
 
 
 def test_the_human_only_rest_routes_refuse_an_agent() -> None:
-    """The approve, reject and raise-rights routes of the REST API run a human check."""
+    """These REST routes run a human check before the handler.
+
+    The approve, reject and raise-rights routes, the runner and agent
+    revoke, the runner write grant, and the check assignment write.
+    """
     keys = _app_checks()
     for key in (
         "POST /api/v1/approvals/{request_id}/approve",
@@ -338,6 +346,10 @@ def test_the_human_only_rest_routes_refuse_an_agent() -> None:
         "POST /api/v1/approvals/{request_id}/decide",
         "POST /api/v1/agents/grants/elevate",
         "POST /api/v1/service-principals/run-approvals/{run_approval_id}/approve",
+        "DELETE /api/v1/runner-principals/{name}/revoke",
+        "POST /api/v1/runner-principals/{name}/write-allowlist",
+        "DELETE /api/v1/agent-principals/{name}/revoke",
+        "PUT /api/v1/checks/assignment/{runner}",
     ):
         checks = keys[key]
         assert checks is not None and checks & HUMAN_CHECKS, key

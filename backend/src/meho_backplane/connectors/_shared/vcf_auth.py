@@ -614,6 +614,29 @@ helper is just the round-trip.
 """
 
 
+async def _post_login(
+    client: httpx.AsyncClient,
+    path: str,
+    body: dict[str, Any],
+    headers: dict[str, str] | None,
+    extensions: dict[str, Any] | None,
+) -> httpx.Response:
+    """Send the login POST and read its answer with the operation answer's limits.
+
+    The answer gets the same byte cap and one-coding rule as an operation
+    answer, so a huge or stacked-encoded login answer is refused before it
+    is all in memory.
+    """
+    # Imported here: the HTTP adapter imports this package, so a top-level
+    # import would be a cycle.
+    from meho_backplane.connectors.adapters.http import _read_capped_json_response
+
+    with login_request():
+        return await _read_capped_json_response(
+            client, "POST", path, json=body, headers=headers, extensions=extensions or {}
+        )
+
+
 async def vcf_session_login(
     client: httpx.AsyncClient,
     path: str,
@@ -666,6 +689,9 @@ async def vcf_session_login(
       chain carries the underlying :exc:`httpx.HTTPStatusError`) or if
       the 2xx response doesn't yield a non-empty token via
       ``token_extractor``. The error message names the target.
+    * :exc:`~meho_backplane.connectors.adapters.http.ResponseTooLargeError`
+      if the answer is over the response byte cap or names more than one
+      ``Content-Encoding`` coding.
 
     Returns the non-empty session token string.
 
@@ -681,10 +707,7 @@ async def vcf_session_login(
     else:
         body = {"username": username, "password": password}
     try:
-        with login_request():
-            resp = await client.post(
-                path, json=body, headers=request_headers, extensions=request_extensions or {}
-            )
+        resp = await _post_login(client, path, body, request_headers, request_extensions)
         resp.raise_for_status()
     except httpx.HTTPStatusError as exc:
         message = (

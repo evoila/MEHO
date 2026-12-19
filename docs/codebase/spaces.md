@@ -86,6 +86,11 @@ are typed operations, like the ones of `audit-integrity-1.x`.
   check the interval is the gap between two runs.
 - A long overview comes back behind a result handle (JSONFlux); `count`
   stays in the answer.
+- The overview follows the caller's view of the targets, the same rule as
+  `spaces.drift`: a session whose MCP profile or hosted-agent connector
+  list leaves a target out does not see an assignment of that target, nor
+  an assignment of a removed target. A signed-in REST call sees the whole
+  tenant. Tests: `backend/tests/test_spaces_overview_follows_the_view.py`.
 
 ## Import from a manifest
 

@@ -66,6 +66,23 @@ from meho_backplane.auth import vault as vault_module
 FAKE_VAULT_TOKEN: Final[str] = f"vault-fake-{secrets.token_hex(8)}"
 
 
+def empty_list_404() -> hvac.exceptions.InvalidPath:
+    """What hvac raises for Vault's answer to a LIST that finds nothing.
+
+    Vault answers ``404`` with the body ``{"errors": []}``; hvac keeps the
+    body in ``json``.
+    """
+    return hvac.exceptions.InvalidPath(errors=[], json={"errors": []}, method="list", url="")
+
+
+def missing_mount_404(route: str = "nope/metadata/app") -> hvac.exceptions.InvalidPath:
+    """What hvac raises for a LIST on a mount that does not exist."""
+    errors = [f'no handler for route "{route}". route entry not found.']
+    return hvac.exceptions.InvalidPath(
+        errors=errors, json={"errors": errors}, method="list", url=""
+    )
+
+
 @dataclass
 class _FakeJWTAuth:
     login_calls: list[dict[str, Any]] = field(default_factory=list)
