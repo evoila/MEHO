@@ -587,6 +587,9 @@
             },
             "type": "array"
           },
+          "data_notice": {
+            "type": "string"
+          },
           "next_cursor": {
             "type": [
               "string",
@@ -596,7 +599,8 @@
         },
         "required": [
           "collections",
-          "next_cursor"
+          "next_cursor",
+          "data_notice"
         ],
         "type": "object"
       },
@@ -5508,6 +5512,9 @@
       "outputSchema": {
         "additionalProperties": false,
         "properties": {
+          "data_notice": {
+            "type": "string"
+          },
           "delivery": {
             "enum": [
               "complete",
@@ -5624,7 +5631,8 @@
           "hits",
           "delivery",
           "omitted_hits",
-          "snippet_max_chars"
+          "snippet_max_chars",
+          "data_notice"
         ],
         "type": "object"
       },
