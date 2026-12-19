@@ -134,6 +134,9 @@ register_typed_op_registrar(register_vault_identity_token_operations)
 # registers the park-time permission preflight for vault.auth.jwt.role.write.
 register_typed_op_registrar(register_vault_auth_jwt_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.vault import _topology as _vault_topology  # noqa: E402, F401
+
 __all__ = [
     "OpenBaoConnector",
     "VaultAuthBackendNotMountedError",

@@ -113,6 +113,11 @@ register_connector_v2(
 # dispatch.
 register_typed_op_registrar(register_prometheus_typed_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.prometheus import (  # noqa: E402, F401
+    _topology as _prometheus_topology,
+)
+
 __all__ = [
     "PROMETHEUS_OPS",
     "PROMETHEUS_WHEN_TO_USE_BY_GROUP",

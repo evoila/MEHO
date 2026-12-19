@@ -55,6 +55,9 @@ register_connector_v2(
 
 register_typed_op_registrar(register_phpipam_typed_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.phpipam import _topology as _phpipam_topology  # noqa: E402, F401
+
 __all__ = [
     "PHPIPAM_CONNECTOR_ID",
     "PHPIPAM_IMPL_ID",

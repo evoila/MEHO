@@ -144,6 +144,9 @@ register_typed_op_registrar(register_harbor_project_create_operation)
 # waits for approval and is safe to run twice.
 register_typed_op_registrar(register_harbor_artifact_copy_operation)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.harbor import _topology as _harbor_topology  # noqa: E402, F401
+
 __all__ = [
     "HARBOR_CONNECTOR_ID",
     "HARBOR_IMPL_ID",

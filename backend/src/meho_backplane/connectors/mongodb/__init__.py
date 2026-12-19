@@ -101,6 +101,9 @@ register_connector_v2(
 # descriptor rows land before the first dispatch.
 register_typed_op_registrar(register_mongodb_typed_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.mongodb import _topology as _mongodb_topology  # noqa: E402, F401
+
 __all__ = [
     "MONGO_OPS",
     "MONGO_READ_COMMANDS",

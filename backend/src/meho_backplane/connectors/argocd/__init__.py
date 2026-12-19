@@ -122,6 +122,9 @@ register_connector_v2(
 # so the descriptor rows land before the first dispatch.
 register_typed_op_registrar(register_argocd_typed_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.argocd import _topology as _argocd_topology  # noqa: E402, F401
+
 __all__ = [
     "ARGOCD_OPS",
     "ARGOCD_TOKEN_FIELD",

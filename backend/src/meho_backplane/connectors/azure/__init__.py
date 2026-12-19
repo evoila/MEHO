@@ -64,6 +64,9 @@ register_connector_v2(
 
 register_typed_op_registrar(register_azure_typed_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.azure import _topology as _azure_topology  # noqa: E402, F401
+
 __all__ = [
     "AZURE_CONNECTOR_ID",
     "AZURE_IMPL_ID",

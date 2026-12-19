@@ -102,3 +102,6 @@ register_connector_v2(
 
 # Queue the typed-op upsert onto the lifespan-driven registrar list.
 register_typed_op_registrar(register_rke2_typed_operations)
+
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.rke2 import _topology as _rke2_topology  # noqa: E402, F401

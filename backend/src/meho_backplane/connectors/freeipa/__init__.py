@@ -74,6 +74,9 @@ register_connector_v2(
 
 register_typed_op_registrar(register_freeipa_typed_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.freeipa import _topology as _freeipa_topology  # noqa: E402, F401
+
 __all__ = [
     "FREEIPA_CONNECTOR_ID",
     "FREEIPA_IMPL_ID",

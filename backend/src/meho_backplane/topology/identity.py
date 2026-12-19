@@ -22,6 +22,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -92,8 +93,30 @@ def _iter_strings(raw: Any) -> Iterable[str]:
                 yield item
 
 
-def _normalize_ip(raw: str) -> str | None:
+def _extract_endpoint_host(raw: str) -> str:
+    """Strip optional URL scheme/path and ``:port`` from an endpoint string."""
     text = raw.strip().lower()
+    if not text:
+        return ""
+    if "://" in text:
+        try:
+            parsed = urlsplit(text)
+            return parsed.hostname or ""
+        except ValueError:
+            return ""
+    if text.startswith("[") and "]" in text:
+        bracketed, _, rest = text[1:].partition("]")
+        if not rest or (rest.startswith(":") and rest[1:].isdigit()):
+            return bracketed
+    if text.count(":") == 1:
+        host_part, _, port_part = text.partition(":")
+        if host_part and port_part.isdigit():
+            return host_part
+    return text
+
+
+def _normalize_ip(raw: str) -> str | None:
+    text = _extract_endpoint_host(raw)
     if not text:
         return None
     if "/" in text:
@@ -150,7 +173,7 @@ def _looks_like_ip(raw: str) -> bool:
 
 
 def _normalize_fqdn(raw: str) -> tuple[str, str] | None:
-    text = raw.strip().lower().rstrip(".")
+    text = _extract_endpoint_host(raw).rstrip(".")
     if not text or len(text) > 255 or " " in text:
         return None
     # Handle any IP literal (including loopback/unspecified/link-local/multicast)
@@ -158,7 +181,7 @@ def _normalize_fqdn(raw: str) -> tuple[str, str] | None:
     if _looks_like_ip(text):
         norm_ip = _normalize_ip(text)
         return ("ip", norm_ip) if norm_ip is not None else None
-    if text in ("localhost", "localhost.localdomain"):
+    if any(ch in text for ch in "/@:*[]") or text in ("localhost", "localhost.localdomain"):
         return None
     key_type = "fqdn" if "." in text else "hostname"
     return (key_type, text)

@@ -72,6 +72,9 @@ register_connector_v2(
 # every connector's v2 registry entry exists before the op walk begins.
 register_typed_op_registrar(GcloudConnector.register_gcloud_typed_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.gcloud import _topology as _gcloud_topology  # noqa: E402, F401
+
 __all__ = [
     "GcloudConnector",
     "GcloudCredentialsLoader",

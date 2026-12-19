@@ -2363,7 +2363,7 @@ behaviour is gated behind `Settings.topology_estate_graph`
   The approval review window always
   sets `allow_param_anchor=False` so agent params cannot steer what the
   approver sees.
-- **New populators (`keycloak`, `proxmox`):** Marked
+- **New populators (`keycloak`, `proxmox`, `phpipam`):** Marked
   `topology_requires_estate_graph_switch = True`. While the switch is off,
   a refresh or a scope repair of such a target makes no call to it, and the
   refresh changes nothing in the saved graph and records no removal. The
@@ -2390,6 +2390,12 @@ behaviour is gated behind `Settings.topology_estate_graph`
   without `node` or `name`, for example), a Keycloak identity provider
   with no `alias` and no `internalId`, or a Keycloak page that repeats the
   previous page.
+- **Wave C declarative passive coverage (12 in-tree connectors):**
+  `argocd`, `azure`, `freeipa`, `gcloud`, `harbor`, `mongodb`, `phpipam`,
+  `postgres`, `prometheus`, `rabbitmq`, `rke2`, and `vault` register
+  declarative `TOPOLOGY_RULES` in `<connector>/_topology.py` so standard
+  read operations passively enrich `graph_node`, `graph_edge`, and
+  `graph_node_identity` while `TOPOLOGY_ESTATE_GRAPH=true`.
 
 ## References
 

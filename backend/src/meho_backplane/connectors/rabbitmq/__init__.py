@@ -107,6 +107,9 @@ register_connector_v2(
 # rows land before the first dispatch.
 register_typed_op_registrar(register_rabbitmq_typed_operations)
 
+# Register passive topology read projectors at package import time.
+from meho_backplane.connectors.rabbitmq import _topology as _rabbitmq_topology  # noqa: E402, F401
+
 __all__ = [
     "RABBITMQ_CREDENTIAL_FIELDS",
     "RABBITMQ_OPS",

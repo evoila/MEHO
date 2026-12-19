@@ -77,6 +77,7 @@ from meho_backplane.connectors.schemas import (
     FingerprintResult,
     OperationResult,
     ProbeResult,
+    TopologyHints,
 )
 from meho_backplane.connectors.target_form import CredentialField, CredentialWay, TargetField
 
@@ -174,6 +175,7 @@ class PhpipamConnector(HttpConnector):
         ),
     )
     test_operation = "phpipam.subnet.list"
+    topology_requires_estate_graph_switch = True
 
     def __init__(self, *, credentials_loader: PhpipamCredentialsLoader | None = None) -> None:
         super().__init__()
@@ -514,3 +516,16 @@ class PhpipamConnector(HttpConnector):
         from meho_backplane.connectors.phpipam.writes import release_impl
 
         return await release_impl(self, operator, target, params)
+
+    async def discover_topology(
+        self,
+        target: PhpipamTargetLike,
+        *,
+        operator: Operator | None = None,
+    ) -> TopologyHints:
+        """Discover phpIPAM subnets and allocated IP/hostname/MAC entries."""
+        from meho_backplane.connectors._shared.system_operator import synthesise_system_operator
+        from meho_backplane.connectors.phpipam._topology import discover_phpipam_topology
+
+        eff_operator = operator if operator is not None else synthesise_system_operator()
+        return await discover_phpipam_topology(self, eff_operator, target)
