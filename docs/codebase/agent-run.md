@@ -426,7 +426,7 @@ Settings (all in `Settings`, all opt-out via env):
   run.
 - Migration `0017_create_agent_run.py` (T6 — table) +
   `0026_add_agent_run_lease_reaper.py` (T4 — lease columns); model
-  `AgentRun` in `backend/src/meho_backplane/db/models.py`; service
+  `AgentRun` in `backend/src/meho_backplane/db/models/agents.py`; service
   `backend/src/meho_backplane/operations/agent_run.py`; reaper
   `backend/src/meho_backplane/agent/reaper.py`.
 - Lineage-key sibling: `audit_log.agent_session_id` (migration `0014`,

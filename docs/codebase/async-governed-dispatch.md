@@ -43,7 +43,7 @@ load-bearing:
 
 ## Key types
 
-- `OperationRun` (`db/models.py`) — one durable row per async governed
+- `OperationRun` (`db/models/agents.py`) — one durable row per async governed
   dispatch. Columns: `id` (the handle), `tenant_id` (FK), `identity_sub` /
   `identity_act`, `origin` (`direct` | `approval_resume`), `connector_id`,
   `op_id`, `target_name`, `params_hash`, `approval_request_id` (soft-FK for

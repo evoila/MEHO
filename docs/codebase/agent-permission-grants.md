@@ -12,7 +12,7 @@ Operators (`tenant_admin`) issue grants to extend agent access for a specific op
 
 ## Key types
 
-### `AgentPermission` (ORM model, `db/models.py`)
+### `AgentPermission` (ORM model, `db/models/grants.py`)
 
 One row per per-(principal, op-pattern, target-scope) permission grant.
 
@@ -450,7 +450,7 @@ never a change of rights. The giver of an expired grant does not count. See
 
 ## Dependencies
 
-- `db/models.py` — `AgentPermission`, `PermissionVerdict` ORM model (owned by T3 #1052; T6 adds the `expires_at` column + index)
+- `db/models/grants.py` — `AgentPermission`, `PermissionVerdict` ORM model (owned by T3 #1052; T6 adds the `expires_at` column + index)
 - `alembic/versions/0024_add_agent_permission_expires_at.py` — additive ALTER: `expires_at` column + `agent_permission_expires_at_idx` (the table itself is created by T3's `0022_create_agent_permission`)
 - `memory/audit.py` — `write_internal_audit_row` (used by expiry sweeper)
 - `memory/expiry.py` — pattern precedent for sweeper design

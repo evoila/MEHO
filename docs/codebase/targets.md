@@ -4,7 +4,7 @@
 
 A **target** is a per-tenant registered endpoint an agent or operator
 can act on: a vCenter, a Kubernetes API server, a Vault, an SSH host.
-Rows live in the `targets` table (`backend/src/meho_backplane/db/models.py`,
+Rows live in the `targets` table (`backend/src/meho_backplane/db/models/tenancy.py`,
 class `Target`); `name` is unique among a tenant's live rows and is the
 identifier every `target` argument resolves by.
 
@@ -294,7 +294,7 @@ use it as the target of the call:
 
 | Symbol | Where | Role |
 |---|---|---|
-| `Target` | `db/models.py` | ORM row, including the cached probe `fingerprint`, `extras`, and the per-target `tls_ca_pin` |
+| `Target` | `db/models/tenancy.py` | ORM row, including the cached probe `fingerprint`, `extras`, and the per-target `tls_ca_pin` |
 | `TargetSummary` / `TargetListResponse` | `targets/schemas.py` | REST list row and `{items, next_cursor}` envelope |
 | `project_target_to_summary` | `targets/schemas.py` | the one ORM → `TargetSummary` projection (REST list + resolver diagnostics) |
 | `_list_targets_handler` | `mcp/tools/topology.py` | MCP handler: tenant scope, query, page |
@@ -983,7 +983,7 @@ does not change and does not know the map exists.
 
 | Piece | Where |
 |---|---|
-| Column `targets.secret_field_map` (JSON, nullable, `NULL` = no map) | `db/models.py`, migration `0128` |
+| Column `targets.secret_field_map` (JSON, nullable, `NULL` = no map) | `db/models/tenancy.py`, migration `0128` |
 | `secret_field_map` on `Target`, `TargetSummary`, `TargetCreate`, `TargetUpdate` | `targets/schemas.py` |
 | Applying the map when a secret is read | `connectors/_shared/vault_creds.py` (`secret_field_map_of`, `_apply_secret_field_map`) |
 | PATCH merge rules and the probe check | `targets/secret_field_map.py` |

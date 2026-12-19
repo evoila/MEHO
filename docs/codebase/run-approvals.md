@@ -40,7 +40,7 @@ It is not built yet.
 
 ## Key types
 
-- `RunApproval` (`db/models.py`, table `run_approval`, migration `0143`):
+- `RunApproval` (`db/models/grants.py`, table `run_approval`, migration `0143`):
   `principal_sub`, `work_ref`, `entries` (JSON), `reason`, `requested_at`,
   `expires_at`, `approved_at` / `approved_by_sub`, `approver_role` /
   `approver_relation` (migration `0209`), `revoked_at` /

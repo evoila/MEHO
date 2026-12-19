@@ -60,7 +60,7 @@ audit row carrying only its own columns. No back-reference column is added to
 
 ## Key types
 
-- `AddonOrchestrationRun` (`db/models.py`) — the per-`(client_id, work_ref)`
+- `AddonOrchestrationRun` (`db/models/addons.py`) — the per-`(client_id, work_ref)`
   anchor row. `session_id` + `anchor_audit_id` are the durable copies re-bound
   on every later dispatch, the out-of-process analogue of `ApprovalRequest`'s
   `{request_audit_id, agent_session_id}`. Unique index

@@ -733,7 +733,7 @@ had no durable home until T2.
 
 **Archive table.** `publish_agent_announcement` writes an append-only
 `agent_announcement` row (migration `0067`, model
-`db/models.py::AgentAnnouncement`) keyed on the event's minted UUID
+`db/models/broadcast.py::AgentAnnouncement`) keyed on the event's minted UUID
 (`event_id`), persisting the typed claim fields (T1 #2544) and lineage.
 The row is written **before** the `XADD` so a stream-side failure never
 costs the durable record; the archive leg is fail-loud, the stream leg

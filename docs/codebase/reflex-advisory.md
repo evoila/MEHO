@@ -314,7 +314,7 @@ surface on the human render.
   target-activity advisory)" (#2550); `docs/codebase/checks-advisory.md`
   (#2718, per-caller Valkey dedupe).
 - Data read: #2544 (structured announce claims: `planned_op_class`, TTL,
-  `run_id`), `audit_log.agent_session_id` (`db/models.py`, MCP-session
+  `run_id`), `audit_log.agent_session_id` (`db/models/`, MCP-session
   correlation, migration `0014`). Boundary: #2546 (announce rate limit).
 - Code: `backend/src/meho_backplane/broadcast/reflex.py`,
   `backend/src/meho_backplane/broadcast/announce_gate.py`,

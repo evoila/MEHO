@@ -943,7 +943,7 @@ For every other class the kit promises only the name.
    command. The test also checks that the kit version is the same in the
    list file, the kit's `pyproject.toml` and `backend/uv.lock`, and that
    both kinds of target MEHO hands a connector (the database row in
-   `db/models.py` and the read model in `targets/schemas.py`) still have
+   `db/models/tenancy.py` and the read model in `targets/schemas.py`) still have
    every field of `Target`. It also runs mypy on a small connector written
    only with the kit's types, so the kit's types keep fitting each other,
    and checks that reading a private target field is a type error.
